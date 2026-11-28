@@ -146,7 +146,6 @@ static bool claim_session(client_slot_t *slot) {
     return false;
   }
   slot->claimed = true;
-  TaskHandle_t old_task = clients[old_idx].task;
   signal_old_client_stop(old_idx); // no-op if the other slot has no task
   current_slot = idx;
   xSemaphoreGive(s_slot_mutex);
@@ -154,16 +153,15 @@ static bool claim_session(client_slot_t *slot) {
 
   // The old client's cleanup stops audio, NTP and PTP, which are global. Let
   // it finish before this connection's request runs, so it cannot undo the
-  // new session's SETUP.
-  if (old_task != NULL) {
-    int timeout = SLOT_EXIT_TIMEOUT;
-    while (clients[old_idx].task == old_task && timeout > 0) {
-      vTaskDelay(pdMS_TO_TICKS(SLOT_EXIT_POLL_MS));
-      timeout--;
-    }
-    if (clients[old_idx].task == old_task) {
-      ESP_LOGW(TAG, "Slot %d still cleaning up, continuing", old_idx);
-    }
+  // new session's SETUP. Wait on is_old, which the old task clears as it
+  // exits, not on its task handle: a new task can be given the same handle.
+  int timeout = SLOT_EXIT_TIMEOUT;
+  while (clients[old_idx].is_old && timeout > 0) {
+    vTaskDelay(pdMS_TO_TICKS(SLOT_EXIT_POLL_MS));
+    timeout--;
+  }
+  if (clients[old_idx].is_old) {
+    ESP_LOGW(TAG, "Slot %d still cleaning up, continuing", old_idx);
   }
   return true;
 }
@@ -377,7 +375,7 @@ cleanup:
     slot->conn = NULL;
     slot->should_stop = false;
     slot->is_old = false;
-    slot->task = NULL; // last: server_task reuses the slot once this is NULL
+    slot->task = NULL;
     vTaskDelete(NULL);
     return;
   }
@@ -505,7 +503,7 @@ cleanup:
   slot->should_stop = false;
   slot->is_old = false;
   slot->claimed = false;
-  slot->task = NULL; // last: server_task reuses the slot once this is NULL
+  slot->task = NULL;
 
   vTaskDelete(NULL);
 }
