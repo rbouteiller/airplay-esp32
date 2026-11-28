@@ -52,11 +52,16 @@ typedef struct {
   TaskHandle_t task;
   int socket;
   volatile bool should_stop;
-  volatile bool is_old; // Marked as old client being killed
+  volatile bool is_old;  // Marked as old client being killed
+  volatile bool claimed; // True once this connection starts/owns a session.
+                         // Unclaimed connections are passive probes (e.g. the
+                         // GET /info iOS sends on wake) and must not disturb
+                         // the active session.
 } client_slot_t;
 
 static client_slot_t clients[2] = {0}; // Current and old
-static int current_slot = 0;
+// Written by client tasks in claim_session(), read by server_task.
+static volatile int current_slot = 0;
 
 // Flag set by the play/pause button to tell the grace period loop
 // to send a DACP resume command and keep waiting for reconnect.
@@ -105,6 +110,31 @@ static uint8_t *grow_buffer(uint8_t *old_buf, size_t old_size, size_t new_size,
   return new_buf;
 }
 
+static void signal_old_client_stop(int old_slot); // forward declaration
+
+// Requests that only query the receiver and never start a session.
+// buf is NUL-terminated at the message boundary by process_rtsp_buffer.
+static bool request_is_passive(const uint8_t *buf) {
+  const char *req = (const char *)buf;
+  if (strncmp(req, "OPTIONS ", 8) == 0) {
+    return true;
+  }
+  return strncmp(req, "GET /info", 9) == 0 && (req[9] == ' ' || req[9] == '?');
+}
+
+// Called on the first non-passive request of a connection: this connection
+// now owns the session, so the previous one is told to stop.
+static void claim_session(client_slot_t *slot) {
+  if (slot->claimed) {
+    return;
+  }
+  int idx = (int)(slot - clients);
+  slot->claimed = true;
+  ESP_LOGI(TAG, "Slot %d claiming session", idx);
+  signal_old_client_stop(1 - idx); // no-op if the other slot has no task
+  current_slot = idx;
+}
+
 // Process buffered RTSP requests
 static void process_rtsp_buffer(client_slot_t *slot, uint8_t *buffer,
                                 size_t *buf_len) {
@@ -141,6 +171,9 @@ static void process_rtsp_buffer(client_slot_t *slot, uint8_t *buffer,
     // the message boundary (buffer capacity > total_len).
     uint8_t saved = buffer[total_len];
     buffer[total_len] = '\0';
+    if (!request_is_passive(buffer)) {
+      claim_session(slot);
+    }
     rtsp_dispatch(slot->socket, slot->conn, buffer, total_len);
     buffer[total_len] = saved;
     free(header_str);
@@ -275,6 +308,23 @@ cleanup:
   close(slot->socket);
   slot->socket = -1;
 
+  if (!slot->claimed) {
+    // Passive probe (e.g. GET /info on phone wake): never owned a session,
+    // so leave audio, NTP, PTP and the event port alone.
+    if (conn->event_socket >= 0) {
+      close(conn->event_socket);
+      conn->event_socket = -1;
+    }
+    rtsp_conn_cleanup(conn);
+    rtsp_conn_free(conn);
+    slot->conn = NULL;
+    slot->task = NULL;
+    slot->should_stop = false;
+    slot->is_old = false;
+    vTaskDelete(NULL);
+    return;
+  }
+
   // Immediate: stop audio and NTP
   audio_receiver_stop();
   if (!slot->is_old) {
@@ -384,6 +434,11 @@ cleanup:
     conn->event_socket = -1;
   }
 
+  // Clear PTP clock for fresh sync on next connection. Done here, not in
+  // rtsp_conn_cleanup(), so a passive probe closing cannot wipe the clock
+  // of the session that is still playing.
+  ptp_clock_clear();
+
   rtsp_conn_cleanup(conn);
   rtsp_conn_free(conn);
 
@@ -392,6 +447,7 @@ cleanup:
   slot->task = NULL;
   slot->should_stop = false;
   slot->is_old = false;
+  slot->claimed = false;
 
   vTaskDelete(NULL);
 }
@@ -427,6 +483,7 @@ static void server_task(void *pvParameters) {
     clients[i].task = NULL;
     clients[i].should_stop = false;
     clients[i].is_old = false;
+    clients[i].claimed = false;
   }
 
   server_socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -500,13 +557,16 @@ static void server_task(void *pvParameters) {
         continue;
       }
     }
-    // Signal old client to stop (in background)
-    signal_old_client_stop(current_slot);
+
+    // The previous session is no longer stopped here. It is stopped in
+    // claim_session() once this connection sends a non-passive request, so a
+    // probe like GET /info cannot kill active playback.
 
     // Setup new slot
     clients[new_slot].socket = new_socket;
     clients[new_slot].should_stop = false;
     clients[new_slot].is_old = false;
+    clients[new_slot].claimed = false;
 
     // Start new client task immediately.
     clients[new_slot].task = NULL;
@@ -517,9 +577,8 @@ static void server_task(void *pvParameters) {
       ESP_LOGE(TAG, "Failed to create client task");
       close(new_socket);
       clients[new_slot].socket = -1;
-    } else {
-      current_slot = new_slot;
     }
+    // current_slot is updated in claim_session()
   }
 
   // Stop all clients

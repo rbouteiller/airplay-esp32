@@ -9,7 +9,6 @@
 
 #include "audio_receiver.h"
 #include "esp_log.h"
-#include "ptp_clock.h"
 #include "settings.h"
 
 static const char *TAG = "rtsp_conn";
@@ -109,8 +108,8 @@ void rtsp_conn_cleanup(rtsp_conn_t *conn) {
   conn->event_port = 0;
   conn->buffered_port = 0;
 
-  // Clear PTP clock for fresh sync on next connection
-  ptp_clock_clear();
+  // PTP is global, shared with any active session, so it is not cleared here.
+  // The session owner clears it in rtsp_server's claimed-session cleanup.
 
   // Reset encryption state
   conn->encrypted_mode = false;

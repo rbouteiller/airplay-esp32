@@ -634,12 +634,18 @@ static void handle_options(int socket, rtsp_conn_t *conn,
                      0);
 }
 
+// Match a request path against a route, ignoring any query string.
+static bool path_is(const char *path, const char *route) {
+  size_t n = strlen(route);
+  return strncmp(path, route, n) == 0 && (path[n] == '\0' || path[n] == '?');
+}
+
 static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
                        const uint8_t *raw, size_t raw_len) {
   (void)raw;
   (void)raw_len;
 
-  if (strcmp(req->path, "/info") == 0) {
+  if (path_is(req->path, "/info")) {
     // Build info response
     char device_id[18];
     char device_name[65];
