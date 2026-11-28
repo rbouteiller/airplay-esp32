@@ -153,15 +153,16 @@ static bool claim_session(client_slot_t *slot) {
 
   // The old client's cleanup stops audio, NTP and PTP, which are global. Let
   // it finish before this connection's request runs, so it cannot undo the
-  // new session's SETUP. Wait on is_old, which the old task clears as it
-  // exits, not on its task handle: a new task can be given the same handle.
+  // new session's SETUP. Not a task handle comparison: a new task can be
+  // given the same handle. is_old alone can be left set if we signal just as
+  // the task exits, so stop waiting once the slot has no task either.
   int timeout = SLOT_EXIT_TIMEOUT;
-  while (clients[old_idx].is_old && timeout > 0) {
+  while (clients[old_idx].is_old && clients[old_idx].task != NULL) {
+    if (timeout-- == 0) {
+      ESP_LOGW(TAG, "Slot %d still cleaning up, continuing", old_idx);
+      break;
+    }
     vTaskDelay(pdMS_TO_TICKS(SLOT_EXIT_POLL_MS));
-    timeout--;
-  }
-  if (clients[old_idx].is_old) {
-    ESP_LOGW(TAG, "Slot %d still cleaning up, continuing", old_idx);
   }
   return true;
 }
