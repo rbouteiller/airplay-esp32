@@ -7,9 +7,10 @@
 #include <stdint.h>
 
 /* The anchor lives in the SENDER's clock domain, which is PTP for AirPlay 2
- * and NTP for AirPlay 1.  The mapping is identical either way, so nothing
- * here names a protocol; the caller converts local time into the domain the
- * anchor arrived in before calling audio_clock_map_network_to_rtp(). */
+ * and NTP for AirPlay 1 and for AirPlay 2 senders that use NTP timing.  The
+ * mapping is identical either way, so nothing here names a protocol; the
+ * caller converts local time into the domain the anchor arrived in before
+ * calling audio_clock_map_network_to_rtp(). */
 typedef struct {
   bool valid;
   uint32_t sample_rate;
