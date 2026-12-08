@@ -203,7 +203,10 @@ esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *config,
 }
 
 esp_err_t i2c_del_master_bus(i2c_master_bus_handle_t bus) {
-  assert(bus == &bus_token && bus_live && !device_live);
+  assert(bus == &bus_token && bus_live);
+  if (device_live) {
+    return ESP_ERR_INVALID_STATE; // as IDF does with a device still attached
+  }
   bus_live = false;
   return ESP_OK;
 }
@@ -429,7 +432,8 @@ static void test_board_failures(void) {
   assert(iot_board_init() == ESP_OK);
   fail_remove = true;
   assert(iot_board_deinit() == ESP_FAIL);
-  assert(!iot_board_is_init() && bus_live && device_live);
+  // The DAC keeps its bus, but cleanup carries on past it: SPI is freed.
+  assert(!iot_board_is_init() && bus_live && device_live && !spi_live);
   fail_remove = false;
   assert(iot_board_init() == ESP_OK); // Reclaims the retained bus first.
   assert(iot_board_deinit() == ESP_OK);

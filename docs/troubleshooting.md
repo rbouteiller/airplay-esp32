@@ -188,6 +188,14 @@ rm sdkconfig.<env>
 pio run -e <env> -t build
 ```
 
+The same goes for a checkout updated across the switch to the run-time board config. The
+configure step then prints lines like
+`Default value for DAC_TAS58XX in sdkconfig is n but it is y according to Kconfig` and
+keeps the old value, so the build silently leaves out DAC drivers, W5500 Ethernet and
+whatever else the board's old configuration did not use, and the Hardware page cannot
+offer them. Delete the `sdkconfig.<env>` files, and any old `build/` directories, and
+rebuild.
+
 ### PlatformIO cannot find a platform for my chip
 
 The selected PlatformIO platform and matching toolchain are pinned in `platformio.ini`

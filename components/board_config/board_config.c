@@ -158,12 +158,16 @@ static char *nvs_get_string(nvs_handle_t nvs, const char *key) {
   return s;
 }
 
+/* Changes saved against another board's preset mean nothing on this one, so
+ * they go with it. */
 static void store_image_default(const char *id) {
   nvs_handle_t nvs;
   if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) {
     return;
   }
-  bool ok = nvs_set_str(nvs, NVS_KEY_PRESET, id) == ESP_OK &&
+  esp_err_t erased = nvs_erase_key(nvs, NVS_KEY_CUSTOM);
+  bool ok = (erased == ESP_OK || erased == ESP_ERR_NVS_NOT_FOUND) &&
+            nvs_set_str(nvs, NVS_KEY_PRESET, id) == ESP_OK &&
             nvs_set_u8(nvs, NVS_KEY_SOURCE, SRC_IMAGE) == ESP_OK &&
             nvs_commit(nvs) == ESP_OK;
   nvs_close(nvs);
@@ -285,6 +289,7 @@ bool board_config_save(const char *id, const char *overrides_json, char *err,
 
   nvs_handle_t nvs;
   esp_err_t e = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  const bool opened = e == ESP_OK; /* nvs is only valid once opened */
   if (e == ESP_OK) {
     e = nvs_set_str(nvs, NVS_KEY_PRESET, id);
   }
@@ -301,7 +306,9 @@ bool board_config_save(const char *id, const char *overrides_json, char *err,
   if (e == ESP_OK) {
     e = nvs_commit(nvs);
   }
-  nvs_close(nvs);
+  if (opened) {
+    nvs_close(nvs);
+  }
   free(diff);
   if (e != ESP_OK) {
     snprintf(err, err_len, "could not store it: %s", esp_err_to_name(e));

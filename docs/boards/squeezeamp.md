@@ -51,7 +51,8 @@ all of them can be changed on the Hardware page — see
 The SqueezeAMP's TAS5754M has a miniDSP core, so it can run a TI **HybridFlow** process
 flow: a full-range stereo chain with EQ, bass enhancement and a compander, or a two-way
 bi-amp crossover. The firmware ships the base flows and tunes them live from the
-`/hf` page.
+`/hf` page. A freshly flashed board starts on the full-range stereo flow (HF1); the page
+switches it to bi-amp or off, and the choice is kept across reboots.
 
 The TAS5754M is the part all of this has been tested on. See
 [HybridFlow DSP](../features/hybridflow.md) for the flows, the tuning workflow and the

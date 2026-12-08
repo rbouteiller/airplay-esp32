@@ -156,9 +156,13 @@ See [SPIFFS filesystem](../reference/spiffs.md) for the rest of the file API.
 
 ## Troubleshooting
 
-**The page says "No processing" and the flow selector is empty.** No base image for the
-current sample rate is present. Check `curl "http://<device-ip>/api/fs/list?dir=/spiffs/hf"`
-and re-flash SPIFFS with `pio run -e <env> -t uploadfs` if it is empty.
+**There is no HybridFlow link, or the page says "No processing" and the flow selector is
+empty.** No base image for the current sample rate is present, so the part never started
+on HF1. Check `curl "http://<device-ip>/api/fs/list?dir=/spiffs/hf"` and re-flash SPIFFS
+with `pio run -e <env> -t uploadfs` if it is empty. A PlatformIO build from before the
+run-time board config could leave `hf/` out of the image; rebuild it with the current
+tree. `/api/system/info` reports `hf_supported` when the part can run a flow at all, and
+the link follows it, so the page stays reachable while the flow is switched off.
 
 **The page loads but every control is disabled.** The part has no usable miniDSP, or the
 flow failed verification. The boot log reports both.

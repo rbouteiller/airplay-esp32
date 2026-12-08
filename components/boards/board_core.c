@@ -304,8 +304,21 @@ fail:
   return err;
 }
 
+/* Logs a failed cleanup step and keeps the first error for the caller. */
+static void cleanup_step(esp_err_t *first, esp_err_t err, const char *what) {
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "%s cleanup failed: %s", what, esp_err_to_name(err));
+    if (*first == ESP_OK) {
+      *first = err;
+    }
+  }
+}
+
 esp_err_t iot_board_deinit(void) {
-  /* Also releases what an incomplete init acquired. */
+  /* Also releases what an incomplete init acquired. Every step is tried even
+   * after one fails, so a stuck DAC cannot pin the other buses; a handle is
+   * only forgotten once released, so the next call retries what is left. */
+  esp_err_t first = ESP_OK;
   s_initialized = false;
   board_monitor_stop();
   if (s_listening) {
@@ -314,25 +327,34 @@ esp_err_t iot_board_deinit(void) {
   }
   board_mute_assert();
   dac_set_power_mode(DAC_POWER_OFF);
-  ESP_RETURN_ON_ERROR(dac_deinit(), TAG, "DAC cleanup failed");
+  cleanup_step(&first, dac_deinit(), "DAC");
 
 #if CONFIG_IDF_TARGET_ESP32S3
   waveshare_s3_lcd154_deinit(); /* a no-op unless its touch is attached */
 #endif
   if (s_disp_i2c) {
-    ESP_RETURN_ON_ERROR(i2c_del_master_bus(s_disp_i2c), TAG,
-                        "display I2C cleanup failed");
-    s_disp_i2c = NULL;
+    esp_err_t err = i2c_del_master_bus(s_disp_i2c);
+    cleanup_step(&first, err, "Display I2C");
+    if (err == ESP_OK) {
+      s_disp_i2c = NULL;
+    }
   }
   if (s_i2c) {
-    ESP_RETURN_ON_ERROR(i2c_del_master_bus(s_i2c), TAG, "I2C cleanup failed");
-    s_i2c = NULL;
+    /* Refused while a DAC that failed to detach is still on it. */
+    esp_err_t err = i2c_del_master_bus(s_i2c);
+    cleanup_step(&first, err, "I2C");
+    if (err == ESP_OK) {
+      s_i2c = NULL;
+    }
   }
   if (s_spi) {
-    ESP_RETURN_ON_ERROR(board_spi_bus_free(), TAG, "SPI cleanup failed");
-    s_spi = false;
+    esp_err_t err = board_spi_bus_free();
+    cleanup_step(&first, err, "SPI");
+    if (err == ESP_OK) {
+      s_spi = false;
+    }
   }
-  return ESP_OK;
+  return first;
 }
 
 bool iot_board_is_init(void) {

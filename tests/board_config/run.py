@@ -3,7 +3,8 @@
 
 Compiles components/board_config/board_config_json.c with cJSON, then runs
 the unit tests and parses, validates and round-trips each config/boards/*.json
-against the pins its chip has.
+against the pins its chip has. Then compiles board_config.c against an
+in-memory NVS (store_test.c, stubs/) and checks what each boot settles on.
 
 cJSON comes from managed_components/ after a firmware build; failing that it
 is fetched at the version main/idf_component.yml pins.
@@ -64,3 +65,20 @@ with tempfile.TemporaryDirectory(prefix="board-config-tests-") as temporary:
         chip = json.loads(path.read_text()).get("chip", "")
         args += [chip, str(path)]
     subprocess.run([str(binary)] + args, check=True)
+
+    # The stored choice and boot logic in board_config.c, against an
+    # in-memory NVS and stand-ins for the few ESP-IDF headers it includes.
+    store = build / "store_test"
+    print("Board config store host tests", flush=True)
+    subprocess.run(cc + [
+        "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-g", "-O1"] + sanitize + [
+        "-I", str(HERE / "stubs"),
+        "-I", str(ROOT / "components/board_config/include"),
+        "-I", str(cjson),
+        str(HERE / "store_test.c"),
+        str(ROOT / "components/board_config/board_config.c"),
+        str(ROOT / "components/board_config/board_config_json.c"),
+        str(build / "cJSON.o"),
+        "-o", str(store),
+    ], check=True)
+    subprocess.run([str(store)], check=True)

@@ -47,6 +47,13 @@ Prebuilt stable and beta firmware are available from the
     idf.py --preset esp32c5-xiao -p /dev/ttyUSB0 flash monitor
     ```
 
+!!! note "Press RESET if nothing happens after flashing"
+
+    Flashing over the USB-C port can leave the C5 in its bootloader: no setup Wi-Fi
+    network appears and the serial monitor stays silent. The PlatformIO environment opens
+    the monitor without toggling RTS/DTR, so it cannot reset the board either. Press
+    **RESET**, or unplug and reconnect the board, and it boots the firmware.
+
 ## Related
 
 - [Build environments](../reference/build-environments.md)
