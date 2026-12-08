@@ -719,6 +719,24 @@ static void bt_gap_cb(esp_bt_gap_cb_event_t event,
 /* Stack-up handler — called when Bluedroid is (re-)enabled                   */
 /* ========================================================================== */
 
+// Legacy pairing: a fixed PIN, from settings (CONFIG_BT_PIN_CODE until the web
+// UI stores one).  Read afresh each time so a resume picks up a change made
+// while the radio was down.
+static void bt_apply_pin(void) {
+  char pin_str[SETTINGS_BT_PIN_MAX_LEN + 1];
+  settings_get_bt_pin(pin_str, sizeof(pin_str));
+  esp_bt_pin_code_t pin_code;
+  uint8_t pin_len = strlen(pin_str);
+  if (pin_len > ESP_BT_PIN_CODE_LEN) {
+    pin_len = ESP_BT_PIN_CODE_LEN;
+  }
+  // Length-delimited, not a C string.
+  // NOLINTNEXTLINE(bugprone-not-null-terminated-result)
+  memcpy(pin_code, pin_str, pin_len);
+  esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_FIXED, pin_len, pin_code);
+  ESP_LOGI(TAG, "BT PIN set (%d digits)", pin_len);
+}
+
 // Register the GAP/AVRC/A2DP profiles.  Shared by the initial stack-up path
 // and bt_a2dp_sink_resume(), so a suspend/resume cycle re-registers the L2CAP
 // PSMs cleanly instead of relying on them surviving esp_bluedroid_disable().
@@ -739,19 +757,7 @@ static void bt_register_profiles(void) {
   esp_bt_gap_set_security_param(param_type, &iocap, sizeof(uint8_t));
 #endif
 
-  // Legacy Pairing — fixed PIN from Kconfig
-  esp_bt_pin_type_t pin_type = ESP_BT_PIN_TYPE_FIXED;
-  esp_bt_pin_code_t pin_code;
-  const char *pin_str = CONFIG_BT_PIN_CODE;
-  uint8_t pin_len = strlen(pin_str);
-  if (pin_len > ESP_BT_PIN_CODE_LEN) {
-    pin_len = ESP_BT_PIN_CODE_LEN;
-  }
-  // Length-delimited, not a C string.
-  // NOLINTNEXTLINE(bugprone-not-null-terminated-result)
-  memcpy(pin_code, pin_str, pin_len);
-  esp_bt_gap_set_pin(pin_type, pin_len, pin_code);
-  ESP_LOGI(TAG, "BT PIN set (%d digits)", pin_len);
+  bt_apply_pin();
 
   // AVRC Controller (to get metadata from source)
   esp_avrc_ct_register_callback(bt_avrc_ct_cb);
@@ -913,6 +919,25 @@ esp_err_t bt_a2dp_sink_init(const char *device_name,
   bt_app_work_dispatch(bt_stack_evt_handler, BT_APP_EVT_STACK_UP, NULL, 0);
 
   return ESP_OK;
+}
+
+// Runs on bt_app_task, serialised with suspend/resume, so the stack cannot be
+// coming down underneath it.
+static void bt_apply_pin_handler(uint16_t event, void *param) {
+  (void)event;
+  (void)param;
+  if (!s_bt_suspended) {
+    bt_apply_pin();
+  }
+}
+
+void bt_a2dp_sink_apply_pin(void) {
+  if (!s_bt_task_queue) {
+    return; // Not running; the PIN is read when the stack comes up.
+  }
+  if (!bt_app_work_dispatch(bt_apply_pin_handler, 0, NULL, 0)) {
+    ESP_LOGW(TAG, "Could not queue the new PIN; it applies on restart");
+  }
 }
 
 esp_err_t bt_a2dp_sink_release_memory(void) {

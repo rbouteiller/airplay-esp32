@@ -19,6 +19,7 @@ static const char *TAG = "settings";
 #ifdef CONFIG_BT_A2DP_ENABLE
 #define NVS_KEY_BT_VOLUME  "bt_vol"
 #define NVS_KEY_BT_ENABLED "bt_en"
+#define NVS_KEY_BT_PIN     "bt_pin"
 #endif
 #define NVS_KEY_WIFI_SSID      "wifi_ssid"
 #define NVS_KEY_WIFI_PASSWORD  "wifi_pass"
@@ -276,6 +277,59 @@ esp_err_t settings_set_bt_enabled(bool enabled) {
     ESP_LOGI(TAG, "Saved Bluetooth: %s", enabled ? "enabled" : "disabled");
   } else {
     ESP_LOGE(TAG, "Failed to save Bluetooth: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+static bool bt_pin_valid(const char *pin) {
+  size_t len = strlen(pin);
+  if (len == 0 || len > SETTINGS_BT_PIN_MAX_LEN) {
+    return false;
+  }
+  for (size_t i = 0; i < len; i++) {
+    if (pin[i] < '0' || pin[i] > '9') {
+      return false;
+    }
+  }
+  return true;
+}
+
+esp_err_t settings_get_bt_pin(char *pin, size_t len) {
+  if (!pin || len < SETTINGS_BT_PIN_MAX_LEN + 1) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  nvs_handle_t nvs;
+  if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) == ESP_OK) {
+    size_t size = len;
+    esp_err_t err = nvs_get_str(nvs, NVS_KEY_BT_PIN, pin, &size);
+    nvs_close(nvs);
+    if (err == ESP_OK && bt_pin_valid(pin)) {
+      return ESP_OK;
+    }
+  }
+  snprintf(pin, len, "%s", CONFIG_BT_PIN_CODE);
+  return ESP_OK;
+}
+
+esp_err_t settings_set_bt_pin(const char *pin) {
+  if (!pin || !bt_pin_valid(pin)) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+  err = nvs_set_str(nvs, NVS_KEY_BT_PIN, pin);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved Bluetooth PIN (%u digits)", (unsigned)strlen(pin));
+  } else {
+    ESP_LOGE(TAG, "Failed to save Bluetooth PIN: %s", esp_err_to_name(err));
   }
   return err;
 }

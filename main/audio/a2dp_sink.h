@@ -46,6 +46,14 @@ esp_err_t bt_a2dp_sink_init(const char *device_name,
 esp_err_t bt_a2dp_sink_release_memory(void);
 
 /**
+ * Hand the stored pairing PIN (settings_get_bt_pin()) to the running stack,
+ * for the next device that pairs.  Devices already paired keep their link
+ * keys.  Asynchronous; does nothing if the sink never started, and while the
+ * radio is suspended the resume applies it instead.
+ */
+void bt_a2dp_sink_apply_pin(void);
+
+/**
  * Check if a Bluetooth A2DP audio session is active.
  */
 bool bt_a2dp_sink_is_connected(void);

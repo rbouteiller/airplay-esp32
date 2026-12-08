@@ -80,6 +80,22 @@ bool settings_bt_enabled_configured(void);
  * Save whether to run the Bluetooth A2DP sink. Takes effect on restart.
  */
 esp_err_t settings_set_bt_enabled(bool enabled);
+
+/** Longest legacy pairing PIN Bluetooth allows (ESP_BT_PIN_CODE_LEN). */
+#define SETTINGS_BT_PIN_MAX_LEN 16
+
+/**
+ * The legacy pairing PIN: the stored one, or CONFIG_BT_PIN_CODE until one is
+ * saved.
+ * @param pin Output buffer, at least SETTINGS_BT_PIN_MAX_LEN + 1 bytes
+ */
+esp_err_t settings_get_bt_pin(char *pin, size_t len);
+
+/**
+ * Save the legacy pairing PIN: 1-16 digits, or ESP_ERR_INVALID_ARG. Does not
+ * touch the running stack; see bt_a2dp_sink_apply_pin().
+ */
+esp_err_t settings_set_bt_pin(const char *pin);
 #endif
 
 /**

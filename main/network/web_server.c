@@ -37,6 +37,9 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#ifdef CONFIG_BT_A2DP_ENABLE
+#include "a2dp_sink.h"
+#endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
 #include "sendspin.h"
@@ -1601,6 +1604,9 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   cJSON_AddBoolToObject(info, "bt_supported", true);
   cJSON_AddBoolToObject(info, "bt_enabled", settings_bt_enabled_configured());
   cJSON_AddBoolToObject(info, "bt_active", settings_bt_enabled());
+  char bt_pin[SETTINGS_BT_PIN_MAX_LEN + 1];
+  settings_get_bt_pin(bt_pin, sizeof(bt_pin));
+  cJSON_AddStringToObject(info, "bt_pin", bt_pin);
 #else
   cJSON_AddBoolToObject(info, "bt_supported", false);
 #endif
@@ -1761,6 +1767,9 @@ static esp_err_t bt_mode_get_handler(httpd_req_t *req) {
   cJSON_AddBoolToObject(json, "restart_required",
                         settings_bt_enabled_configured() !=
                             settings_bt_enabled());
+  char pin[SETTINGS_BT_PIN_MAX_LEN + 1];
+  settings_get_bt_pin(pin, sizeof(pin));
+  cJSON_AddStringToObject(json, "pin", pin);
   cJSON_AddBoolToObject(json, "success", true);
   char *json_str = cJSON_Print(json);
   httpd_resp_set_type(req, "application/json");
@@ -1784,21 +1793,38 @@ static esp_err_t bt_mode_post_handler(httpd_req_t *req) {
     return ESP_FAIL;
   }
 
+  // Either field or both: {"enabled": bool}, {"pin": "digits"}.
   cJSON *response = cJSON_CreateObject();
   cJSON *val = cJSON_GetObjectItem(json, "enabled");
-  if (!val || !cJSON_IsBool(val)) {
-    cJSON_AddBoolToObject(response, "success", false);
-    cJSON_AddStringToObject(response, "error", "Expected {\"enabled\": bool}");
-  } else {
-    const bool enabled = cJSON_IsTrue(val);
-    esp_err_t err = settings_set_bt_enabled(enabled);
-    cJSON_AddBoolToObject(response, "success", err == ESP_OK);
-    if (err != ESP_OK) {
-      cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
+  cJSON *pin = cJSON_GetObjectItem(json, "pin");
+  const char *error = NULL;
+  if ((!val && !pin) || (val && !cJSON_IsBool(val)) ||
+      (pin && !cJSON_IsString(pin))) {
+    error = "Expected {\"enabled\": bool} and/or {\"pin\": string}";
+  } else if (pin) {
+    esp_err_t err = settings_set_bt_pin(pin->valuestring);
+    if (err == ESP_ERR_INVALID_ARG) {
+      error = "The PIN must be 1 to 16 digits";
+    } else if (err != ESP_OK) {
+      error = esp_err_to_name(err);
     } else {
-      cJSON_AddBoolToObject(response, "restart_required",
-                            enabled != settings_bt_enabled());
+      // Live for the next device that pairs; no restart needed.
+      bt_a2dp_sink_apply_pin();
     }
+  }
+  if (!error && val) {
+    esp_err_t err = settings_set_bt_enabled(cJSON_IsTrue(val));
+    if (err != ESP_OK) {
+      error = esp_err_to_name(err);
+    }
+  }
+  cJSON_AddBoolToObject(response, "success", error == NULL);
+  if (error) {
+    cJSON_AddStringToObject(response, "error", error);
+  } else {
+    cJSON_AddBoolToObject(response, "restart_required",
+                          settings_bt_enabled_configured() !=
+                              settings_bt_enabled());
   }
 
   char *json_str = cJSON_Print(response);

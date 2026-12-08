@@ -26,8 +26,8 @@ handed back to the rest of the firmware at boot, so the speaker has close to the
 build without Bluetooth.
 
 The setting is also available over HTTP: `GET /api/bluetooth/mode` returns
-`{"enabled": bool, "restart_required": bool}`, and `POST /api/bluetooth/mode` with
-`{"enabled": true}` or `{"enabled": false}` changes it.
+`{"enabled": bool, "restart_required": bool, "pin": "digits"}`, and `POST /api/bluetooth/mode`
+with `{"enabled": bool}`, `{"pin": "digits"}` or both changes it.
 
 ## How it works
 
@@ -48,8 +48,13 @@ shows how the two protocols hand off to each other.
 ## Pairing
 
 The device advertises the same name as your AirPlay device name, which you set in the web
-interface. Pairing uses a fixed PIN, `05032026` by default, configurable under
-**Bluetooth Configuration** in `menuconfig`.
+interface. Pairing uses a fixed PIN, set under **Bluetooth pairing PIN** in the Playback card
+of the Overview page: 1 to 16 digits. A new PIN applies to the next device that pairs,
+without a restart, and devices already paired keep working. It can be set while Bluetooth is
+switched off, ready for when it is turned on.
+
+Until you set one, the PIN is the build's default, `05032026` (`0000` on the SmartAmp), which
+is `CONFIG_BT_PIN_CODE` under **Bluetooth Configuration** in `menuconfig`.
 
 Secure Simple Pairing (SSP) can optionally be enabled for Bluetooth 2.1+ devices, which
 uses numeric confirmation instead of a PIN. SSP needs a display to show the confirmation
