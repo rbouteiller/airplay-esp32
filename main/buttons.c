@@ -26,6 +26,7 @@
 #include "spiram_task.h"
 
 #include "board_common.h"
+#include "board_config.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
@@ -42,15 +43,10 @@ static const char *TAG = "buttons";
 #define DOUBLE_CLICK_MS  350  // Window to detect a second play/pause press
 #define ACTION_QUEUE_LEN 8
 
-#define BTN_ROTARY_ENABLED 0
-// defined() is required: an undefined int Kconfig reads as 0 in #if, which
-// would sail past the >= 0 test and enable the encoder on GPIO 0.
-#if defined(CONFIG_BTN_ROTARY_A_GPIO) && defined(CONFIG_BTN_ROTARY_B_GPIO)
-#if CONFIG_BTN_ROTARY_A_GPIO >= 0 && CONFIG_BTN_ROTARY_B_GPIO >= 0
-#undef BTN_ROTARY_ENABLED
-#define BTN_ROTARY_ENABLED 1
-#endif
-#endif
+// The rotary encoder's pins (board config "buttons.rotary_a/_b"), or -1.
+// Read by the ISR, so in DRAM.
+static DRAM_ATTR int s_rotary_a = -1;
+static DRAM_ATTR int s_rotary_b = -1;
 // A detent on a common encoder (e.g. EC11) is one full quadrature cycle
 #define ROTARY_STEPS_PER_DETENT 4
 
@@ -90,7 +86,6 @@ static void post_button_action(button_id_t id) {
   xQueueSend(s_action_queue, &action, 0);
 }
 
-#if BTN_ROTARY_ENABLED
 static void IRAM_ATTR post_button_action_from_isr(button_id_t id,
                                                   BaseType_t *woken) {
   int action = (int)id;
@@ -99,7 +94,6 @@ static void IRAM_ATTR post_button_action_from_isr(button_id_t id,
   }
   xQueueSendFromISR(s_action_queue, &action, woken);
 }
-#endif
 
 // Dedicated task that processes button actions — has enough stack for
 // mDNS discovery + HTTP requests that DACP requires.
@@ -200,7 +194,6 @@ static void debounce_timer_cb(TimerHandle_t timer) {
       xTimerStop(btn->long_press_timer, 0);
     }
 
-#if CONFIG_BTN_PLAY_PAUSE_DOUBLE_CLICK
     // If the click window expired while the button was still held, dispatch
     // play/pause on release (not on the timer — that would fire mid-hold).
     if (btn->click_timer && btn->click_count == 1 &&
@@ -208,7 +201,6 @@ static void debounce_timer_cb(TimerHandle_t timer) {
       btn->click_count = 0;
       post_button_action(BTN_PLAY_PAUSE);
     }
-#endif
   }
 }
 
@@ -228,7 +220,7 @@ static void long_press_timer_cb(TimerHandle_t timer) {
   }
 
   ESP_LOGI(TAG, "Long press detected — powering off");
-  gpio_wakeup_enable(CONFIG_BTN_PLAY_PAUSE_GPIO, GPIO_INTR_LOW_LEVEL);
+  gpio_wakeup_enable(btn->gpio, GPIO_INTR_LOW_LEVEL);
   esp_sleep_enable_gpio_wakeup();
   board_power_off();
 }
@@ -262,7 +254,6 @@ static void IRAM_ATTR gpio_isr_handler(void *arg) {
   }
 }
 
-#if BTN_ROTARY_ENABLED
 // Quadrature transition table indexed by (previous << 2) | current, where a
 // state is (A << 1) | B. Valid single-line changes give +/-1; an entry of 0 is
 // either no movement or an impossible both-lines-changed transition (contact
@@ -285,7 +276,7 @@ static int IRAM_ATTR rotary_feed(uint8_t state) {
   }
 
   // Signed accumulation, so bouncing back and forth cancels itself out.
-  s_rotary_accum += delta;
+  s_rotary_accum = (int8_t)(s_rotary_accum + delta);
   if (s_rotary_accum >= ROTARY_STEPS_PER_DETENT) {
     s_rotary_accum = 0;
     return 1;
@@ -299,8 +290,8 @@ static int IRAM_ATTR rotary_feed(uint8_t state) {
 
 static void IRAM_ATTR rotary_isr_handler(void *arg) {
   (void)arg;
-  uint8_t state = (uint8_t)((gpio_get_level(CONFIG_BTN_ROTARY_A_GPIO) << 1) |
-                            gpio_get_level(CONFIG_BTN_ROTARY_B_GPIO));
+  uint8_t state =
+      (uint8_t)((gpio_get_level(s_rotary_a) << 1) | gpio_get_level(s_rotary_b));
   int step = rotary_feed(state);
   if (step == 0) {
     return;
@@ -317,7 +308,9 @@ static void IRAM_ATTR rotary_isr_handler(void *arg) {
 // Configured a pin at a time, since the two channels may not agree on whether
 // an internal pull-up is available.
 static void configure_rotary_pin(int gpio) {
-  bool has_internal_pullup = (gpio < 34);
+  // A pad that can drive an output has a pull-up; an input-only one (GPIO
+  // 34-39 on the ESP32) has none.
+  bool has_internal_pullup = GPIO_IS_VALID_OUTPUT_GPIO(gpio);
   gpio_config_t io_conf = {
       .pin_bit_mask = (1ULL << gpio),
       .mode = GPIO_MODE_INPUT,
@@ -337,22 +330,26 @@ static void configure_rotary_pin(int gpio) {
   }
 }
 
-static void configure_rotary(void) {
-  configure_rotary_pin(CONFIG_BTN_ROTARY_A_GPIO);
-  configure_rotary_pin(CONFIG_BTN_ROTARY_B_GPIO);
+static void configure_rotary(int a, int b) {
+  if (!GPIO_IS_VALID_GPIO(a) || !GPIO_IS_VALID_GPIO(b)) {
+    ESP_LOGW(TAG, "Rotary encoder: GPIO %d/%d not usable on this chip", a, b);
+    return;
+  }
+  s_rotary_a = a;
+  s_rotary_b = b;
+  configure_rotary_pin(a);
+  configure_rotary_pin(b);
 
   // Seed the state machine from the resting position, or the first edge
   // decodes against a phantom transition.
-  s_rotary_state = (uint8_t)((gpio_get_level(CONFIG_BTN_ROTARY_A_GPIO) << 1) |
-                             gpio_get_level(CONFIG_BTN_ROTARY_B_GPIO));
+  s_rotary_state = (uint8_t)((gpio_get_level(a) << 1) | gpio_get_level(b));
   s_rotary_accum = 0;
 
-  ESP_LOGI(TAG, "Rotary encoder on GPIO %d (A) / %d (B)",
-           CONFIG_BTN_ROTARY_A_GPIO, CONFIG_BTN_ROTARY_B_GPIO);
+  ESP_LOGI(TAG, "Rotary encoder on GPIO %d (A) / %d (B)", a, b);
 }
-#endif // BTN_ROTARY_ENABLED
 
-static void configure_button(button_id_t id, int gpio, bool repeatable) {
+static void configure_button(button_id_t id, int gpio, bool repeatable,
+                             bool double_click) {
   buttons[id].gpio = gpio;
   buttons[id].repeatable = repeatable;
   buttons[id].pressed = false;
@@ -362,6 +359,10 @@ static void configure_button(button_id_t id, int gpio, bool repeatable) {
   buttons[id].click_count = 0;
 
   if (gpio < 0) {
+    return;
+  }
+  if (!GPIO_IS_VALID_GPIO(gpio)) {
+    ESP_LOGW(TAG, "Button GPIO %d is not usable on this chip", gpio);
     return;
   }
 
@@ -382,16 +383,16 @@ static void configure_button(button_id_t id, int gpio, bool repeatable) {
     buttons[id].long_press_timer = xTimerCreate(
         "btn_lp", pdMS_TO_TICKS(LONG_PRESS_MS), pdFALSE, // one-shot
         (void *)(intptr_t)id, long_press_timer_cb);
-#if CONFIG_BTN_PLAY_PAUSE_DOUBLE_CLICK
-    buttons[id].click_timer = xTimerCreate(
-        "btn_clk", pdMS_TO_TICKS(DOUBLE_CLICK_MS), pdFALSE, // one-shot
-        (void *)(intptr_t)id, click_timer_cb);
-#endif
+    if (double_click) {
+      buttons[id].click_timer = xTimerCreate(
+          "btn_clk", pdMS_TO_TICKS(DOUBLE_CLICK_MS), pdFALSE, // one-shot
+          (void *)(intptr_t)id, click_timer_cb);
+    }
   }
 
-  // GPIOs 34-39 on ESP32 are input-only and lack internal pull-ups.
-  // An external pull-up resistor is required for those pins.
-  bool has_internal_pullup = (gpio < 34);
+  // Input-only pads (GPIO 34-39 on the ESP32) lack internal pull-ups, and
+  // need an external pull-up resistor.
+  bool has_internal_pullup = GPIO_IS_VALID_OUTPUT_GPIO(gpio);
   gpio_config_t io_conf = {
       .pin_bit_mask = (1ULL << gpio),
       .mode = GPIO_MODE_INPUT,
@@ -416,9 +417,11 @@ esp_err_t buttons_init(void) {
   buttons[BTN_LONG_PRESS].gpio = -1;
   buttons[BTN_CHANNEL_CYCLE].gpio = -1;
 
-  if (CONFIG_BTN_PLAY_PAUSE_GPIO < 0 && CONFIG_BTN_VOLUME_UP_GPIO < 0 &&
-      CONFIG_BTN_VOLUME_DOWN_GPIO < 0 && CONFIG_BTN_NEXT_GPIO < 0 &&
-      CONFIG_BTN_PREV_GPIO < 0 && !BTN_ROTARY_ENABLED) {
+  const board_config_t *board = board_config_get();
+  const struct board_buttons *btn = &board->buttons;
+  const bool rotary = btn->rotary_a >= 0 && btn->rotary_b >= 0;
+  if (btn->play_pause < 0 && btn->volume_up < 0 && btn->volume_down < 0 &&
+      btn->next < 0 && btn->prev < 0 && !rotary) {
     ESP_LOGI(TAG, "No buttons configured");
     return ESP_OK;
   }
@@ -438,16 +441,16 @@ esp_err_t buttons_init(void) {
   }
   task_create_spiram(button_action_task, "btn_act", 4096, NULL, 5, NULL, NULL);
 
-  // Configure each button from Kconfig (adds ISR handlers)
-  configure_button(BTN_PLAY_PAUSE, CONFIG_BTN_PLAY_PAUSE_GPIO, false);
-  configure_button(BTN_VOLUME_UP, CONFIG_BTN_VOLUME_UP_GPIO, true);
-  configure_button(BTN_VOLUME_DOWN, CONFIG_BTN_VOLUME_DOWN_GPIO, true);
-  configure_button(BTN_NEXT, CONFIG_BTN_NEXT_GPIO, false);
-  configure_button(BTN_PREV, CONFIG_BTN_PREV_GPIO, false);
+  // Configure each button from the board config (adds ISR handlers)
+  configure_button(BTN_PLAY_PAUSE, btn->play_pause, false, btn->double_click);
+  configure_button(BTN_VOLUME_UP, btn->volume_up, true, false);
+  configure_button(BTN_VOLUME_DOWN, btn->volume_down, true, false);
+  configure_button(BTN_NEXT, btn->next, false, false);
+  configure_button(BTN_PREV, btn->prev, false, false);
 
-#if BTN_ROTARY_ENABLED
-  configure_rotary();
-#endif
+  if (rotary) {
+    configure_rotary(btn->rotary_a, btn->rotary_b);
+  }
 
   ESP_LOGI(TAG, "Buttons initialized (interrupt-driven)");
   return ESP_OK;

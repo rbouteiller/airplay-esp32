@@ -29,7 +29,7 @@ void led_init(void);
 void led_audio_feed(const int16_t *pcm, size_t stereo_samples);
 
 /**
- * The same, for audio already in 32-bit I2S words (CONFIG_I2S_32BIT_OUTPUT).
+ * The same, for audio already in 32-bit I2S words (board config i2s.bits 32).
  */
 void led_audio_feed_q31(const int32_t *pcm, size_t stereo_samples);
 

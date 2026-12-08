@@ -16,6 +16,7 @@
 #include "audio_output.h"
 
 #include "audio_receiver.h"
+#include "dac.h"
 #include "audio_resample.h"
 #include "led.h"
 #include "esp_check.h"
@@ -79,7 +80,9 @@ static esp_err_t usb_input_cb(uint8_t *buf, size_t len, size_t *bytes_read,
 /* ── Volume ────────────────────────────────────────────────────────── */
 
 static void apply_volume(int16_t *buf, size_t n) {
-#ifndef CONFIG_DAC_CONTROLS_VOLUME
+  if (dac_controls_volume()) {
+    return; // the board's DAC does the volume
+  }
   // Ramp toward the target gain instead of applying volume changes
   // instantly.  An abrupt gain step mid-waveform is a discontinuity scaled
   // by the signal's current amplitude — the classic volume "zipper" click,
@@ -104,7 +107,6 @@ static void apply_volume(int16_t *buf, size_t n) {
     }
     buf[i] = (int16_t)(((int32_t)buf[i] * cur_q15) >> 15);
   }
-#endif
 }
 
 /* ── Playback task ─────────────────────────────────────────────────── */

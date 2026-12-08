@@ -1,0 +1,14 @@
+{
+  "id": "esp32-generic",
+  "name": "ESP32 Generic",
+  "chip": "esp32",
+  "generic": true,
+  "i2s": {
+    "bck": 26,
+    "ws": 25,
+    "dout": 22
+  },
+  "dac": {
+    "type": "none"
+  }
+}

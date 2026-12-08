@@ -24,9 +24,11 @@ static _Atomic uint32_t s_gen;
 /* The writer's own: one task writes to I2S. */
 static uint32_t s_seen_gen;
 static bool s_was_enabled;
+static bool s_was_wide;
 static uint32_t s_samples[AUDIO_DELAY_CHANNELS];
 static uint32_t s_pos;
-static audio_delay_word_t s_ring[AUDIO_DELAY_CHANNELS][RING];
+/* Wide enough for either word size; a 16-bit word is held sign-extended. */
+static int32_t s_ring[AUDIO_DELAY_CHANNELS][RING];
 
 static void changed(void) {
   atomic_fetch_add_explicit(&s_gen, 1, memory_order_release);
@@ -80,13 +82,16 @@ static void adopt(void) {
   s_pos = 0;
 }
 
-void audio_delay_process(audio_delay_word_t *buf, size_t frames, bool enabled) {
+void audio_delay_process(void *buf, size_t frames, bool wide, bool enabled) {
   const uint32_t gen = atomic_load_explicit(&s_gen, memory_order_acquire);
-  if (gen != s_seen_gen || enabled != s_was_enabled) {
+  if (gen != s_seen_gen || enabled != s_was_enabled || wide != s_was_wide) {
     s_seen_gen = gen;
     s_was_enabled = enabled;
+    s_was_wide = wide;
     adopt();
   }
+  int32_t *const w32 = buf;
+  int16_t *const w16 = buf;
   if (!enabled || (s_samples[0] == 0 && s_samples[1] == 0)) {
     return;
   }
@@ -96,9 +101,14 @@ void audio_delay_process(audio_delay_word_t *buf, size_t frames, bool enabled) {
       if (d == 0) {
         continue;
       }
-      audio_delay_word_t *x = &buf[i * AUDIO_DELAY_CHANNELS + ch];
-      s_ring[ch][s_pos] = *x;
-      *x = s_ring[ch][(s_pos - d) & RING_MASK];
+      const size_t at = i * AUDIO_DELAY_CHANNELS + ch;
+      s_ring[ch][s_pos] = wide ? w32[at] : w16[at];
+      const int32_t out = s_ring[ch][(s_pos - d) & RING_MASK];
+      if (wide) {
+        w32[at] = out;
+      } else {
+        w16[at] = (int16_t)out;
+      }
     }
     s_pos = (s_pos + 1u) & RING_MASK;
   }

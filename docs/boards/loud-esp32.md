@@ -97,9 +97,9 @@ arrangement on the Echo's S3 board — Ethernet, an RGB status LED and no displa
 
 !!! warning "The Loud-ESP32-S3 enable pin moved"
 
-    `CONFIG_DAC_ENABLE_GPIO` is GPIO 17 for rev G and later hardware. Rev F used GPIO 8.
-    On a rev F board, override it in a
-    [custom configuration](custom.md) or nothing will ever unmute.
+    The preset's amp enable pin (`dac.enable`) is GPIO 17, for rev G and later hardware.
+    Rev F used GPIO 8. On a rev F board, change `dac.enable` to 8 on the Hardware page
+    (see [custom board configuration](custom.md)) or nothing will ever unmute.
 
 ## Related
 

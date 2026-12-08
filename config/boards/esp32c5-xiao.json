@@ -1,0 +1,17 @@
+{
+  "id": "esp32c5-xiao",
+  "name": "Seeed XIAO ESP32-C5",
+  "chip": "esp32c5",
+  "generic": true,
+  "i2s": {
+    "bck": 8,
+    "ws": 10,
+    "dout": 9
+  },
+  "dac": {
+    "type": "none"
+  },
+  "led": {
+    "status": 27
+  }
+}

@@ -3,29 +3,27 @@ name: Build
 # Reusable firmware build, called by ci.yml (pull requests / main), release.yml
 # (tags) and beta.yml (staging).
 #
-# The target list itself lives in targets.json next to this file, because a
-# matrix has to be JSON before fromJSON() can filter it. That file is the single
-# source of truth: every entry in it gets a published binary, and every entry
-# needs a matching docs/firmware/<name>.json manifest or the browser installer
-# has nothing to point at.
+# What gets built is config/targets.json, through scripts/targets.py. Each
+# *image* there is one compiled firmware: a chip and its sdkconfig layers, a
+# configure preset of the same name in CMakePresets.json. Each *board* is an
+# image with a default board preset (config/boards/<id>.json) stamped in, and
+# nothing else differs, so a job compiles its image once and then reconfigures
+# with -DAIRPLAY_BOARD=<id> per board: that rebuilds one generated file and
+# relinks. Every idf.py call names its preset: with CMakePresets.json present,
+# idf.py otherwise picks the first one in the file.
 #
-# Each entry's name is also the name of its configure preset in
-# CMakePresets.json, which holds the chip and the layered sdkconfig defaults. The targets job reads the chip from
-# there, so a board's configuration is stated once. Every idf.py call has to
-# name its preset: with CMakePresets.json present, idf.py otherwise picks the
-# first one in the file, whatever -D options and target it is given.
-#
-# Entries flagged "core": true also build on a pull request. The rest build only
-# on staging and on a release tag, which stops the per-PR check growing a job
-# for every board variant while still publishing all of them.
+# Every published name (an image or board flagged "publish") gets
+# airplay2-receiver-<name>.bin and needs a docs/firmware/<name>.json manifest;
+# scripts/targets.py check enforces that. A pull request compiles every image
+# but stamps only the boards flagged "core".
+
 on:
   workflow_call:
     inputs:
       scope:
         description: >
-          "release" builds every target in targets.json. "core" builds only the
-          entries flagged core, which between them cover each board support
-          directory and each chip at least once.
+          Both compile every image in config/targets.json. "release" stamps
+          every published board from them; "core" only those flagged core.
         type: string
         default: release
         required: false
@@ -47,34 +45,20 @@ jobs:
       - uses: actions/checkout@v6
         with:
           sparse-checkout: |
-            .github/workflows/targets.json
+            config
+            scripts/targets.py
+            docs/firmware
             /CMakePresets.json
+            /platformio.ini
           sparse-checkout-cone-mode: false
 
       - name: Select the ${{ inputs.scope }} target list
         id: select
         run: |
           set -euo pipefail
-          targets=.github/workflows/targets.json
-          missing="$(jq -r --slurpfile p CMakePresets.json \
-            '[$p[0].configurePresets[].name] as $names
-             | .[] | select(.name as $x | $names | index($x) | not)
-             | .name' "$targets")"
-          if [ -n "$missing" ]; then
-            echo "$missing" | sed 's/^/::error::no such preset in CMakePresets.json: /'
-            exit 1
-          fi
-          if [ "${{ inputs.scope }}" = "core" ]; then
-            filter='[.[] | select(.core)]'
-          else
-            filter='.'
-          fi
-          # Add each entry's chip, read from its preset.
-          include="$(jq -c --slurpfile p CMakePresets.json \
-            "$filter | map(. as \$t | \$t + {target: (\$p[0].configurePresets[]
-              | select(.name == \$t.name) | .cacheVariables.IDF_TARGET)})" \
-            "$targets")"
-          echo "$include" | jq -r '.[].name' | sed 's/^/building /'
+          python3 scripts/targets.py check
+          include="$(python3 scripts/targets.py matrix "${{ inputs.scope }}")"
+          echo "$include" | jq -r '.[] | "building \(.name): \([.boards[].name] | join(", "))"'
           echo "include=$include" >> "$GITHUB_OUTPUT"
 
   build:
@@ -92,29 +76,26 @@ jobs:
         with:
           submodules: "recursive"
 
-      - name: Build ${{ matrix.name }}
+      - name: Build ${{ matrix.name }} and stamp its boards
         uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v6.1
           target: ${{ matrix.target }}
           command: >
-            idf.py --preset ${{ matrix.name }}
-            -DFIRMWARE_BETA=${{ inputs.beta && 'ON' || 'OFF' }} build &&
-            cd build/${{ matrix.name }} &&
-            esptool --chip ${{ matrix.target }} merge-bin --format raw -o merged-firmware.bin $(cat flash_args) &&
-            cp merged-firmware.bin ../../airplay2-receiver-${{ matrix.name }}.bin &&
-            cp airplay2-receiver.bin ../../ota-firmware-${{ matrix.name }}.bin
+            scripts/ci_build_image.sh ${{ matrix.name }} ${{ matrix.target }}
+            ${{ inputs.beta && 'ON' || 'OFF' }}
+            ${{ matrix.publish && matrix.name || '-' }} ${{ matrix.stamp }}
 
-      - name: Upload firmware artifact
+      - name: Upload firmware artifacts
         uses: actions/upload-artifact@v6
         with:
           name: firmware-${{ matrix.name }}
-          path: airplay2-receiver-${{ matrix.name }}.bin
-          if-no-files-found: error
+          path: out/airplay2-receiver-*.bin
+          if-no-files-found: ignore
 
-      - name: Upload OTA firmware artifact
+      - name: Upload OTA firmware artifacts
         uses: actions/upload-artifact@v6
         with:
           name: ota-firmware-${{ matrix.name }}
-          path: ota-firmware-${{ matrix.name }}.bin
-          if-no-files-found: error
+          path: out/ota-firmware-*.bin
+          if-no-files-found: ignore

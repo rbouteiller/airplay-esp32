@@ -16,32 +16,47 @@ Import("env")  # noqa: F821 - injected by PlatformIO
 FS_TARGETS = {"buildfs", "uploadfs", "uploadfsota"}
 
 # Both DAC drivers keep their DSP images in hf/, so each build carries only the
-# family it can actually load.
+# family it can actually load. Every driver is on unless switched off, so a
+# family's files are dropped only when its driver is explicitly disabled.
 DRIVER_ASSETS = {
-    "CONFIG_DAC_TAS57XX=y": ("hf/base-hf*.bin", "hf/tas57xx_fw*.bin"),
-    "CONFIG_DAC_TAS58XX=y": ("hf/tas5825m_fw*.bin",),
+    "CONFIG_DAC_TAS57XX": ("hf/base-hf*.bin", "hf/tas57xx_fw*.bin"),
+    "CONFIG_DAC_TAS58XX": ("hf/tas5825m_fw*.bin",),
 }
 
 
-def sdkconfig_text(project_dir):
-    """This env's sdkconfig.defaults layers concatenated, or None if unknown.
+def read(path):
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return f.read()
 
-    Read from platformio.ini, not from a generated sdkconfig — a pre: script
-    runs before CMake has configured, so no sdkconfig exists yet.
-    """
+
+def sdkconfig_text(project_dir):
+    """The config this env builds with: its generated sdkconfig if one exists,
+    otherwise its sdkconfig.defaults layers concatenated. A pre: script can run
+    before CMake has configured, so the generated file may not exist yet."""
+    generated = read(os.path.join(project_dir,
+                                  "sdkconfig." + env.subst("$PIOENV")))
+    if generated is not None:
+        return generated
     args = env.GetProjectOption("board_build.cmake_extra_args", "")
     if not isinstance(args, str):
         args = " ".join(args)
     layers = re.search(r"-DSDKCONFIG_DEFAULTS=([^\"\s]+)", args)
     if not layers:
-        return None
+        return ""
     text = ""
     for layer in layers.group(1).split(";"):
-        path = os.path.join(project_dir, layer)
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as f:
-                text += f.read()
+        # IDF loads <layer>.<target> straight after each layer.
+        for path in (layer, layer + "." + env.BoardConfig().get(
+                "build.mcu", "")):
+            text += read(os.path.join(project_dir, path)) or ""
     return text
+
+
+def disabled(config, symbol):
+    return re.search(r"^(# %s is not set|%s=n)$" % (symbol, symbol), config,
+                     re.MULTILINE) is not None
 
 
 if FS_TARGETS & set(COMMAND_LINE_TARGETS):  # noqa: F821 - SCons global
@@ -51,7 +66,7 @@ if FS_TARGETS & set(COMMAND_LINE_TARGETS):  # noqa: F821 - SCons global
            os.path.join(project_dir, "scripts", "gen_spiffs_image.py")]
     config = sdkconfig_text(project_dir)
     for symbol, patterns in DRIVER_ASSETS.items():
-        if config is not None and symbol not in config:
+        if disabled(config, symbol):
             for pattern in patterns:
                 cmd += ["--exclude", pattern]
     cmd += [env.subst("$PROJECT_DATA_DIR"), staged]

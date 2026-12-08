@@ -57,6 +57,12 @@ void dac_tas57xx_set_channel_mute(int ch, bool mute);
 /** True while the channel is silenced. */
 bool dac_tas57xx_get_channel_mute(int ch);
 
+/**
+ * True when the mains amplifier has a miniDSP (a TAS575x, not a TAS578x), so
+ * it can run a HybridFlow, whether or not one is loaded right now.
+ */
+bool dac_tas57xx_has_minidsp(void);
+
 /** Which input channel a bi-amp hybrid flow's mixer feeds both ways from. */
 typedef enum {
   TAS57XX_INPUT_MIX = 0, /**< (L+R)/2 */
@@ -140,7 +146,9 @@ bool dac_tas57xx_flow_base_available(int flow);
  *
  * Flow 0 removes the working flow instead, leaving the part on its ROM stereo
  * program. That is the only setting a TAS57xx without a usable HybridFlow can
- * run, and it discards nothing but the flow file - the saved tunings stay.
+ * run, and it discards nothing but the flow file - the saved tunings stay. A
+ * marker file keeps it off across reboots; without a flow or that marker the
+ * part boots on HF1.
  */
 esp_err_t dac_tas57xx_select_flow(int flow);
 

@@ -46,6 +46,31 @@ int xSemaphoreGive(SemaphoreHandle_t mutex) {
 void vTaskDelay(uint32_t ticks) {
   (void)ticks;
 }
+/* The fault poll task is never run: the mock board has a fault line. */
+int xTaskCreate(void (*fn)(void *), const char *name, uint32_t stack,
+                void *arg, int priority, TaskHandle_t *handle) {
+  (void)fn;
+  (void)name;
+  (void)stack;
+  (void)arg;
+  (void)priority;
+  *handle = (void *)1;
+  return pdPASS;
+}
+void vTaskDelete(TaskHandle_t task) {
+  (void)task;
+}
+static const dac_hw_t s_mock_hw = {
+    .fault_gpio = 1,
+    .enable_gpio = -1,
+    .mclk_gpio = -1,
+    .bck_gpio = 1,
+    .ws_gpio = 2,
+    .gain_unknown_supply_db = -10,
+};
+const dac_hw_t *dac_hw(void) {
+  return &s_mock_hw;
+}
 esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus, uint16_t address,
                            int timeout) {
   (void)bus;

@@ -59,7 +59,7 @@ jobs:
               echo "::warning::$name did not build, no beta binary published for it"
               missing=$((missing + 1))
             fi
-          done < <(jq -r '.[].name' .github/workflows/targets.json)
+          done < <(python3 scripts/targets.py published)
           if [ ! -d beta-artifacts ] || [ -z "$(ls -A beta-artifacts 2>/dev/null)" ]; then
             echo "::error::No target built, nothing to publish"
             exit 1

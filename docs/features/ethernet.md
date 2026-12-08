@@ -49,17 +49,21 @@ ESP32 and ESP32-S3 revisions of the Brick use different pins.
 
 ## Configuration
 
-Ethernet is enabled by default in every Esparagus Audio Brick build, on both revisions.
-GPIOs can be changed under **Board Configuration → SPI and Ethernet Configuration** in
-`menuconfig`.
+Every firmware image has the W5500 driver built in. Whether a board has one, and on which
+pins, is part of its [board configuration](../boards/custom.md): the Esparagus Audio Brick
+presets, on both revisions, and the other boards with a W5500 turn it on. To add one to
+another board, or change its pins, set the `ethernet` section (`"type": "w5500"`, `cs`,
+`int`, `rst`) and the shared `spi` bus (`clk`, `mosi`, `miso`) on the device's
+**Hardware** page, or in the board's JSON (`config/boards/<id>.json`) for a build default:
 
-To disable it, set:
-
-```ini
-CONFIG_ETH_W5500_ENABLED=n
+```json
+"spi": { "clk": 18, "mosi": 23, "miso": 19 },
+"ethernet": { "type": "w5500", "cs": 5, "int": 35, "rst": 14 }
 ```
 
-When disabled, all Ethernet code is compiled out — no impact on flash size or RAM.
+A board whose `ethernet.type` is `none` never starts it. To leave the driver out of an
+image altogether, build with `CONFIG_ETH_W5500_ENABLED=n`; all Ethernet code is then
+compiled out.
 
 !!! note "MAC address"
 

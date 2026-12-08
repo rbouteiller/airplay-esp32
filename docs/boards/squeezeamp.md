@@ -40,9 +40,11 @@ a 4 MB SqueezeAMP.
 
 ## What the build configures
 
-The SqueezeAMP build selects the TAS57xx DAC driver automatically through Kconfig
-(`CONFIG_DAC_TAS57XX`) and sets the correct I2S and I2C pins. Audio buffers are reduced
-from 5000 to 2500 frames to fit the original ESP32's more limited PSRAM bandwidth.
+The SqueezeAMP build is the ESP32 firmware with the `squeezeamp` board preset
+(`config/boards/squeezeamp.json`) as its default. The preset selects the TAS57xx DAC
+driver (`dac.type: tas57xx`) and sets the I2S, I2C, S/PDIF, mute, fault and LED pins;
+all of them can be changed on the Hardware page — see
+[custom board configuration](custom.md).
 
 ## Hybrid flow DSP
 

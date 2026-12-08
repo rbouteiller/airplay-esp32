@@ -1,0 +1,15 @@
+{
+  "id": "waveshare-esp32p4",
+  "name": "Waveshare ESP32-P4 Module Dev Kit",
+  "chip": "esp32p4",
+  "generic": true,
+  "i2s": {
+    "mclk": 1,
+    "bck": 4,
+    "ws": 22,
+    "dout": 5
+  },
+  "dac": {
+    "type": "none"
+  }
+}

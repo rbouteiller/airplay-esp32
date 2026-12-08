@@ -1,0 +1,185 @@
+{
+  "$comment": [
+    "What gets built. images: one compiled firmware each, a chip plus",
+    "its sdkconfig layers (config/sdkconfig.defaults, then ESP-IDF's",
+    "config/sdkconfig.defaults.<chip>, then 'defaults'). boards: an image with",
+    "a default board preset (config/boards/<board>.json, 'board' defaulting to",
+    "the name) stamped in. 'publish' ships airplay2-receiver-<name>.bin and needs",
+    "docs/firmware/<name>.json; 'core' boards are also stamped on a pull",
+    "request; 'ci': false keeps an image out of CI. scripts/targets.py",
+    "generates CMakePresets.json from this file."
+  ],
+  "images": {
+    "esp32": {
+      "target": "esp32",
+      "publish": true
+    },
+    "esp32s2": {
+      "target": "esp32s2",
+      "publish": true
+    },
+    "esp32s3": {
+      "target": "esp32s3",
+      "publish": true
+    },
+    "esp32s3-uac": {
+      "target": "esp32s3",
+      "defaults": [
+        "config/sdkconfig.defaults.uac"
+      ]
+    },
+    "esp32s3-usb": {
+      "target": "esp32s3",
+      "defaults": [
+        "config/sdkconfig.defaults.usb"
+      ]
+    },
+    "esp32c5": {
+      "target": "esp32c5"
+    },
+    "esp32s31": {
+      "target": "esp32s31",
+      "ci": false
+    },
+    "esp32p4": {
+      "target": "esp32p4",
+      "ci": false
+    }
+  },
+  "boards": {
+    "waveshare-esp32s3": {
+      "image": "esp32s3",
+      "publish": true,
+      "core": true
+    },
+    "esp32c5-xiao": {
+      "image": "esp32c5",
+      "publish": true,
+      "core": true
+    },
+    "squeezeamp": {
+      "image": "esp32",
+      "publish": true,
+      "core": true
+    },
+    "esparagus-audio-brick": {
+      "image": "esp32",
+      "publish": true,
+      "core": true
+    },
+    "esparagus-audio-brick-s3": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "esparagus-audio-brick-dual-dac": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "esparagus-audio-brick-dual-uac": {
+      "board": "esparagus-audio-brick-dual-dac",
+      "image": "esp32s3-uac",
+      "publish": true,
+      "core": true
+    },
+    "esparagus-louder": {
+      "image": "esp32",
+      "publish": true
+    },
+    "esparagus-louder-s3": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "esparagus-echo": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "hifi-esp32": {
+      "image": "esp32",
+      "publish": true
+    },
+    "hifi-esp32-plus": {
+      "image": "esp32",
+      "publish": true
+    },
+    "hifi-esparagus": {
+      "image": "esp32",
+      "publish": true
+    },
+    "hifi-esp32-s3": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "hifi-esp32-s3-plus": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "hifi-esparagus-s3": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "loud-esp32": {
+      "image": "esp32",
+      "publish": true
+    },
+    "loud-esparagus": {
+      "image": "esp32",
+      "publish": true
+    },
+    "loud-esp32-s3": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "amped-esp32": {
+      "image": "esp32",
+      "publish": true
+    },
+    "amped-esparagus": {
+      "image": "esp32",
+      "publish": true
+    },
+    "amped-esp32-s3": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "amped-esp32-plus": {
+      "image": "esp32",
+      "publish": true
+    },
+    "amped-esp32-s3-plus": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "louder-esp32": {
+      "image": "esp32",
+      "publish": true
+    },
+    "louder-esp32-plus": {
+      "image": "esp32",
+      "publish": true
+    },
+    "louder-esp32-s3": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "louder-esp32-s3-plus": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "louder-esp32-s3-pro": {
+      "image": "esp32s3",
+      "publish": true
+    },
+    "louder-esp32-s3-mini": {
+      "image": "esp32s3",
+      "publish": true,
+      "core": true
+    },
+    "amped-esparagus-plus-s3": {
+      "image": "esp32s3"
+    },
+    "louder-esp32-s3-mini-uac": {
+      "board": "louder-esp32-s3-mini",
+      "image": "esp32s3-uac"
+    }
+  }
+}

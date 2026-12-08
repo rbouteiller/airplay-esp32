@@ -39,6 +39,6 @@ with tempfile.TemporaryDirectory(prefix="husb238a-tests-") as temporary:
     ]
     # The board's limit at its default, and below the charger's top offer.
     for max_volts in (20, 15):
-        subprocess.run(command + [f"-DCONFIG_HUSB238A_MAX_VOLTS={max_volts}"],
+        subprocess.run(command + [f"-DTEST_MAX_VOLTS={max_volts}"],
                        check=True)
         subprocess.run([str(build / "test")], check=True)

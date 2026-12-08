@@ -6,7 +6,8 @@ flows, and the firmware can load one, tune it live from a web page, and keep the
 across reboots.
 
 The tuning page is at `http://<device-ip>/hf`, or **HybridFlow Tuning** on the settings
-page. It only appears on a build with `CONFIG_DAC_TAS57XX`.
+page. It appears whenever the board config's DAC is a TAS57xx with a miniDSP, whether a
+flow is running or switched off.
 
 ## Hardware requirement
 
@@ -34,6 +35,14 @@ curl "http://<device-ip>/api/hf/flow"
 
 `active` is `0` when no flow is loaded, and `available` lists the flows this device has a
 base image for.
+
+The tuning page offers three settings: **No HybridFlow** (off), **Full-range stereo EQ**
+(HF1) and **Bi-amp speaker** (HF3). A DSP-capable part starts on HF1: at boot, with no
+working flow on flash (a fresh install, or a new SPIFFS image), the driver copies the HF1
+base for the output rate into `tas57xx_fw.bin` and runs that. Switching the flow off
+leaves a `tas57xx_fw.off` marker, so the part stays on its built-in stereo program across
+reboots until a flow is chosen again. A new SPIFFS image clears both, and the next boot is
+on HF1 again.
 
 ## The two flows
 
@@ -101,6 +110,8 @@ curl -X POST "http://<device-ip>/api/hf/flow" \
      -H 'Content-Type: application/json' -d '{"flow":3}'
 ```
 
+`{"flow":0}` switches it off.
+
 ## Apply, Commit and Revert
 
 The tuning page distinguishes three things, and the difference matters:
@@ -124,7 +135,8 @@ is a gain inside the flow, so it belongs to the tuning and only Commit persists 
 | Path | Contents |
 | --- | --- |
 | `/spiffs/hf/base-hf<n>-<rate>.bin` | Pristine base flow, never written to |
-| `/spiffs/hf/tas57xx_fw.bin` | The working flow, rewritten by Commit |
+| `/spiffs/hf/tas57xx_fw.bin` | The working flow, rewritten by Commit; copied from the HF1 base if absent at boot |
+| `/spiffs/hf/tas57xx_fw.off` | Present while the flow is switched off; stops the HF1 default |
 | `/spiffs/hf/hf1.cfg` | Committed HF1 tuning |
 | `/spiffs/hf/hf3.cfg` | Committed HF3 tuning |
 

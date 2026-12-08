@@ -14,6 +14,7 @@ typedef int esp_err_t;
 #define ESP_ERR_INVALID_ARG   0x102
 #define ESP_ERR_INVALID_STATE 0x103
 #define ESP_ERR_NOT_FOUND     0x105
+#define ESP_ERR_NOT_SUPPORTED 0x106
 const char *esp_err_to_name(esp_err_t err);
 void mock_log(const char *tag, const char *format, ...);
 #define ESP_LOGE mock_log
@@ -54,16 +55,28 @@ typedef struct {
   uint64_t pin_bit_mask;
   int mode, pull_up_en, pull_down_en, intr_type;
 } gpio_config_t;
+#define GPIO_MODE_INPUT       0
 #define GPIO_MODE_OUTPUT      1
+#define GPIO_MODE_OUTPUT_OD   2
 #define GPIO_PULLUP_DISABLE   0
+#define GPIO_PULLUP_ENABLE    1
 #define GPIO_PULLDOWN_DISABLE 0
 #define GPIO_INTR_DISABLE     0
 esp_err_t gpio_config(const gpio_config_t *config);
 esp_err_t gpio_set_level(int gpio, uint32_t level);
+int gpio_get_level(int gpio);
+esp_err_t gpio_set_direction(int gpio, int mode);
+void esp_rom_delay_us(uint32_t us);
+void esp_rom_gpio_pad_select_gpio(uint32_t gpio);
+void esp_deep_sleep_start(void);
+#define U0TXD_GPIO_NUM 1
+#define U0RXD_GPIO_NUM 3
+#define ESP_LOGD       mock_log
 
 typedef struct {
   int mosi_io_num, miso_io_num, sclk_io_num, quadwp_io_num, quadhd_io_num;
 } spi_bus_config_t;
+typedef int spi_host_device_t;
 #define SPI2_HOST       1
 #define SPI_DMA_CH_AUTO 0
 esp_err_t spi_bus_initialize(int host, const spi_bus_config_t *config, int dma);
@@ -78,12 +91,12 @@ void vTaskDelay(uint32_t ticks);
 #define pdMS_TO_TICKS(ms) (ms)
 
 esp_err_t settings_get_volume(float *volume);
-#define CONFIG_PCM51XX_MAX_VOLUME 0
-#define CONFIG_DAC_PLAIN_DELAY_UNKNOWN 1
-#define CONFIG_PCM51XX_I2C_ADDR   0x4D
-#define CONFIG_DAC_ENABLE_GPIO    13
-#define CONFIG_DAC_I2C_SDA        21
-#define CONFIG_DAC_I2C_SCL        27
-#define CONFIG_SPI_MOSI_GPIO      23
-#define CONFIG_SPI_MISO_GPIO      19
-#define CONFIG_SPI_CLK_GPIO       18
+
+/* The image: only the PCM512x driver is built in. */
+#define CONFIG_DAC_PCM51XX         1
+#define CONFIG_IDF_TARGET_ESP32S3  0
+#define CONFIG_PCM51XX_MAX_VOLUME  0
+
+/* The HiFi-ESP32-Plus wiring, as its board config gives it. */
+#define TEST_PCM51XX_I2C_ADDR 0x4D
+#define TEST_DAC_ENABLE_GPIO  13

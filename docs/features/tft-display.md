@@ -44,28 +44,31 @@ none of this wiring applies to them — the pins are in their own pages:
 
 ## Enabling
 
-The display is **disabled by default**, except on the boards above.
+The display is **off by default**, except on the boards above. The ESP32-S3 firmware has
+the ST7789 driver built in (`CONFIG_DISPLAY_TFT`), so turning it on only means telling it
+where the panel is: on the device's **Hardware** page, or in a board's JSON
+(`config/boards/<id>.json`) to make it a build's default. See
+[custom board configuration](../boards/custom.md). For the wiring above:
 
-=== "menuconfig"
+```json
+"spi": { "clk": 18, "mosi": 17 },
+"display": {
+  "driver": "st7789",
+  "bus": "spi",
+  "width": 320,
+  "height": 170,
+  "gap_y": 35,
+  "cs": 15,
+  "dc": 16,
+  "rst": 21,
+  "bl": 38
+}
+```
 
-    ```bash
-    idf.py menuconfig
-    # AirPlay Receiver → Display Configuration → Enable display
-    # Select driver: ST7789 TFT (320×170 landscape)
-    ```
-
-=== "sdkconfig defaults"
-
-    ```ini
-    CONFIG_DISPLAY_ENABLED=y
-    CONFIG_DISPLAY_DRIVER_ST7789=y
-    CONFIG_DISPLAY_SPI_CLK=18
-    CONFIG_DISPLAY_SPI_MOSI=17
-    CONFIG_DISPLAY_SPI_CS=15
-    CONFIG_DISPLAY_SPI_DC=16
-    CONFIG_DISPLAY_SPI_RST=21
-    CONFIG_DISPLAY_BL_GPIO=38
-    ```
+The clock and data lines are the board's shared SPI bus (`spi`), which W5500 Ethernet uses
+too. `gap_x` and `gap_y` offset the 320×170 window inside the controller's 320×240 RAM;
+the 1.9" panel needs `gap_y` 35, while a full 320×240 panel takes 0 for both. Changes
+take effect on restart.
 
 ## Background image
 

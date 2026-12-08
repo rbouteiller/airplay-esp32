@@ -15,7 +15,7 @@ is what the part can do rather than which build you flash:
   flow-select register, so the driver skips a dump rather than write it to the wrong
   place. See [TAS5805M boards](esparagus-audio-brick.md#tas5805m-boards).
 
-Volume is done in the amplifier (`CONFIG_DAC_CONTROLS_VOLUME`) rather than in software.
+Volume is done in the amplifier rather than in software.
 
 ## Variants
 
@@ -49,15 +49,17 @@ the Louder-ESP32-S3's pins, without the Ethernet or the display. Sonocotta's
 configurations for the 42 mm and 55 mm boards share the pins and the output wiring.
 
 Its amplifier is **bridged (PBTL)**: the board ties each channel's two half-bridges
-together, so all four drive the one speaker. That is wiring, not a setting, so the board
-has a build of its own. `louder-esp32-s3-mini` sets `CONFIG_TAS58XX_FORCE_PBTL`, which
-brings the amplifier up bridged before its outputs ever switch, and locks the Configuration
-page's Primary amplifier choice to bridged.
+together, so all four drive the one speaker. That is wiring, not a preference, so the
+board has a preset and a build of its own. The `louder-esp32-s3-mini` board configuration
+sets `dac.pbtl: true`, which brings the amplifier up bridged before its outputs ever switch,
+and locks the Configuration page's Primary amplifier choice to bridged.
 
-!!! danger "Only flash the Mini's own build"
+!!! danger "Only run the Mini's own board configuration"
 
-    Every other Louder build starts the amplifier as a stereo pair, which drives the tied
-    half-bridges against each other, and lets the Speaker page choose stereo.
+    Every other Louder preset starts the amplifier as a stereo pair, which drives the tied
+    half-bridges against each other, and lets the Speaker page choose stereo. Flash the
+    Mini's own build, or pick the Louder-ESP32-S3-Mini preset on the Hardware page, and
+    leave `dac.pbtl` on if you edit the board there.
 
 A bridged TAS5805M plays the left I2S channel, and the TAS5805M has no input mixer to sum
 the pair into it here. So the board starts with the output channel set to **Mono (L+R)**.
@@ -119,7 +121,8 @@ frequencies that is often hard to hear.
 
     The board's supply capacitors are rated for 25 V and the TAS5805M for 26.4 V. The
     trigger can negotiate up to 48 V from an EPR charger, but the firmware only ever asks
-    for the fixed 5–20 V offers, and never above `CONFIG_HUSB238A_MAX_VOLTS`.
+    for the fixed 5–20 V offers, and never above the board's `usb_pd.max_volts` (20 in
+    the Mini's preset).
 
 ## Louder-ESP32-S3-Pro
 

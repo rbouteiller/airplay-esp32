@@ -20,7 +20,8 @@
 #include "esp_idf_version.h"
 #include "esp_mac.h"
 #include "board_utils.h"
-#include "iot_board.h"
+#include "board_common.h"
+#include "board_config.h"
 
 // The W5500 MAC/PHY driver moved out of esp_eth into its own managed
 // component (espressif/w5500) in ESP-IDF 6.0, which also split
@@ -88,7 +89,15 @@ esp_err_t ethernet_init(void) {
     return ESP_OK;
   }
 
-  // Verify SPI bus is ready (board.c must have initialized it)
+  const board_config_t *board = board_config_get();
+  if (board->eth.type != BOARD_ETH_W5500) {
+    return ESP_ERR_NOT_SUPPORTED; // this board has none
+  }
+  const int cs_gpio = board->eth.cs;
+  const int int_gpio = board->eth.irq;
+  const int rst_gpio = board->eth.rst;
+
+  // The board core brings the SPI bus up for a board with Ethernet.
   if (iot_board_get_handle(BOARD_SPI_ETH_ID) == NULL) {
     ESP_LOGE(TAG, "SPI bus not initialized — cannot init W5500");
     return ESP_ERR_INVALID_STATE;
@@ -115,40 +124,41 @@ esp_err_t ethernet_init(void) {
   s_eth_netif = esp_netif_new(&netif_cfg);
 
   // Hardware reset the W5500 before SPI communication
-#if BOARD_ETH_RST_GPIO >= 0
-  gpio_config_t rst_cfg = {
-      .pin_bit_mask = (1ULL << BOARD_ETH_RST_GPIO),
-      .mode = GPIO_MODE_OUTPUT,
-      .pull_up_en = GPIO_PULLUP_DISABLE,
-      .pull_down_en = GPIO_PULLDOWN_DISABLE,
-      .intr_type = GPIO_INTR_DISABLE,
-  };
-  gpio_config(&rst_cfg);
-  gpio_set_level(BOARD_ETH_RST_GPIO, 0);
-  vTaskDelay(pdMS_TO_TICKS(10));
-  gpio_set_level(BOARD_ETH_RST_GPIO, 1);
-  vTaskDelay(pdMS_TO_TICKS(10));
-  ESP_LOGI(TAG, "W5500 hardware reset complete (GPIO %d)", BOARD_ETH_RST_GPIO);
-#endif
+  if (rst_gpio >= 0) {
+    gpio_config_t rst_cfg = {
+        .pin_bit_mask = (1ULL << rst_gpio),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&rst_cfg);
+    gpio_set_level(rst_gpio, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(rst_gpio, 1);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    ESP_LOGI(TAG, "W5500 hardware reset complete (GPIO %d)", rst_gpio);
+  }
 
   // Configure SPI device for W5500 (bus already initialized by board.c)
   spi_device_interface_config_t spi_devcfg = {
       .mode = 0,
       .clock_speed_hz = ETH_SPI_CLOCK_MHZ * 1000 * 1000,
       .queue_size = 16,
-      .spics_io_num = BOARD_ETH_CS_GPIO,
+      .spics_io_num = cs_gpio,
   };
 
   eth_w5500_config_t w5500_config =
       ETH_W5500_DEFAULT_CONFIG(BOARD_SPI_HOST, &spi_devcfg);
-  W5500_BASE(w5500_config).int_gpio_num = BOARD_ETH_INT_GPIO;
-#if BOARD_ETH_INT_GPIO < 0
-  W5500_BASE(w5500_config).poll_period_ms = 10;
-#else
-  // The W5500 driver registers its own per-pin handler, so the shared ISR
-  // service must already exist (boards without a fault pin don't install it).
-  board_gpio_isr_init();
-#endif
+  W5500_BASE(w5500_config).int_gpio_num = int_gpio;
+  if (int_gpio < 0) {
+    W5500_BASE(w5500_config).poll_period_ms = 10;
+  } else {
+    // The W5500 driver registers its own per-pin handler, so the shared ISR
+    // service must already exist (boards without a fault pin don't install
+    // it).
+    board_gpio_isr_init();
+  }
 
   // Create MAC instance
   eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
@@ -208,8 +218,8 @@ esp_err_t ethernet_init(void) {
     return ret;
   }
 
-  ESP_LOGI(TAG, "W5500 Ethernet initialized (CS=%d, INT=%d, RST=%d)",
-           BOARD_ETH_CS_GPIO, BOARD_ETH_INT_GPIO, BOARD_ETH_RST_GPIO);
+  ESP_LOGI(TAG, "W5500 Ethernet initialized (CS=%d, INT=%d, RST=%d)", cs_gpio,
+           int_gpio, rst_gpio);
   return ESP_OK;
 }
 

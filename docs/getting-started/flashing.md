@@ -26,6 +26,11 @@ Each board has an **Install** button for the latest release and, beside it, a da
 Every build for the original ESP32 includes [Bluetooth A2DP](../features/bluetooth.md). It
 is off until you switch it on in the web UI.
 
+Each board's build is the firmware for its chip with that board set as the default. Any
+build runs on any board with the same chip: if yours is not listed, install the generic
+build for its chip and choose or describe the board on the device's **Hardware** page
+(see [custom board configuration](../boards/custom.md)). The choice is kept across updates.
+
 ### Generic boards
 
 <div class="grid cards" markdown>
@@ -39,6 +44,21 @@ is off until you switch it on in the web UI.
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
     </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/esp32s3.json">
+      <button slot="activate" class="md-button md-button--beta">Install beta</button>
+      <span slot="unsupported"></span>
+      <span slot="not-allowed"></span>
+    </esp-web-install-button>
+
+-   __ESP32 + external DAC__
+
+    The build for any original ESP32 with 8 MB of flash and PSRAM, with a PCM5102A or
+    similar I2S DAC.
+
+    <esp-web-install-button manifest="/airplay-esp32/firmware/esp32.json">
+      <button slot="activate" class="md-button md-button--primary">Install</button>
+      <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
+      <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/esp32.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -101,20 +121,6 @@ is off until you switch it on in the web UI.
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
     </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/squeezeamp.json">
-      <button slot="activate" class="md-button md-button--beta">Install beta</button>
-      <span slot="unsupported"></span>
-      <span slot="not-allowed"></span>
-    </esp-web-install-button>
-
--   __SmartAmp__
-
-    ESP32 + Bluetooth A2DP.
-
-    <esp-web-install-button manifest="/airplay-esp32/firmware/smartamp.json">
-      <button slot="activate" class="md-button md-button--primary">Install</button>
-      <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
-      <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/smartamp.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -624,13 +630,13 @@ cd airplay-esp32
 # 3. Activate the ESP-IDF environment
 source /path/to/esp-idf/export.sh
 
-# 4. Build and flash, including the SPIFFS "storage" partition from data/
-idf.py set-target esp32s3
-idf.py build
-idf.py -p /dev/ttyUSB0 flash
+# 4. Build and flash, including the SPIFFS "storage" partition from data/.
+#    Name a preset: a chip image (esp32s3, esp32, ...) or a board (louder-esp32-s3, ...)
+idf.py --preset esp32s3 build
+idf.py --preset esp32s3 -p /dev/ttyUSB0 flash
 
 # 5. Optionally monitor the serial output
-idf.py -p /dev/ttyUSB0 monitor
+idf.py --preset esp32s3 -p /dev/ttyUSB0 monitor
 ```
 
 Unlike PlatformIO, `idf.py flash` writes the SPIFFS partition in the same step, so there

@@ -7,6 +7,16 @@
 
 #include "audio_delay.h"
 
+#include <stdint.h>
+
+/* The word size under test: run.py builds once per width. */
+#ifdef TEST_WIDE
+typedef int32_t audio_delay_word_t;
+#else
+typedef int16_t audio_delay_word_t;
+#define TEST_WIDE 0
+#endif
+
 #include <stdio.h>
 #include <string.h>
 
@@ -43,7 +53,7 @@ static void fill(size_t frames) {
 static void run(size_t frames, bool enabled) {
   for (size_t i = 0; i < frames; i += BLOCK) {
     audio_delay_process(s_buf + 2 * i, frames - i < BLOCK ? frames - i : BLOCK,
-                        enabled);
+                        TEST_WIDE, enabled);
   }
 }
 

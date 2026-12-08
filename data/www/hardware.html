@@ -1,0 +1,347 @@
+<!DOCTYPE html><html><head>
+<meta charset='UTF-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Hardware - AirPlay Receiver</title>
+<link rel='stylesheet' href='/app.css'>
+<style>
+details.sec{background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:16px;padding:0 20px;min-width:0}
+details.sec[open]{padding-bottom:20px}
+details.sec>summary{cursor:pointer;padding:16px 0;font-size:16px;font-weight:600;color:#e94560;list-style:none}
+details.sec>summary::-webkit-details-marker{display:none}
+details.sec>summary::before{content:'\25B8';display:inline-block;width:1.2em;color:#888}
+details.sec[open]>summary::before{content:'\25BE'}
+details.sec>summary small{font-weight:400;font-size:12px;color:#888;margin-left:8px}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.fields .form-group{margin:0}
+.fields input[type=number],.fields input[type=text],.fields select{width:100%}
+.fields .chk{display:flex;align-items:center;gap:8px;font-size:13px;color:#ccc;padding-top:20px}
+.fields .chk input{width:auto;margin:0}
+.fields .changed>label{color:#e94560}
+.fields .changed input,.fields .changed select{border-color:rgba(233,69,96,0.7)}
+textarea.json{width:100%;min-height:220px;font:12px/1.5 'SF Mono',Consolas,monospace;background:rgba(0,0,0,0.3);color:#ddd;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:10px;box-sizing:border-box}
+</style>
+</head><body>
+<script src='/shell.js'></script>
+<main class='page'>
+<h1>Hardware</h1>
+<div class='grid'>
+<div class='card wide'><h2>Board</h2>
+<div class='kv'>
+<div><label>Running</label><span id='h-name'>-</span></div>
+<div><label>Preset</label><span id='h-preset'>-</span></div>
+<div><label>From</label><span id='h-source'>-</span></div>
+<div><label>Chip</label><span id='h-chip'>-</span></div>
+</div>
+<div class='form-group' style='margin-top:16px'><label for='h-select'>Start from preset</label>
+<div class='row'><select id='h-select'></select>
+<button class='btn btn-secondary' id='h-load'>Load</button></div>
+<p class='hint'>Loading a preset only fills in the form below. Nothing changes until you save, and a saved board takes effect on the next restart.</p></div>
+<div class='row'>
+<button class='btn btn-secondary' id='h-check'>Check</button>
+<button class='btn btn-primary' id='h-save'>Save</button>
+<button class='btn btn-secondary' id='h-reset'>Use this firmware's default</button>
+</div>
+<div id='h-msg' class='msg'></div>
+<p class='hint'>Pins are GPIO numbers; leave a pin empty if the board does not have it. A wrong pin can stop audio or the network from working. If that happens, the default board is always one click away here, or erase the flash and reinstall.</p>
+</div>
+</div>
+<div class='grid' id='h-sections' style='margin-top:16px'></div>
+<div class='grid' style='margin-top:16px'>
+<details class='sec wide' style='grid-column:1/-1' id='h-json-box'><summary>Board file (JSON)</summary>
+<p class='hint' style='margin:0 0 10px'>The form as a board file, the same format as the presets in config/boards/. Copy it to keep a custom board, or paste one in and apply it to the form.</p>
+<textarea class='json' id='h-json' spellcheck='false'></textarea>
+<div class='row' style='margin-top:10px'>
+<button class='btn btn-secondary' id='h-json-apply'>Apply to form</button>
+<button class='btn btn-secondary' id='h-json-dl'>Download</button>
+</div>
+<div id='h-json-msg' class='msg'></div>
+</details>
+</div>
+</main>
+<script>
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id);};
+function msg(id,txt,type){var e=$(id);e.className='msg '+(type||'');e.textContent=txt;}
+
+/* What the form shows: [section, title, fields]. A field is [key, label,
+   kind, hint]; kind is pin, pins (up to two), int, bool, text or the name
+   of an option list. The firmware's field table (board_config_json.c) is
+   the authority: anything it reports that is not listed here still round-
+   trips untouched. */
+var SECTIONS=[
+ [null,'General',[
+   ['name','Board name','text'],
+   ['output','Audio output','output','I2S to a DAC, or S/PDIF from one pin']]],
+ ['i2s','I2S',[
+   ['bck','Bit clock (BCK)','pin'],['ws','Word select (LRCK)','pin'],
+   ['dout','Data out','pin'],['mclk','Master clock (MCLK)','pin'],
+   ['bits','Word size','bits'],
+   ['gnd','Held low','pin','A pin driven low, for a DAC module powered from GPIOs'],
+   ['vcc','Held high','pin']]],
+ ['spdif','S/PDIF',[['dout','Data out','pin']]],
+ ['dac','DAC / amplifier',[
+   ['type','Chip','dac'],['addr','I2C address','hex','Empty for the chip default'],
+   ['enable','Enable pin','pin','High while playing (MAX98357A SD, TPA31xx UNMUTE)'],
+   ['pdn','Power-down pins','pins','Up to two, comma separated'],
+   ['mute','Mute pin','pin'],['mute_active_high','Mute is active high','bool'],
+   ['fault','Fault input','pin'],['jack','Headphone detect','pin'],
+   ['pbtl','Bridged mono (PBTL)','bool'],
+   ['gain_unknown_supply','Analog gain, supply unknown (dB)','int'],
+   ['delay','Plain DAC delay','delay','For a DAC whose driver reports none'],
+   ['delay_q4','Custom delay (1/16 samples)','int']]],
+ ['i2c','I2C bus',[['sda','SDA','pin'],['scl','SCL','pin'],
+   ['recover','Clear a stuck bus at boot','bool']]],
+ ['spi','SPI bus',[['clk','Clock','pin'],['mosi','MOSI','pin'],['miso','MISO','pin']]],
+ ['ethernet','Ethernet',[['type','Controller','eth'],
+   ['cs','Chip select','pin'],['int','Interrupt','pin'],['rst','Reset','pin']]],
+ ['display','Display',[
+   ['driver','Driver','display'],['bus','Bus','bus'],
+   ['width','Width','int'],['height','Height','int'],
+   ['gap_x','X offset','int'],['gap_y','Y offset','int'],
+   ['flip','Rotate 180°','bool'],['addr','I2C address','hex'],
+   ['sda','SDA (own bus)','pin','Empty to share the DAC bus'],['scl','SCL (own bus)','pin'],
+   ['cs','Chip select','pin'],['dc','Data/command','pin'],
+   ['rst','Reset','pin'],['bl','Backlight','pin']]],
+ ['led','LEDs',[['status','Status LED','pin'],['error','Error LED','pin'],
+   ['rgb','RGB LED (WS2812)','pin'],['brightness','RGB brightness','int'],
+   ['status_invert','Status LED active low','bool'],
+   ['error_invert','Error LED active low','bool']]],
+ ['buttons','Buttons',[['play_pause','Play/pause','pin'],
+   ['volume_up','Volume up','pin'],['volume_down','Volume down','pin'],
+   ['next','Next','pin'],['prev','Previous','pin'],
+   ['rotary_a','Rotary encoder A','pin'],['rotary_b','Rotary encoder B','pin'],
+   ['double_click','Double click skips','bool']]],
+ ['touch','Touch panel',[['int','Interrupt','pin'],['rst','Reset','pin']]],
+ ['usb_pd','USB-C power delivery',[['husb238a','HUSB238A trigger','bool'],
+   ['max_volts','Highest voltage','int']]]
+];
+var OPTIONS={
+  output:[['i2s','I2S'],['spdif','S/PDIF']],
+  bits:[['16','16-bit'],['32','32-bit']],
+  dac:[['none','None (plain I2S)'],['tas57xx','TI TAS57xx'],['tas58xx','TI TAS58xx'],
+       ['pcm51xx','TI PCM512x (I2C)'],['es8311','Everest ES8311'],['es8388','Everest ES8388']],
+  eth:[['none','None'],['w5500','WIZnet W5500']],
+  display:[['none','None'],['ssd1306','SSD1306 OLED'],['sh1106','SH1106 OLED'],
+       ['ssd1309','SSD1309 OLED'],['sh1107','SH1107 OLED'],['st7789','ST7789 TFT']],
+  bus:[['i2c','I2C'],['spi','SPI']],
+  delay:[['unknown','Unknown'],['pcm510x','PCM510xA, normal filter'],
+       ['pcm510x-low-latency','PCM510xA, low-latency filter'],
+       ['cs434x','CS4344/5/8'],['custom','Custom']]
+};
+
+var state=null;   // GET /api/board
+var base={};      // the config the form started from (a preset or the running one)
+var basePreset='';
+var inputs=[];    // {sec,key,kind,el,box}
+
+function allowed(list){
+  if(!state)return OPTIONS[list];
+  var d=state.drivers||{};
+  if(list==='dac'&&d.dac)return OPTIONS.dac.filter(function(o){return d.dac.indexOf(o[0])>=0;});
+  if(list==='display'&&d.display)return OPTIONS.display.filter(function(o){return d.display.indexOf(o[0])>=0;});
+  if(list==='eth'&&!d.ethernet)return OPTIONS.eth.slice(0,1);
+  if(list==='output'&&!d.spdif)return OPTIONS.output.slice(0,1);
+  return OPTIONS[list];
+}
+function sectionShown(sec){
+  var d=state&&state.drivers||{};
+  if(sec==='ethernet')return !!d.ethernet;
+  if(sec==='usb_pd')return !!d.usb_pd;
+  if(sec==='touch')return !!(base.support&&base.support!=='none');
+  return true;
+}
+function get(cfg,sec,key){var o=sec?cfg[sec]:cfg;return o?o[key]:undefined;}
+
+function build(){
+  var host=$('h-sections');host.textContent='';inputs=[];
+  SECTIONS.forEach(function(s){
+    if(!sectionShown(s[0]))return;
+    var box=document.createElement('details');box.className='sec';
+    var sum=document.createElement('summary');sum.textContent=s[1];box.appendChild(sum);
+    var f=document.createElement('div');f.className='fields';box.appendChild(f);
+    s[2].forEach(function(d){
+      var key=d[0],kind=d[2],g=document.createElement('div'),el;
+      g.className='form-group';
+      if(kind==='bool'){
+        var l=document.createElement('label');l.className='chk';
+        el=document.createElement('input');el.type='checkbox';
+        l.appendChild(el);l.appendChild(document.createTextNode(d[1]));g.appendChild(l);
+      }else{
+        var lab=document.createElement('label');lab.textContent=d[1];g.appendChild(lab);
+        if(OPTIONS[kind]){
+          el=document.createElement('select');
+          allowed(kind).forEach(function(o){var op=document.createElement('option');
+            op.value=o[0];op.textContent=o[1];el.appendChild(op);});
+        }else{
+          el=document.createElement('input');
+          el.type=(kind==='pin'||kind==='int')?'number':'text';
+          if(kind==='pin'){el.min='0';el.max='63';el.placeholder='none';}
+          if(kind==='pins')el.placeholder='none';
+          if(kind==='hex')el.placeholder='default';
+        }
+        g.appendChild(el);
+      }
+      if(d[3])g.title=d[3];
+      f.appendChild(g);
+      var rec={sec:s[0],key:key,kind:kind,el:el,box:g,details:box};
+      el.addEventListener(kind==='bool'||OPTIONS[kind]?'change':'input',function(){mark();sync();});
+      inputs.push(rec);
+    });
+    host.appendChild(box);
+  });
+}
+
+function show(rec,v){
+  var el=rec.el,k=rec.kind;
+  if(k==='bool'){el.checked=!!v;return;}
+  if(k==='pin')el.value=(v==null||v<0)?'':String(v);
+  else if(k==='pins')el.value=Array.isArray(v)?v.join(', '):(v==null||v<0?'':String(v));
+  else if(k==='hex')el.value=v?'0x'+Number(v).toString(16).toUpperCase():'';
+  else if(OPTIONS[k]){
+    v=v==null?'':String(v);
+    if(v&&!Array.prototype.some.call(el.options,function(o){return o.value===v;})){
+      var op=document.createElement('option');op.value=v;
+      op.textContent=v+' (not in this firmware)';el.appendChild(op);
+    }
+    el.value=v;
+  }else el.value=v==null?'':String(v);
+}
+function read(rec){
+  var el=rec.el,k=rec.kind,t=(el.value||'').trim();
+  if(k==='bool')return el.checked;
+  if(k==='pin')return t===''?-1:parseInt(t,10);
+  if(k==='pins'){if(!t)return [];return t.split(/[\s,]+/).filter(Boolean).map(function(x){return parseInt(x,10);});}
+  if(k==='hex')return t===''?0:parseInt(t,t.indexOf('0x')===0||t.indexOf('0X')===0?16:10);
+  if(k==='int'||k==='bits')return t===''?0:parseInt(t,10);
+  return t;
+}
+
+function fill(cfg){
+  inputs.forEach(function(r){show(r,get(cfg,r.sec,r.key));});
+  // Open the sections that have something set.
+  inputs.forEach(function(r){r.details.open=false;});
+  inputs.forEach(function(r){
+    var v=get(cfg,r.sec,r.key);
+    if(r.sec===null||(r.kind==='pin'&&v>=0)||(r.kind==='pins'&&v&&v.length)||
+       (OPTIONS[r.kind]&&v&&v!=='none'&&r.key==='type'))r.details.open=true;
+  });
+  mark();sync();
+}
+/* The form as a full config: what the firmware gave, with the form's
+   values written over it, so fields the form does not show survive. */
+function collect(){
+  var cfg=JSON.parse(JSON.stringify(base));
+  inputs.forEach(function(r){
+    var v=read(r);
+    if(r.kind!=='bool'&&r.kind!=='pins'&&typeof v==='number'&&isNaN(v))v=r.kind==='pin'?-1:0;
+    if(r.sec){cfg[r.sec]=cfg[r.sec]||{};cfg[r.sec][r.key]=v;}else cfg[r.key]=v;
+  });
+  return cfg;
+}
+function same(a,b){return JSON.stringify(a)===JSON.stringify(b);}
+function mark(){
+  var running=state&&state.config||{};
+  inputs.forEach(function(r){
+    r.box.classList.toggle('changed',!same(read(r),normal(r,get(running,r.sec,r.key))));
+  });
+}
+function normal(r,v){
+  if(r.kind==='pins')return Array.isArray(v)?v:[];
+  if(r.kind==='hex'||r.kind==='int'||r.kind==='bits')return v||0;
+  if(r.kind==='pin')return v==null?-1:v;
+  if(r.kind==='bool')return !!v;
+  return v==null?'':String(v);
+}
+function sync(){
+  var cfg=collect();
+  if(basePreset)cfg.id=basePreset;
+  $('h-json').value=JSON.stringify(cfg,null,2);
+}
+
+function showState(s){
+  state=s;
+  var c=s.config||{};
+  $('h-name').textContent=c.name||'(none)';
+  $('h-preset').textContent=s.preset+(s.customised?' + changes':'')+
+    (s.preset===s['default']?' (firmware default)':'');
+  $('h-source').textContent=s.source;
+  $('h-chip').textContent=s.chip;
+  var sel=$('h-select');sel.textContent='';
+  (s.presets||[]).slice().sort(function(a,b){
+    return (b.generic-a.generic)||a.name.localeCompare(b.name);
+  }).forEach(function(p){
+    var o=document.createElement('option');o.value=p.id;
+    o.textContent=p.name+(p.generic?' (generic)':'')+(p.id===s['default']?' — firmware default':'');
+    sel.appendChild(o);
+  });
+  sel.value=s.preset;
+  base=c;basePreset=s.preset;
+  build();fill(c);
+}
+
+function load(){
+  return Shell.get('/api/board').then(showState).catch(function(e){
+    msg('h-msg','Could not read the board: '+e.message,'err');
+  });
+}
+
+$('h-load').onclick=function(){
+  var id=$('h-select').value;
+  Shell.get('/api/board/preset?id='+encodeURIComponent(id)).then(function(d){
+    base=d.config;basePreset=id;build();fill(d.config);
+    msg('h-msg','Loaded preset '+id+'. Save to use it.','info');
+  }).catch(function(e){msg('h-msg',e.message,'err');});
+};
+function send(check){
+  var cfg=collect();
+  return Shell.post('/api/board',{preset:basePreset,config:cfg,check:check});
+}
+$('h-check').onclick=function(){
+  send(true).then(function(){msg('h-msg','This configuration is valid.','ok');})
+    .catch(function(e){msg('h-msg',e.message,'err');});
+};
+$('h-save').onclick=function(){
+  var b=$('h-save');b.disabled=true;
+  send(false).then(function(){
+    msg('h-msg','Saved. Restart to use it.','ok');
+    Shell.refresh();return load();
+  }).catch(function(e){msg('h-msg',e.message,'err');})
+    .then(function(){b.disabled=false;});
+};
+$('h-reset').onclick=function(){
+  if(!confirm('Forget the saved board and use this firmware\'s default on the next restart?'))return;
+  Shell.post('/api/board/reset').then(function(){
+    msg('h-msg','The saved board is forgotten. Restart to use the default.','ok');
+    Shell.refresh();return load();
+  }).catch(function(e){msg('h-msg',e.message,'err');});
+};
+$('h-json-apply').onclick=function(){
+  var cfg;
+  try{cfg=JSON.parse($('h-json').value);}catch(e){msg('h-json-msg','Not valid JSON: '+e.message,'err');return;}
+  if(!cfg||typeof cfg!=='object'){msg('h-json-msg','Expected a JSON object','err');return;}
+  var id=cfg.id&&(state.presets||[]).some(function(p){return p.id===cfg.id;})?cfg.id:basePreset;
+  // Fill from the preset the file names, then the file on top of it.
+  Shell.get('/api/board/preset?id='+encodeURIComponent(id)).then(function(d){
+    var merged=d.config;
+    Object.keys(cfg).forEach(function(k){
+      if(cfg[k]&&typeof cfg[k]==='object'&&!Array.isArray(cfg[k])){
+        merged[k]=merged[k]||{};
+        Object.keys(cfg[k]).forEach(function(j){merged[k][j]=cfg[k][j];});
+      }else merged[k]=cfg[k];
+    });
+    base=merged;basePreset=id;build();fill(merged);
+    msg('h-json-msg','Applied on top of preset '+id+'. Check, then save.','info');
+  }).catch(function(e){msg('h-json-msg',e.message,'err');});
+};
+$('h-json-dl').onclick=function(){
+  var cfg=JSON.parse($('h-json').value||'{}');
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,2)+'\n'],{type:'application/json'}));
+  a.download=(cfg.id||'board')+'.json';a.click();
+  setTimeout(function(){URL.revokeObjectURL(a.href);},1000);
+};
+load();
+})();
+</script>
+</body></html>

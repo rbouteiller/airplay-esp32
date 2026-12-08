@@ -1,0 +1,50 @@
+{
+  "id": "amped-esparagus-plus-s3",
+  "name": "Amped-Esparagus-Plus-S3",
+  "chip": "esp32s3",
+  "i2s": {
+    "bck": 14,
+    "ws": 15,
+    "dout": 16
+  },
+  "i2c": {
+    "sda": 42,
+    "scl": 41,
+    "recover": true
+  },
+  "dac": {
+    "type": "pcm51xx",
+    "enable": 4
+  },
+  "spi": {
+    "clk": 12,
+    "mosi": 11,
+    "miso": 13
+  },
+  "ethernet": {
+    "type": "w5500",
+    "cs": 10,
+    "int": 6,
+    "rst": 5
+  },
+  "display": {
+    "driver": "st7789",
+    "bus": "spi",
+    "width": 320,
+    "height": 240,
+    "gap_x": 0,
+    "gap_y": 0,
+    "cs": 39,
+    "dc": 40,
+    "rst": 38,
+    "bl": 1
+  },
+  "led": {
+    "rgb": 9
+  },
+  "buttons": {
+    "play_pause": 48,
+    "rotary_a": 47,
+    "rotary_b": 21
+  }
+}

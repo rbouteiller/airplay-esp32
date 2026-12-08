@@ -95,9 +95,21 @@ static int index_at_most(int volts) {
   return index;
 }
 
+/* What the board's supply rail is rated for (the board config's
+ * usb_pd.max_volts). */
+static int s_max_volts = 20;
+
+void husb238a_set_max_volts(int volts) {
+  s_max_volts = volts;
+}
+
+int husb238a_get_max_volts(void) {
+  return s_max_volts;
+}
+
 /* The most the board may ask for, as one of the fixed offers. */
 static int max_volts(void) {
-  const int index = index_at_most(CONFIG_HUSB238A_MAX_VOLTS);
+  const int index = index_at_most(s_max_volts);
   return husb238a_fixed_volts[index < 0 ? 0 : index];
 }
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include "display.h"
+#include "display_internal.h"
 #include "playback_events.h"
 
 #include "u8g2.h"
@@ -29,6 +29,9 @@ typedef enum {
 } display_state_t;
 
 static u8g2_t s_u8g2;
+
+// A 128x32 panel gets the compact two-line layout.
+static bool s_compact;
 
 // Written from whichever task emits the RTSP event (RTSP server, Bluedroid
 // AVRCP callback, button action task, DACP client), read by the render task.
@@ -65,11 +68,8 @@ typedef struct {
 #define SCROLL_INTERVAL_MS 120 // render interval during active scroll
 #define PAUSE_INDICATOR_W  14  // reserved width for "||" + gap
 
-#if defined(CONFIG_DISPLAY_HEIGHT_32)
-#define NUM_SCROLL_LINES 1
-#else
+// Three on a 64-row panel; a 32-row one uses only the first.
 #define NUM_SCROLL_LINES 3
-#endif
 
 static struct {
   int offset[NUM_SCROLL_LINES];
@@ -298,20 +298,12 @@ static void display_render(void) {
   switch (snap.state) {
   case DISPLAY_STATE_STANDBY:
     u8g2_SetFont(&s_u8g2, u8g2_font_7x14_tf);
-#if defined(CONFIG_DISPLAY_HEIGHT_32)
-    u8g2_DrawUTF8(&s_u8g2, 0, 20, "AirPlay Ready");
-#else
-    u8g2_DrawUTF8(&s_u8g2, 0, 32, "AirPlay Ready");
-#endif
+    u8g2_DrawUTF8(&s_u8g2, 0, s_compact ? 20 : 32, "AirPlay Ready");
     break;
 
   case DISPLAY_STATE_CONNECTED:
     u8g2_SetFont(&s_u8g2, u8g2_font_7x14_tf);
-#if defined(CONFIG_DISPLAY_HEIGHT_32)
-    u8g2_DrawUTF8(&s_u8g2, 0, 20, "Connected");
-#else
-    u8g2_DrawUTF8(&s_u8g2, 0, 32, "Connected");
-#endif
+    u8g2_DrawUTF8(&s_u8g2, 0, s_compact ? 20 : 32, "Connected");
     break;
 
   case DISPLAY_STATE_PLAYING:
@@ -320,43 +312,43 @@ static void display_render(void) {
     int disp_w = u8g2_GetDisplayWidth(&s_u8g2);
     int top_max_w = paused ? disp_w - PAUSE_INDICATOR_W : disp_w;
 
-#if defined(CONFIG_DISPLAY_HEIGHT_32)
-    // Compact 2-line layout: "Title - Artist" (scrolling) + progress bar
-    char line[METADATA_STRING_MAX * 2 + 4];
-    const char *title = snap.title[0] ? snap.title : "---";
-    const char *artist = snap.artist[0] ? snap.artist : "";
-    if (artist[0]) {
-      snprintf(line, sizeof(line), "%s - %s", title, artist);
+    if (s_compact) {
+      // Compact 2-line layout: "Title - Artist" (scrolling) + progress bar
+      char line[METADATA_STRING_MAX * 2 + 4];
+      const char *title = snap.title[0] ? snap.title : "---";
+      const char *artist = snap.artist[0] ? snap.artist : "";
+      if (artist[0]) {
+        snprintf(line, sizeof(line), "%s - %s", title, artist);
+      } else {
+        snprintf(line, sizeof(line), "%s", title);
+      }
+
+      u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
+      draw_scrolling_line(&s_u8g2, 0, 13, line, top_max_w);
+
+      // Line 2: Progress bar
+      u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
+      draw_progress(&s_u8g2, 30, snap.position_secs, snap.duration_secs);
     } else {
-      snprintf(line, sizeof(line), "%s", title);
+      // Full 4-line layout for 128x64 displays
+      // Line 1: Title (larger font, clipped for pause indicator)
+      u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
+      draw_scrolling_line(&s_u8g2, 0, 13, snap.title[0] ? snap.title : "---",
+                          top_max_w);
+
+      // Line 2: Artist
+      u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
+      draw_scrolling_line(&s_u8g2, 1, 28, snap.artist[0] ? snap.artist : "",
+                          disp_w);
+
+      // Line 3: Album
+      draw_scrolling_line(&s_u8g2, 2, 42, snap.album[0] ? snap.album : "",
+                          disp_w);
+
+      // Line 4: Progress bar with times
+      u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
+      draw_progress(&s_u8g2, 62, snap.position_secs, snap.duration_secs);
     }
-
-    u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
-    draw_scrolling_line(&s_u8g2, 0, 13, line, top_max_w);
-
-    // Line 2: Progress bar
-    u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
-    draw_progress(&s_u8g2, 30, snap.position_secs, snap.duration_secs);
-#else
-    // Full 4-line layout for 128x64 displays
-    // Line 1: Title (larger font, clipped for pause indicator)
-    u8g2_SetFont(&s_u8g2, u8g2_font_7x14B_tf);
-    draw_scrolling_line(&s_u8g2, 0, 13, snap.title[0] ? snap.title : "---",
-                        top_max_w);
-
-    // Line 2: Artist
-    u8g2_SetFont(&s_u8g2, u8g2_font_6x13_tf);
-    draw_scrolling_line(&s_u8g2, 1, 28, snap.artist[0] ? snap.artist : "",
-                        disp_w);
-
-    // Line 3: Album
-    draw_scrolling_line(&s_u8g2, 2, 42, snap.album[0] ? snap.album : "",
-                        disp_w);
-
-    // Line 4: Progress bar with times
-    u8g2_SetFont(&s_u8g2, u8g2_font_5x8_tf);
-    draw_progress(&s_u8g2, 62, snap.position_secs, snap.duration_secs);
-#endif
 
     // Paused indicator (top-right)
     if (paused) {
@@ -534,139 +526,127 @@ static void display_task(void *pvParameters) {
 // Initialization
 // ============================================================================
 
-void display_init(void *bus) {
-#if defined(CONFIG_DISPLAY_BUS_SPI)
-  ESP_LOGI(
-      TAG, "Initializing OLED display (SPI: CLK=%d MOSI=%d CS=%d DC=%d RST=%d)",
-      CONFIG_DISPLAY_SPI_CLK, CONFIG_DISPLAY_SPI_MOSI, CONFIG_DISPLAY_SPI_CS,
-      CONFIG_DISPLAY_SPI_DC, CONFIG_DISPLAY_SPI_RST);
+typedef void (*oled_setup_fn)(u8g2_t *u8g2, const u8g2_cb_t *rotation,
+                              u8x8_msg_cb byte_cb,
+                              u8x8_msg_cb gpio_and_delay_cb);
 
-  u8g2_esp32_hal_t hal = U8G2_ESP32_HAL_DEFAULT;
-  if (bus == NULL) {
-    hal.bus.spi.clk = CONFIG_DISPLAY_SPI_CLK;
-    hal.bus.spi.mosi = CONFIG_DISPLAY_SPI_MOSI;
+/* The u8g2 constructor for a controller, panel height and bus. */
+static oled_setup_fn oled_setup(board_display_driver_t driver, bool spi,
+                                bool rows32) {
+  switch (driver) {
+  case BOARD_DISPLAY_SH1106:
+    if (rows32) {
+      return spi ? u8g2_Setup_sh1106_128x32_visionox_f
+                 : u8g2_Setup_sh1106_i2c_128x32_visionox_f;
+    }
+    return spi ? u8g2_Setup_sh1106_128x64_noname_f
+               : u8g2_Setup_sh1106_i2c_128x64_noname_f;
+  case BOARD_DISPLAY_SSD1309:
+    return spi ? u8g2_Setup_ssd1309_128x64_noname0_f
+               : u8g2_Setup_ssd1309_i2c_128x64_noname0_f;
+  case BOARD_DISPLAY_SH1107:
+    return spi ? u8g2_Setup_sh1107_seeed_128x128_f
+               : u8g2_Setup_sh1107_i2c_seeed_128x128_f;
+  default: // SSD1306
+    if (rows32) {
+      return spi ? u8g2_Setup_ssd1306_128x32_univision_f
+                 : u8g2_Setup_ssd1306_i2c_128x32_univision_f;
+    }
+    return spi ? u8g2_Setup_ssd1306_128x64_vcomh0_f
+               : u8g2_Setup_ssd1306_i2c_128x64_noname_f;
   }
-  hal.bus.spi.cs = CONFIG_DISPLAY_SPI_CS;
-  hal.dc = CONFIG_DISPLAY_SPI_DC;
-  hal.reset = CONFIG_DISPLAY_SPI_RST;
-  u8g2_esp32_hal_init(hal);
-  if (bus != NULL) {
-    u8g2_esp32_hal_set_spi_host((spi_host_device_t)(intptr_t)bus);
-  }
+}
 
-  // Setup u8g2 for the selected display driver and height (SPI)
-#if defined(CONFIG_DISPLAY_DRIVER_SH1106)
-#if defined(CONFIG_DISPLAY_HEIGHT_32)
-  u8g2_Setup_sh1106_128x32_visionox_f(&s_u8g2, U8G2_R0, u8g2_esp32_spi_byte_cb,
-                                      u8g2_esp32_gpio_and_delay_cb);
-#else
-  u8g2_Setup_sh1106_128x64_noname_f(&s_u8g2, U8G2_R0, u8g2_esp32_spi_byte_cb,
-                                    u8g2_esp32_gpio_and_delay_cb);
-#endif
-#elif defined(CONFIG_DISPLAY_DRIVER_SSD1309)
-  u8g2_Setup_ssd1309_128x64_noname0_f(&s_u8g2, U8G2_R0, u8g2_esp32_spi_byte_cb,
-                                      u8g2_esp32_gpio_and_delay_cb);
-#elif defined(CONFIG_DISPLAY_DRIVER_SH1107)
-  u8g2_Setup_sh1107_seeed_128x128_f(&s_u8g2, U8G2_R0, u8g2_esp32_spi_byte_cb,
-                                    u8g2_esp32_gpio_and_delay_cb);
-#else // SSD1306 (default)
-#if defined(CONFIG_DISPLAY_HEIGHT_32)
-  u8g2_Setup_ssd1306_128x32_univision_f(
-      &s_u8g2, U8G2_R0, u8g2_esp32_spi_byte_cb, u8g2_esp32_gpio_and_delay_cb);
-#else
-  u8g2_Setup_ssd1306_128x64_vcomh0_f(&s_u8g2, U8G2_R0, u8g2_esp32_spi_byte_cb,
-                                     u8g2_esp32_gpio_and_delay_cb);
-#endif
-#endif
-
-#else // I2C (default)
-  ESP_LOGI(TAG, "Initializing OLED display (I2C: SDA=%d SCL=%d addr=0x%02x)",
-           CONFIG_DISPLAY_I2C_SDA, CONFIG_DISPLAY_I2C_SCL,
-           CONFIG_DISPLAY_I2C_ADDR);
-
-  // Bus must be supplied by the board; display cannot init without one.
-  if (bus == NULL) {
-    ESP_LOGW(TAG, "No I2C bus supplied — display disabled");
-    return;
-  }
-  i2c_master_bus_handle_t i2c_bus = (i2c_master_bus_handle_t)bus;
-
-  // Probe for the display before attempting init. OLED controllers can take
-  // up to 100ms to boot after power-on, so retry a few times with delays.
-  bool display_found = false;
+static bool oled_probe(i2c_master_bus_handle_t i2c_bus, uint8_t addr) {
+  // OLED controllers can take up to 100ms to boot after power-on, so retry a
+  // few times with delays.
   for (int attempt = 0; attempt < 5; attempt++) {
     if (attempt > 0) {
       vTaskDelay(pdMS_TO_TICKS(50));
       i2c_master_bus_reset(i2c_bus);
     }
-    if (i2c_master_probe(i2c_bus, CONFIG_DISPLAY_I2C_ADDR, 100) == ESP_OK) {
-      display_found = true;
-      break;
+    if (i2c_master_probe(i2c_bus, addr, 100) == ESP_OK) {
+      return true;
     }
     ESP_LOGD(TAG, "Display probe attempt %d failed", attempt + 1);
   }
 
-  if (!display_found) {
-    ESP_LOGW(
-        TAG,
-        "No OLED display at I2C addr 0x%02x after retries — display disabled",
-        CONFIG_DISPLAY_I2C_ADDR);
-    i2c_master_bus_reset(i2c_bus);
-    // Scan the bus so the caller can see what is actually present
-    ESP_LOGW(TAG, "Scanning I2C bus for devices...");
-    bool found_any = false;
-    for (uint8_t addr = 0x08; addr < 0x78; addr++) {
-      if (i2c_master_probe(i2c_bus, addr, 10) == ESP_OK) {
-        ESP_LOGW(TAG, "  found device at 0x%02x", addr);
-        found_any = true;
-      }
+  ESP_LOGW(TAG,
+           "No OLED display at I2C addr 0x%02x after retries — display "
+           "disabled",
+           addr);
+  i2c_master_bus_reset(i2c_bus);
+  // Scan the bus so the caller can see what is actually present
+  ESP_LOGW(TAG, "Scanning I2C bus for devices...");
+  bool found_any = false;
+  for (uint8_t a = 0x08; a < 0x78; a++) {
+    if (i2c_master_probe(i2c_bus, a, 10) == ESP_OK) {
+      ESP_LOGW(TAG, "  found device at 0x%02x", a);
+      found_any = true;
     }
-    if (!found_any) {
-      ESP_LOGW(TAG, "  no devices found on I2C bus");
-    }
-    return;
   }
+  if (!found_any) {
+    ESP_LOGW(TAG, "  no devices found on I2C bus");
+  }
+  return false;
+}
 
-  // Configure the ESP32 HAL for I2C
-  u8g2_esp32_hal_t hal = U8G2_ESP32_HAL_DEFAULT;
-  u8g2_esp32_hal_init(hal);
-  u8g2_esp32_hal_set_i2c_bus(i2c_bus);
+void display_oled_init(const board_config_t *board, void *bus) {
+  const bool spi = board->display.bus == BOARD_BUS_SPI;
+  const bool rows32 = board->display.height == 32 &&
+                      board->display.driver != BOARD_DISPLAY_SSD1309 &&
+                      board->display.driver != BOARD_DISPLAY_SH1107;
+  s_compact = rows32;
+  const oled_setup_fn setup = oled_setup(board->display.driver, spi, rows32);
 
-  // Setup u8g2 for the selected display driver and height (I2C)
-#if defined(CONFIG_DISPLAY_DRIVER_SH1106)
-#if defined(CONFIG_DISPLAY_HEIGHT_32)
-  u8g2_Setup_sh1106_i2c_128x32_visionox_f(
-      &s_u8g2, U8G2_R0, u8g2_esp32_i2c_byte_cb, u8g2_esp32_gpio_and_delay_cb);
-#else
-  u8g2_Setup_sh1106_i2c_128x64_noname_f(
-      &s_u8g2, U8G2_R0, u8g2_esp32_i2c_byte_cb, u8g2_esp32_gpio_and_delay_cb);
-#endif
-#elif defined(CONFIG_DISPLAY_DRIVER_SSD1309)
-  u8g2_Setup_ssd1309_i2c_128x64_noname0_f(
-      &s_u8g2, U8G2_R0, u8g2_esp32_i2c_byte_cb, u8g2_esp32_gpio_and_delay_cb);
-#elif defined(CONFIG_DISPLAY_DRIVER_SH1107)
-  u8g2_Setup_sh1107_i2c_seeed_128x128_f(
-      &s_u8g2, U8G2_R0, u8g2_esp32_i2c_byte_cb, u8g2_esp32_gpio_and_delay_cb);
-#else // SSD1306 (default)
-#if defined(CONFIG_DISPLAY_HEIGHT_32)
-  u8g2_Setup_ssd1306_i2c_128x32_univision_f(
-      &s_u8g2, U8G2_R0, u8g2_esp32_i2c_byte_cb, u8g2_esp32_gpio_and_delay_cb);
-#else
-  u8g2_Setup_ssd1306_i2c_128x64_noname_f(
-      &s_u8g2, U8G2_R0, u8g2_esp32_i2c_byte_cb, u8g2_esp32_gpio_and_delay_cb);
-#endif
-#endif
-
-  // Set I2C address (u8x8 expects left-shifted 7-bit address)
-  u8x8_SetI2CAddress(&s_u8g2.u8x8, CONFIG_DISPLAY_I2C_ADDR << 1);
-#endif // DISPLAY_BUS
+  if (spi) {
+    ESP_LOGI(TAG,
+             "Initializing %s display (SPI: CLK=%d MOSI=%d CS=%d DC=%d "
+             "RST=%d)",
+             board_display_driver_name(board->display.driver), board->spi.clk,
+             board->spi.mosi, board->display.cs, board->display.dc,
+             board->display.rst);
+    // The board core brings up the shared SPI bus for an SPI display.
+    if (bus == NULL) {
+      ESP_LOGW(TAG, "No SPI bus — display disabled");
+      return;
+    }
+    u8g2_esp32_hal_t hal = U8G2_ESP32_HAL_DEFAULT;
+    hal.bus.spi.cs = board->display.cs;
+    hal.dc = board->display.dc;
+    hal.reset = board->display.rst;
+    u8g2_esp32_hal_init(hal);
+    u8g2_esp32_hal_set_spi_host((spi_host_device_t)(intptr_t)bus);
+    setup(&s_u8g2, U8G2_R0, u8g2_esp32_spi_byte_cb,
+          u8g2_esp32_gpio_and_delay_cb);
+  } else {
+    const uint8_t addr = (uint8_t)board->display.addr;
+    ESP_LOGI(TAG, "Initializing %s display (I2C addr 0x%02x)",
+             board_display_driver_name(board->display.driver), addr);
+    // Bus must be supplied by the board; display cannot init without one.
+    if (bus == NULL) {
+      ESP_LOGW(TAG, "No I2C bus supplied — display disabled");
+      return;
+    }
+    i2c_master_bus_handle_t i2c_bus = (i2c_master_bus_handle_t)bus;
+    if (!oled_probe(i2c_bus, addr)) {
+      return;
+    }
+    u8g2_esp32_hal_t hal = U8G2_ESP32_HAL_DEFAULT;
+    u8g2_esp32_hal_init(hal);
+    u8g2_esp32_hal_set_i2c_bus(i2c_bus);
+    setup(&s_u8g2, U8G2_R0, u8g2_esp32_i2c_byte_cb,
+          u8g2_esp32_gpio_and_delay_cb);
+    // u8x8 expects the left-shifted 7-bit address
+    u8x8_SetI2CAddress(&s_u8g2.u8x8, addr << 1);
+  }
 
   u8g2_InitDisplay(&s_u8g2);
   u8g2_SetPowerSave(&s_u8g2, 0);
 
-#ifdef CONFIG_DISPLAY_FLIP
-  u8g2_SetFlipMode(&s_u8g2, 1);
-#endif
+  if (board->display.flip) {
+    u8g2_SetFlipMode(&s_u8g2, 1);
+  }
 
   u8g2_ClearBuffer(&s_u8g2);
   u8g2_SendBuffer(&s_u8g2);

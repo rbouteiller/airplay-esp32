@@ -32,7 +32,7 @@ typedef struct {
    * I2S input to the analog output, in 1/16 sample periods (Q4).  Return
    * DAC_OUTPUT_DELAY_UNKNOWN when the configured mode has no published
    * figure.  NULL is the same as unknown, and lets the plain-DAC preset
-   * (CONFIG_DAC_PLAIN_DELAY_*) stand in.  Called from the playback task on
+   * (dac_hw_t.plain_delay) stand in.  Called from the playback task on
    * every block, so it must read cached state only: no bus traffic, no
    * locks, no logging.
    */
@@ -42,10 +42,60 @@ typedef struct {
 /** output_delay_q4(): no figure for this DAC in its current mode. */
 #define DAC_OUTPUT_DELAY_UNKNOWN UINT32_MAX
 
+/** Datasheet group delay of a plain I2S DAC, which has no driver. */
+typedef enum {
+  DAC_PLAIN_DELAY_UNKNOWN = 0,
+  DAC_PLAIN_DELAY_PCM510X_NORMAL,      /**< TI PCM510xA, FLT low: 22 tS */
+  DAC_PLAIN_DELAY_PCM510X_LOW_LATENCY, /**< FLT high: 3.5 tS */
+  DAC_PLAIN_DELAY_CS434X,              /**< Cirrus CS4344/5/8: 10/Fs */
+  DAC_PLAIN_DELAY_CUSTOM,              /**< plain_delay_q4 */
+} dac_plain_delay_t;
+
+/**
+ * How the DAC is wired, for a driver that needs to know: the board fills it
+ * in before dac_init(). Pins are -1 when not connected.
+ */
+typedef struct {
+  int enable_gpio; /**< amp enable/unmute, high only while playing */
+  int fault_gpio;  /**< active-low fault line; -1: the driver polls */
+  int mclk_gpio;   /**< I2S MCLK, or -1: the DAC derives it from BCK */
+  int bck_gpio;
+  int ws_gpio;
+  uint8_t i2c_addr;              /**< 7-bit; 0 for the driver's default */
+  bool force_pbtl;               /**< bridged in copper: never stereo */
+  int8_t gain_unknown_supply_db; /**< analog gain until the supply is known */
+  dac_plain_delay_t plain_delay; /**< for a DAC with no driver figure */
+  uint32_t plain_delay_q4;       /**< DAC_PLAIN_DELAY_CUSTOM */
+} dac_hw_t;
+
+#define DAC_HW_DEFAULT                            \
+  {.enable_gpio = -1,                             \
+   .fault_gpio = -1,                              \
+   .mclk_gpio = -1,                               \
+   .bck_gpio = -1,                                \
+   .ws_gpio = -1,                                 \
+   .i2c_addr = 0,                                 \
+   .force_pbtl = false,                           \
+   .gain_unknown_supply_db = -10,                 \
+   .plain_delay = DAC_PLAIN_DELAY_PCM510X_NORMAL, \
+   .plain_delay_q4 = 0}
+
+/** Record how the DAC is wired. Call before dac_init(); copied. */
+void dac_set_hw(const dac_hw_t *hw);
+
+/** How the DAC is wired (DAC_HW_DEFAULT until dac_set_hw()). Never NULL. */
+const dac_hw_t *dac_hw(void);
+
+/**
+ * True if the registered driver sets the volume in hardware, so the output
+ * path must not attenuate the samples as well.
+ */
+bool dac_controls_volume(void);
+
 /** Where dac_get_output_delay_q4() took its figure from. */
 typedef enum {
   DAC_DELAY_FROM_DRIVER = 0, /**< the registered driver reported it */
-  DAC_DELAY_FROM_PRESET,     /**< the plain I2S DAC preset in Kconfig */
+  DAC_DELAY_FROM_PRESET,     /**< the board's plain I2S DAC preset */
   DAC_DELAY_UNKNOWN,         /**< neither: taken as 0 */
 } dac_delay_source_t;
 
@@ -92,7 +142,7 @@ void dac_on_i2s_started(uint32_t sample_rate_hz);
 
 /**
  * The output delay of the DAC, in 1/16 sample periods at @p sample_rate_hz:
- * the registered driver's figure, else the plain I2S DAC preset from Kconfig
+ * the registered driver's figure, else the board's plain I2S DAC preset
  * (a board with no driver, or one whose driver has no figure), else 0.
  * @p source, if not NULL, says which.  Cheap enough for the playback task.
  */

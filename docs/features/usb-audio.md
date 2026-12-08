@@ -47,13 +47,20 @@ are computed for 48 kHz. AirPlay's 44.1 kHz stream is resampled on the way out.
 
 | Environment | Board |
 | --- | --- |
-| `esp32s3-uac` | ESP32-S3 + PCM5102A |
+| `esp32s3-uac` | Any ESP32-S3 board — ESP32-S3 + PCM5102A until another is chosen |
 | `esparagus-audio-brick-dual-uac` | [Esparagus Audio Brick Dual](../boards/esparagus-audio-brick-dual-dac.md) |
 | `louder-esp32-s3-mini-uac` | [Louder-ESP32-Mini](../boards/louder-esp32.md#usb-audio) |
 
-USB audio is enabled by layering `config/sdkconfig.defaults.uac` onto a board's defaults. To
-add it to a [custom board](../boards/custom.md), put that file **last** in your
-`SDKCONFIG_DEFAULTS` chain so it can override the sample rate.
+USB audio is a build option, not a board setting: the `esp32s3-uac` image is the ESP32-S3
+firmware with `config/sdkconfig.defaults.uac` layered on (last, so it can override the
+sample rate), and the other two are that image with their board as the default. To run it
+on any other S3 board, flash `esp32s3-uac` and choose or describe the board on the
+Hardware page (see [custom board configuration](../boards/custom.md)), or build it with
+that board as the default:
+
+```bash
+idf.py --preset esp32s3-uac -DAIRPLAY_BOARD=<preset id or path to a .json> build
+```
 
 ## Device name
 

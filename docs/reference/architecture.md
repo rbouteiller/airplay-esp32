@@ -173,11 +173,13 @@ main/
 └── buttons.c                   # Debounced button input
 
 components/
-├── dac/                        # Abstract DAC API, Kconfig-selected
+├── board_config/               # Run-time board config: JSON presets, NVS, /api/board
+├── dac/                        # Abstract DAC API, dispatches to the board's DAC
 ├── dac_tas57xx/                # TAS5756/5754/5751 with hybrid flow DSP
 ├── dac_tas58xx/                # TAS5825M with on-chip DSP and 15-band EQ
+├── dac_pcm51xx/ dac_es8311/ dac_es8388/  # Other I2C-controlled DACs
 ├── display/                    # OLED (u8g2) and ST7789 (LVGL 9) drivers
-├── boards/                     # Per-board HAL — GPIOs, SPI bus, init
+├── boards/                     # Board bring-up from the board config — GPIOs, buses
 ├── spiffs_storage/             # SPIFFS mount
 ├── audio-resampler/            # Sinc-based resampler
 └── board_utils/                # Board-level utilities
@@ -195,16 +197,21 @@ components/
 | WiFi | `main/network/` | AP+STA management, captive portal |
 | Ethernet | `main/network/` | W5500 SPI driver |
 | Web server | `main/network/` | Configuration interface |
-| DAC abstraction | `components/dac/` | Kconfig-selected DAC API |
-| Board support | `components/boards/` | Per-board HAL |
+| Board config | `components/board_config/` | Which board, and its pins, at run time |
+| DAC abstraction | `components/dac/` | DAC API, picks the board's driver |
+| Board support | `components/boards/` | Brings up the board the config describes |
 | Display | `components/display/` | OLED or ST7789 TFT |
 | SPIFFS storage | `components/spiffs_storage/` | Filesystem mount |
 | Buttons | `main/buttons.c` | Debounced button input |
 
 ## Conventions
 
-- **Kconfig drives board selection.** The DAC driver is chosen automatically via
-  `CONFIG_DAC_TAS57XX` or `CONFIG_DAC_TAS58XX`. Display, buttons, Bluetooth and Ethernet
-  are all Kconfig-gated and compile out entirely when disabled.
+- **One image per chip; the board is run-time configuration.** Every image builds in
+  every DAC driver, the displays, Ethernet, LEDs and buttons. Which board it is — DAC
+  type, pins, display, Ethernet — is a JSON board config chosen on the Hardware page
+  (presets in `config/boards/`); a board's download is the chip image with its preset as
+  the default. Kconfig only decides what an image *can* drive (`CONFIG_DAC_*`,
+  `CONFIG_DISPLAY_OLED`/`TFT`, `CONFIG_ETH_W5500_ENABLED`, Bluetooth, USB audio). See
+  [custom board configuration](../boards/custom.md).
 - **Each component has its own `CMakeLists.txt`** with `idf_component_register()`.
 - **`u8g2` and `u8g2-hal-esp-idf` are git submodules** — always clone with `--recursive`.

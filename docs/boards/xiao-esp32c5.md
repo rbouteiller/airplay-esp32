@@ -14,14 +14,15 @@ such as a PCM5102A.
 | Function | GPIO | XIAO label |
 | --- | --- | --- |
 | Bit clock (BCK) | 8 | D8 |
-| Word select (WS / LRCK) | 9 | D9 |
-| Data in (DIN) | 10 | D10 |
+| Word select (WS / LRCK) | 10 | D10 |
+| Data in (DIN) | 9 | D9 |
 
-Change them under **Board Configuration → Pin Configuration** in `menuconfig`.
+Change them on the device's **Hardware** page (`i2s.bck`, `i2s.ws`, `i2s.dout`) — see
+[custom board configuration](custom.md).
 
-The build compensates for a PCM5102A with its normal filter (FLT low), 22 samples. With
-another DAC, pick its preset under **DAC Configuration → Plain I2S DAC output delay** in
-`menuconfig`, or calibrate with the output latency trim on the Configuration page.
+The firmware compensates for a PCM5102A with its normal filter (FLT low), 22 samples. With
+another DAC, pick its preset in `dac.delay` on the Hardware page, or calibrate with the
+output latency trim on the Configuration page.
 
 ## Building
 
@@ -42,8 +43,8 @@ Prebuilt stable and beta firmware are available from the
 === "ESP-IDF"
 
     ```bash
-    idf.py set-target esp32c5
-    idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.esp32c5" build flash monitor
+    idf.py --preset esp32c5-xiao build
+    idf.py --preset esp32c5-xiao -p /dev/ttyUSB0 flash monitor
     ```
 
 ## Related

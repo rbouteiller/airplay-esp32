@@ -1,8 +1,21 @@
-# ESP32-S3 target defaults - default to ESP32-S3 Generic board
-CONFIG_BOARD_ESP32S3_GENERIC=y
-CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
-CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
+# ESP32-S3 defaults: one image for every S3 board.
+#
+# Loaded by ESP-IDF straight after config/sdkconfig.defaults on every S3
+# build. The board itself (pins, DAC, display, Ethernet) is run-time
+# configuration, from config/boards/<id>.json and the Hardware page.
+
 CONFIG_SPIRAM_MODE_OCT=y
+
+# Internal RAM is the limit once a display, Ethernet, Wi-Fi, AirPlay and (on
+# a uac build) USB audio are all resident. On top of the .bss the base
+# defaults move to PSRAM, let Wi-Fi and lwIP take their buffers from PSRAM.
+# This also makes the Wi-Fi TX buffers static, which on the original ESP32
+# costs more internal RAM than it saves (see sdkconfig.defaults.esp32).
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# The software EQ backs the /bq page for a plain I2S DAC; it stands aside at
+# run time on a board whose DAC has its own DSP.
+CONFIG_SOFTWARE_EQ=y
 
 # USB Audio Class defaults for the current usb_device_uac integration.
 # Keep both streams stereo at 48 kHz so the UAC descriptors, feedback,
@@ -11,42 +24,15 @@ CONFIG_UAC_SPEAKER_CHANNEL_NUM=2
 CONFIG_UAC_MIC_CHANNEL_NUM=2
 CONFIG_UAC_SAMPLE_RATE=48000
 
-# GPIO defaults
-CONFIG_BAT_CHANNEL=7
-CONFIG_LED_RGB_GPIO=48
-CONFIG_I2S_SCK_IO=8
-CONFIG_I2S_BCK_IO=11
-CONFIG_I2S_WS_IO=13
-CONFIG_I2S_DO_IO=12
-CONFIG_I2S_GND_IO=14
-
-# ST7789 TFT display support is not enabled by default.
-# The display is optional hardware — enabling it configures specific SPI
-# GPIO pins which may conflict with other peripherals on your board.
-# To enable, add the following to your own sdkconfig.defaults.esp32s3
-# or run: idf.py menuconfig -> Display Configuration
-#
-# CONFIG_DISPLAY_ENABLED=y
-# CONFIG_DISPLAY_DRIVER_ST7789=y
-# CONFIG_DISPLAY_BUS_SPI=y
-# CONFIG_DISPLAY_SPI_CLK=18
-# CONFIG_DISPLAY_SPI_MOSI=17
-# CONFIG_DISPLAY_SPI_CS=15
-# CONFIG_DISPLAY_SPI_DC=16
-# CONFIG_DISPLAY_SPI_RST=21
-# CONFIG_DISPLAY_BL_GPIO=38
-# CONFIG_DISPLAY_UPDATE_MS=500
-#
-# LVGL configuration (required when display is enabled):
-# CONFIG_LV_CONF_SKIP=y
-# CONFIG_LV_COLOR_DEPTH_16=y
-# CONFIG_LV_MEM_SIZE=65536
-# CONFIG_LV_USE_LABEL=y
-# CONFIG_LV_USE_BAR=y
-# CONFIG_LV_USE_THEME_DEFAULT=y
-# CONFIG_LV_FONT_MONTSERRAT_14=y
-# CONFIG_LV_FONT_MONTSERRAT_16=y
-# CONFIG_LV_FONT_MONTSERRAT_24=y
-# CONFIG_LV_FONT_DEFAULT_MONTSERRAT_14=y
-#
-# See components/display/README.md for full setup instructions.
+# LVGL, for the ST7789 TFT (CONFIG_DISPLAY_TFT). Compiled in on every S3
+# image; it only runs on a board whose config names a TFT.
+CONFIG_LV_CONF_SKIP=y
+CONFIG_LV_COLOR_DEPTH_16=y
+CONFIG_LV_MEM_SIZE=65536
+CONFIG_LV_USE_LABEL=y
+CONFIG_LV_USE_BAR=y
+CONFIG_LV_USE_THEME_DEFAULT=y
+CONFIG_LV_FONT_MONTSERRAT_14=y
+CONFIG_LV_FONT_MONTSERRAT_16=y
+CONFIG_LV_FONT_MONTSERRAT_24=y
+CONFIG_LV_FONT_DEFAULT_MONTSERRAT_14=y

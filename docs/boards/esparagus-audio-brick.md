@@ -51,21 +51,20 @@ family and the same driver, but it is not the same part: see
 
     ```bash
     # ESP32 revision
-    idf.py set-target esp32
-    idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.esparagus-audio-brick" build
+    idf.py --preset esparagus-audio-brick build
+    idf.py --preset esparagus-audio-brick -p /dev/ttyUSB0 flash
 
     # ESP32-S3 revision
-    idf.py set-target esp32s3
-    idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.esparagus-audio-brick-s3" build
-
-    idf.py -p /dev/ttyUSB0 flash
+    idf.py --preset esparagus-audio-brick-s3 build
+    idf.py --preset esparagus-audio-brick-s3 -p /dev/ttyUSB0 flash
     ```
 
 ## Default GPIO assignments
 
 The two revisions share no pinout, so pick the column matching your board. The ESP32
-column is `config/sdkconfig.defaults.esparagus-audio-brick`, the S3 column
-`config/sdkconfig.defaults.esparagus-audio-brick-s3`.
+column is the `esparagus-audio-brick` board preset (`config/boards/esparagus-audio-brick.json`),
+the S3 column `esparagus-audio-brick-s3`. Either can be changed on the Hardware page — see
+[custom board configuration](custom.md).
 
 | Function | ESP32 | ESP32-S3 | Notes |
 | --- | :-: | :-: | --- |
@@ -97,7 +96,7 @@ The Audio Brick Dual is an S3 board with a third pinout: it has two amplifiers a
 FAULTZ line back to the MCU, spending GPIO 18 and 17 on the two DAC enables instead. See
 [Esparagus Audio Brick Dual](esparagus-audio-brick-dual-dac.md).
 
-The build selects the TAS58xx driver automatically (`CONFIG_DAC_TAS58XX`). The driver
+The board presets select the TAS58xx driver (`dac.type: tas58xx`). The driver
 auto-detects the amplifier at startup: 0x4C–0x4F for a TAS5825M, 0x2C–0x2F for a
 TAS5805M. It then confirms the guess against the die ID and warns if the two disagree.
 

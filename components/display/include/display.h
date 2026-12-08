@@ -3,34 +3,19 @@
 
 #pragma once
 
-#include "sdkconfig.h"
-
 /**
- * OLED display module - Shows track metadata, playback position &
- * progress bar. Registers as an RTSP event observer to receive metadata
- * updates automatically.
- *
- * When CONFIG_DISPLAY_ENABLED is not set, display_init() is an inline no-op
- * and no display code is compiled or linked.
+ * Display module: track metadata, playback position and a progress bar, on
+ * whichever display the board config names ("display"). Registers as a
+ * playback event observer to receive metadata updates automatically.
  */
 
-#ifdef CONFIG_DISPLAY_ENABLED
-
 /**
- * Initialize the OLED display and register for RTSP events.
+ * Bring up the board config's display, if it has one and this image has its
+ * driver (CONFIG_DISPLAY_OLED, CONFIG_DISPLAY_TFT).
  *
- * @param bus  Pre-initialised bus handle to share with the board:
- *             - I2C mode: pass an i2c_master_bus_handle_t
- *             - SPI mode: pass (void*)(intptr_t)spi_host_device_t
- *             Pass NULL to let the display component initialise its own bus
- *             (uses the GPIO pins from Kconfig).
+ * @param bus  The board's bus for the display (iot_board_get_handle()):
+ *             - I2C: an i2c_master_bus_handle_t
+ *             - SPI: (void*)(intptr_t)spi_host_device_t
+ *             NULL leaves the display off.
  */
 void display_init(void *bus);
-
-#else
-
-static inline void display_init(void *bus) {
-  (void)bus;
-}
-
-#endif

@@ -1,0 +1,19 @@
+{
+  "id": "esp32s3-generic",
+  "name": "ESP32-S3 Generic",
+  "chip": "esp32s3",
+  "generic": true,
+  "i2s": {
+    "mclk": 8,
+    "bck": 11,
+    "ws": 13,
+    "dout": 12,
+    "gnd": 14
+  },
+  "dac": {
+    "type": "none"
+  },
+  "led": {
+    "rgb": 48
+  }
+}

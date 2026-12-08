@@ -53,8 +53,8 @@ of the Overview page: 1 to 16 digits. A new PIN applies to the next device that 
 without a restart, and devices already paired keep working. It can be set while Bluetooth is
 switched off, ready for when it is turned on.
 
-Until you set one, the PIN is the build's default, `05032026` (`0000` on the SmartAmp), which
-is `CONFIG_BT_PIN_CODE` under **Bluetooth Configuration** in `menuconfig`.
+Until you set one, the PIN is the build's default, `05032026`, which is
+`CONFIG_BT_PIN_CODE` under **Bluetooth Configuration** in `menuconfig`.
 
 Secure Simple Pairing (SSP) can optionally be enabled for Bluetooth 2.1+ devices, which
 uses numeric confirmation instead of a PIN. SSP needs a display to show the confirmation
@@ -64,9 +64,9 @@ number, and that is not implemented yet.
 
 Bluetooth comes from `config/sdkconfig.defaults.esp32`. No build chain names it: ESP-IDF loads
 `<defaults file>.<target>` straight after each defaults file it is given, so it follows
-`config/sdkconfig.defaults` on every ESP32 build, a [custom board](../boards/custom.md)
-included, and a board's own defaults can still override it. A board that must not carry
-Bluetooth at all can set `CONFIG_BT_ENABLED=n` in its own defaults file.
+`config/sdkconfig.defaults` in the one ESP32 image that every ESP32 board runs, a
+[custom board](../boards/custom.md) included. A build that must not carry Bluetooth at all
+can set `CONFIG_BT_ENABLED=n` in a defaults file layered after it.
 
 Boards sold in both an ESP32 and an ESP32-S3 revision, such as the
 [Esparagus Audio Brick](../boards/esparagus-audio-brick.md) and Louder, have Bluetooth on the

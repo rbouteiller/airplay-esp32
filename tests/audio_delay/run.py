@@ -18,11 +18,9 @@ ROOT = HERE.parents[1]
 with tempfile.TemporaryDirectory(prefix="audio-delay-tests-") as temporary:
     build = Path(temporary)
     print("Per-output delay host tests", flush=True)
-    for words, define in (("16-bit", None), ("32-bit", "CONFIG_I2S_32BIT_OUTPUT")):
-        (build / "sdkconfig.h").write_text(
-            f"#define {define} 1\n" if define else "")
+    for words, define in (("16-bit", []), ("32-bit", ["-DTEST_WIDE=1"])):
         binary = build / f"test-{words}"
-        command = shlex.split(os.environ.get("CC", "cc")) + [
+        command = shlex.split(os.environ.get("CC", "cc")) + define + [
             "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-g", "-O1",
             "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
             "-I", str(build), "-I", str(ROOT / "main/audio"),

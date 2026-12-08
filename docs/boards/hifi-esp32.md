@@ -107,7 +107,8 @@ The Esparagus variants use the same I2S pins and leave the SPI block unconfigure
 The **Plus** boards swap the PCM5100 for a **PCM5122**: the same line-level output on the
 same I2S pins, but with an I2C control port at address **0x4D**. The firmware programs it
 at boot to run its PLL from BCK, since neither board wires MCLK, and then uses the chip's
-own digital volume (`CONFIG_DAC_CONTROLS_VOLUME`) instead of attenuating in software. The
+own digital volume instead of attenuating in software, as it does for any board whose
+`dac.type` names a DAC it drives. The
 DAC's `XSMT` line is raised only while audio is playing, driven from playback events.
 Ethernet and the OLED sit on the shared SPI bus exactly as on the plain boards, and the
 PCM5122's DSP is not exposed.
@@ -126,13 +127,15 @@ same chip in the [table above](#default-gpio-assignments).
 
 !!! warning "Latest board revision only"
 
-    `config/sdkconfig.defaults.hifi-esp32-plus` describes board **rev J1 and later**, and
-    `config/sdkconfig.defaults.hifi-esp32-s3-plus` describes **rev H1 and later**. The
-    revision before each wires SDA and SCL the other way round and answers at 0x4C, so an
-    earlier board will not find its DAC.
+    The `hifi-esp32-plus` board preset describes board **rev J1 and later**, and
+    `hifi-esp32-s3-plus` describes **rev H1 and later**. The revision before each wires SDA
+    and SCL the other way round and answers at 0x4C, so with the preset as it stands an
+    earlier board will not find its DAC. Swap `i2c.sda` and `i2c.scl` on the Hardware page
+    (see [custom board configuration](custom.md)); the driver falls back to scanning the
+    PCM512x's strap addresses, so it finds 0x4C by itself.
 
-Neither board is fitted with the WS2812 status LED its footprint allows, so neither build
-enables one. Set `CONFIG_LED_RGB_GPIO` to 12 (ESP32) or 9 (S3) if yours has one.
+Neither board is fitted with the WS2812 status LED its footprint allows, so neither preset
+enables one. Set `led.rgb` to 12 (ESP32) or 9 (S3) on the Hardware page if yours has one.
 
 ## Related
 

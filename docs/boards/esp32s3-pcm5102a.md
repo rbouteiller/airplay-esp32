@@ -22,12 +22,14 @@ MCLK is not needed by the PCM5102A, which generates it internally. It is nonethe
 routed to GPIO8 by default, which is useful if you want to drive a different converter
 such as a WM8805 I2S-to-S/PDIF bridge.
 
-Pins can be changed under **Board Configuration → Pin Configuration** in `menuconfig`.
+Pins can be changed on the device's **Hardware** page, or in the board's JSON — the
+`i2s` section (`mclk`, `bck`, `ws`, `dout`, `gnd`). See
+[custom board configuration](custom.md).
 
-The build compensates for the PCM5102A's normal filter (FLT low, as in the
+The firmware compensates for the PCM5102A's normal filter (FLT low, as in the
 [shopping-list photo](../getting-started/shopping-list.md#check-the-dac-board)), 22 samples.
-If you strap FLT high or use a different DAC, change **DAC Configuration → Plain I2S DAC
-output delay** in `menuconfig` to match.
+If you strap FLT high or use a different DAC, change `dac.delay` on the Hardware page to
+match: `pcm510x-low-latency` for FLT high, or `custom` with the delay in `dac.delay_q4` (sixteenths of a sample).
 
 !!! warning "Bridge VIN/VOUT"
 
@@ -52,9 +54,8 @@ output delay** in `menuconfig` to match.
 === "ESP-IDF"
 
     ```bash
-    idf.py set-target esp32s3
-    idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3" build
-    idf.py -p /dev/ttyUSB0 flash
+    idf.py --preset esp32s3 build
+    idf.py --preset esp32s3 -p /dev/ttyUSB0 flash
     ```
 
 ## No Bluetooth on the S3
@@ -93,15 +94,18 @@ An ESP32-S2 build is produced in CI and published as
 it — build it through ESP-IDF:
 
 ```bash
-idf.py set-target esp32s2
-idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s2" build
+idf.py --preset esp32s2 build
 ```
 
-### ESP32-WROVER
+### Original ESP32
 
-For older WROVER modules with 4 MB flash, `esp32wrover-dev` targets the Freenove WROVER
-board and includes Bluetooth:
+The `esp32` build is the same firmware for the original ESP32, with Bluetooth A2DP. It
+needs a module with 8 MB of flash and PSRAM, such as an ESP32-WROVER-E with 8 MB; 4 MB
+modules are no longer supported. Its default I2S pins are BCK 26, WS 25 and DOUT 22 —
+change them on the Hardware page to match your wiring. It is also on the
+[browser installer](../getting-started/flashing.md).
 
 ```bash
-pio run -e esp32wrover-dev -t upload
+pio run -e esp32 -t upload
+pio run -e esp32 -t uploadfs
 ```

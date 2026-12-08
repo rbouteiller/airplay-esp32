@@ -115,7 +115,7 @@ float dac_tas58xx_get_analog_gain_db(void);
 
 /**
  * Have the analog gain match the supply (dac_tas58xx_clean_db()), held to
- * TAS58XX_ANALOG_GAIN_MIN_DB, or CONFIG_TAS58XX_ANALOG_GAIN_UNKNOWN_SUPPLY
+ * TAS58XX_ANALOG_GAIN_MIN_DB, or the board config's "dac.gain_unknown_supply"
  * while the supply is unknown; or go back to the one set by hand. On until
  * turned off. Safe before dac_init().
  */
@@ -302,7 +302,7 @@ void dac_tas58xx_set_eq_listener(void (*listener)(void));
 
 /**
  * Whether PBTL mode on the primary amplifier is forced by configuration.
- * Returns true if CONFIG_TAS58XX_FORCE_PBTL is enabled, which means
+ * Returns true if the board config bridges it ("dac.pbtl"), which means
  * the PBTL setting cannot be changed from the web UI.
  */
 bool dac_tas58xx_is_first_pbtl_forced(void);

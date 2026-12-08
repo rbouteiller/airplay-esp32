@@ -21,23 +21,16 @@ LINT_OPTIONS="CONFIG_LOG_MAXIMUM_LEVEL_VERBOSE=y"
 
 # name | target | sdkconfig defaults | extra options for the lint only
 CONFIGS=(
-  "esp32s3|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3|"
-  "esp32s31|esp32s31|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s31|"
-  "audio-brick-dual-uac|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.esparagus-audio-brick-dual-dac;config/sdkconfig.defaults.uac|"
-  "squeezeamp|esp32|config/sdkconfig.defaults;config/sdkconfig.defaults.squeezeamp|"
-  "hifi-esp32-plus|esp32|config/sdkconfig.defaults;config/sdkconfig.defaults.hifi-esp32-plus|"
-  # ES8388 has no board; build its driver here.
-  "waveshare-esp32s3|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.waveshare-esp32s3|CONFIG_DAC_ES8388=y"
-  "wrover-spdif|esp32|config/sdkconfig.defaults;config/sdkconfig.defaults.wrover;config/sdkconfig.defaults.spdif|"
-  "esp32s2-usb|esp32s2|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s2;config/sdkconfig.defaults.usb|"
-  "esp32c5|esp32c5|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32c5|"
+  "esp32s3|esp32s3|config/sdkconfig.defaults|"
+  "esp32s3-uac|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.uac|"
+  "esp32s3-usb|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.usb|"
+  # Bluetooth A2DP; the software EQ is lint-only here.
+  "esp32|esp32|config/sdkconfig.defaults|CONFIG_SOFTWARE_EQ=y"
+  "esp32s2-usb|esp32s2|config/sdkconfig.defaults;config/sdkconfig.defaults.usb|"
+  "esp32c5|esp32c5|config/sdkconfig.defaults|"
+  "esp32s31|esp32s31|config/sdkconfig.defaults|"
   # clang can't target P4 rev 3+; the revision doesn't matter to linting.
-  "esp32p4|esp32p4|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32p4|CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y"
-  "loud-esp32-s3|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.loud-esp32-s3|"
-  "hifi-esp32-s3|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.hifi-esp32-s3|"
-  "louder-esp32-s3-mini|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.louder-esp32-s3-mini|"
-  "amped-esparagus-plus-s3|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.amped-esparagus-plus-s3|"
-  "software-eq|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3;config/sdkconfig.defaults.uac;config/sdkconfig.defaults.software-eq|"
+  "esp32p4|esp32p4|config/sdkconfig.defaults|CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y"
 )
 
 FIX=""

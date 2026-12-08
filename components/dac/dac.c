@@ -12,9 +12,22 @@
 #include <stddef.h>
 #include "dac.h"
 
-#include "sdkconfig.h"
-
 static const dac_ops_t *s_ops = NULL;
+static dac_hw_t s_hw = DAC_HW_DEFAULT;
+
+void dac_set_hw(const dac_hw_t *hw) {
+  if (hw) {
+    s_hw = *hw;
+  }
+}
+
+const dac_hw_t *dac_hw(void) {
+  return &s_hw;
+}
+
+bool dac_controls_volume(void) {
+  return s_ops != NULL && s_ops->set_volume != NULL;
+}
 
 void dac_register(const dac_ops_t *ops) {
   s_ops = ops;
@@ -67,48 +80,48 @@ void dac_enable_line_out(bool enable) {
 /* ---- Output delay ----
  *
  * The plain I2S DAC preset, for a board whose DAC has no driver (or a driver
- * with no figure).  Every value is a datasheet group delay, in 1/16 input
- * sample periods; the sources are in components/dac/Kconfig. */
+ * with no figure), from the board config.  Every value is a datasheet group
+ * delay, in 1/16 input sample periods. */
 static uint32_t preset_delay_q4(uint32_t sample_rate_hz) {
-#if defined(CONFIG_DAC_PLAIN_DELAY_PCM510X_NORMAL)
-  /* TI SLAS859C §9.3.4.1 Tables 4-6 (normal x8/x4/x2): "Filter group delay
-   * 22 tS".  §6 and §8.5 of the same revision say 20 tS. */
-  (void)sample_rate_hz;
-  return 22U * 16U;
-#elif defined(CONFIG_DAC_PLAIN_DELAY_PCM510X_LOW_LATENCY)
-  /* TI SLAS859C Tables 7-9 and §8.5: 3.5 tS. */
-  (void)sample_rate_hz;
-  return 56U;
-#elif defined(CONFIG_DAC_PLAIN_DELAY_CS434X)
-  /* Cirrus DS613F2 p.6, combined interpolation and on-chip analog filter:
-   * 10/Fs single speed, 5/Fs double, 2.5/Fs quad.  The part picks the mode
-   * from the MCLK/LRCK ratio, which the ESP32 sets so that it follows the
-   * rate: up to 50 kHz single, up to 100 kHz double. */
-  if (sample_rate_hz <= 50000U) {
-    return 160U;
+  switch (s_hw.plain_delay) {
+  case DAC_PLAIN_DELAY_PCM510X_NORMAL:
+    /* TI SLAS859C §9.3.4.1 Tables 4-6 (normal x8/x4/x2): "Filter group delay
+     * 22 tS".  §6 and §8.5 of the same revision say 20 tS. */
+    return 22U * 16U;
+  case DAC_PLAIN_DELAY_PCM510X_LOW_LATENCY:
+    /* TI SLAS859C Tables 7-9 and §8.5: 3.5 tS. */
+    return 56U;
+  case DAC_PLAIN_DELAY_CS434X:
+    /* Cirrus DS613F2 p.6, combined interpolation and on-chip analog filter:
+     * 10/Fs single speed, 5/Fs double, 2.5/Fs quad.  The part picks the mode
+     * from the MCLK/LRCK ratio, which the ESP32 sets so that it follows the
+     * rate: up to 50 kHz single, up to 100 kHz double. */
+    if (sample_rate_hz <= 50000U) {
+      return 160U;
+    }
+    return sample_rate_hz <= 100000U ? 80U : 40U;
+  case DAC_PLAIN_DELAY_CUSTOM:
+    return s_hw.plain_delay_q4;
+  case DAC_PLAIN_DELAY_UNKNOWN:
+  default:
+    return DAC_OUTPUT_DELAY_UNKNOWN;
   }
-  return sample_rate_hz <= 100000U ? 80U : 40U;
-#elif defined(CONFIG_DAC_PLAIN_DELAY_CUSTOM)
-  (void)sample_rate_hz;
-  return (uint32_t)CONFIG_DAC_PLAIN_DELAY_CUSTOM_Q4;
-#else
-  (void)sample_rate_hz;
-  return DAC_OUTPUT_DELAY_UNKNOWN;
-#endif
 }
 
 const char *dac_output_delay_preset_name(void) {
-#if defined(CONFIG_DAC_PLAIN_DELAY_PCM510X_NORMAL)
-  return "PCM510xA normal filter";
-#elif defined(CONFIG_DAC_PLAIN_DELAY_PCM510X_LOW_LATENCY)
-  return "PCM510xA low-latency filter";
-#elif defined(CONFIG_DAC_PLAIN_DELAY_CS434X)
-  return "CS4344/5/8";
-#elif defined(CONFIG_DAC_PLAIN_DELAY_CUSTOM)
-  return "custom";
-#else
-  return "unknown";
-#endif
+  switch (s_hw.plain_delay) {
+  case DAC_PLAIN_DELAY_PCM510X_NORMAL:
+    return "PCM510xA normal filter";
+  case DAC_PLAIN_DELAY_PCM510X_LOW_LATENCY:
+    return "PCM510xA low-latency filter";
+  case DAC_PLAIN_DELAY_CS434X:
+    return "CS4344/5/8";
+  case DAC_PLAIN_DELAY_CUSTOM:
+    return "custom";
+  case DAC_PLAIN_DELAY_UNKNOWN:
+  default:
+    return "unknown";
+  }
 }
 
 uint32_t dac_get_output_delay_q4(uint32_t sample_rate_hz,

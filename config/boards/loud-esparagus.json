@@ -1,0 +1,17 @@
+{
+  "id": "loud-esparagus",
+  "name": "Loud-Esparagus",
+  "chip": "esp32",
+  "i2s": {
+    "bck": 26,
+    "ws": 25,
+    "dout": 22
+  },
+  "dac": {
+    "type": "none",
+    "enable": 13
+  },
+  "led": {
+    "rgb": 33
+  }
+}

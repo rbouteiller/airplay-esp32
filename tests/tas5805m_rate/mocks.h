@@ -40,6 +40,11 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void);
 int xSemaphoreTake(SemaphoreHandle_t mutex, uint32_t timeout);
 int xSemaphoreGive(SemaphoreHandle_t mutex);
 void vTaskDelay(uint32_t ticks);
+typedef void *TaskHandle_t;
+int xTaskCreate(void (*fn)(void *), const char *name, uint32_t stack,
+                void *arg, int priority, TaskHandle_t *handle);
+void vTaskDelete(TaskHandle_t task);
+#define pdPASS            1
 #define portMAX_DELAY     UINT32_MAX
 #define pdMS_TO_TICKS(ms) (ms)
 #define BIT(n)            (1u << (n))
@@ -47,8 +52,4 @@ void vTaskDelay(uint32_t ticks);
 void *heap_caps_calloc(size_t count, size_t size, int caps);
 #define MALLOC_CAP_SPIRAM                         0
 #define MALLOC_CAP_8BIT                           0
-#define CONFIG_TAS58XX_ANALOG_GAIN_UNKNOWN_SUPPLY (-10)
 #define CONFIG_OUTPUT_SAMPLE_RATE_HZ              48000
-#define CONFIG_SPKFAULT_GPIO                      1
-#define CONFIG_I2S_BCK_IO                         1
-#define CONFIG_I2S_WS_IO                          2

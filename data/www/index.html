@@ -428,7 +428,7 @@ function showInfo(i){
 function loadLinks(i){
   var links=$('eq-links');links.textContent='';
   if(i.eq_supported||i.sub_supported)links.appendChild(a('/bq','Equaliser'));
-  if(i.hf1_supported||i.hf3_supported)links.appendChild(a('/hf','HybridFlow tuning'));
+  if(i.hf_supported||i.hf1_supported||i.hf3_supported)links.appendChild(a('/hf','HybridFlow tuning'));
 }
 
 Shell.info().then(showInfo).catch(function(){});

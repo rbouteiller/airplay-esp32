@@ -1,0 +1,16 @@
+{
+  "id": "hifi-esparagus",
+  "name": "HiFi-Esparagus",
+  "chip": "esp32",
+  "i2s": {
+    "bck": 26,
+    "ws": 25,
+    "dout": 22
+  },
+  "dac": {
+    "type": "none"
+  },
+  "led": {
+    "rgb": 33
+  }
+}

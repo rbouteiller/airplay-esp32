@@ -31,13 +31,14 @@ below.
 
 !!! warning "Amped-Esparagus is rev M only"
 
-    `config/sdkconfig.defaults.amped-esparagus` describes **rev M** hardware. Earlier
-    revisions use a different pinout.
+    The `amped-esparagus` board preset (`config/boards/amped-esparagus.json`) describes
+    **rev M** hardware. Earlier revisions use a different pinout, which you can set on the
+    Hardware page — see [custom board configuration](custom.md).
 
     Its ILI9342 TFT is not a supported driver — the firmware speaks
     [SSD1306/SH1106/SSD1309 OLED](../features/oled-display.md) and
-    [ST7789 TFT](../features/tft-display.md) — so display support is commented out in the
-    board configuration and the board ships without a screen. The rotary encoder works:
+    [ST7789 TFT](../features/tft-display.md) — so the preset sets no display and the board
+    runs without a screen. The rotary encoder works:
     turning it changes volume, clicking it toggles play/pause.
 
 ## Features
@@ -115,9 +116,9 @@ below.
 ## Amped-ESP32-Plus and Amped-ESP32-S3-Plus
 
 The **Plus** boards put a **PCM5122** in front of a **TPA3118**. The DAC gains an I2C
-control port at address **0x4D**, so volume moves out of software and into the chip
-(`CONFIG_DAC_CONTROLS_VOLUME`); the firmware programs its PLL to run from BCK, since
-neither board wires MCLK. These boards share the
+control port at address **0x4D**, so volume moves out of software and into the chip — the
+firmware does that for any board whose `dac.type` names a DAC it drives, here `pcm51xx`.
+The firmware programs the DAC's PLL to run from BCK, since neither board wires MCLK. These boards share the
 [HiFi-ESP32-Plus](hifi-esp32.md#hifi-esp32-plus-and-hifi-esp32-s3-plus) board support
 code and its `dac_pcm51xx` driver — the same design with an amplifier behind it.
 
@@ -144,14 +145,15 @@ the Plus boards that pin is the DAC's `XSMT`, so one line does both jobs.
 
 The SPI bus and Ethernet pins are the plain board's for the same chip — see the
 [table above](#default-gpio-assignments). The two `-ESP32` Plus boards have the WS2812
-footprint their plain siblings do but are not fitted with it by default, so neither build
-enables one.
+footprint their plain siblings do but are not fitted with it by default, so neither preset
+enables one. If yours has one, set `led.rgb` on the Hardware page.
 
 !!! warning "Latest board revision only"
 
-    The Plus configurations describe **rev J1 and later** on the ESP32 board and **rev H1
-    and later** on the S3 ones. The revision before each swaps SDA and SCL, so an earlier
-    board will not find its DAC.
+    The Plus presets describe **rev J1 and later** on the ESP32 board and **rev H1 and
+    later** on the S3 ones. The revision before each swaps SDA and SCL, so with the preset
+    as it stands an earlier board will not find its DAC; swap `i2c.sda` and `i2c.scl` on
+    the Hardware page (see [custom board configuration](custom.md)).
 
 ### Amped-Esparagus-Plus-S3
 

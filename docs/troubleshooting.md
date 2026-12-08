@@ -90,7 +90,8 @@ Almost always wiring or power on an external DAC build.
 2. **Check the PCM5102A solder bridges** against
    [the reference photo](getting-started/shopping-list.md#check-the-dac-board).
 3. **Verify the I2S pins** match [the defaults](boards/esp32s3-pcm5102a.md#default-i2s-pins)
-   — BCK on GPIO11, DIN on GPIO12, LCK on GPIO13.
+   — BCK on GPIO11, DIN on GPIO12, LCK on GPIO13 — or whatever the device's **Hardware**
+   page says, and that it is running the board you have.
 4. **Check the volume.** Both the sender's volume and the device's own setting in the web
    interface apply.
 

@@ -101,34 +101,29 @@ the button GPIOs above — the play/pause pin is the usual choice.
 
 ## Configuration
 
-All button GPIOs default to `-1`, meaning disabled.
+Buttons are part of the [board configuration](../boards/custom.md): set their GPIOs on the
+device's **Hardware** page, or in the `buttons` section of the board's JSON
+(`config/boards/<id>.json`) for a build default. A pin left empty is not connected, and
+none is set unless the board's preset sets it. Changes take effect on restart.
 
-```bash
-idf.py menuconfig
-# AirPlay Receiver → Button Configuration
-# Set each GPIO pin, or leave at -1 to disable
+| Field | Description |
+| --- | --- |
+| `play_pause` | GPIO for play/pause |
+| `volume_up` | GPIO for volume up, auto-repeats |
+| `volume_down` | GPIO for volume down, auto-repeats |
+| `next` | GPIO for next track |
+| `prev` | GPIO for previous track |
+| `rotary_a` | GPIO for encoder channel A |
+| `rotary_b` | GPIO for encoder channel B |
+| `double_click` | `true` to make a double click of play/pause cycle the channel mode |
+
+```json
+"buttons": { "play_pause": 34, "rotary_a": 33, "rotary_b": 27 }
 ```
-
-With PlatformIO:
-
-```bash
-pio run -e <env> -t menuconfig
-```
-
-| Option | Default | Description |
-| --- | --- | --- |
-| Play/pause button GPIO | -1 | GPIO for play/pause |
-| Volume up button GPIO | -1 | GPIO for volume up, auto-repeats |
-| Volume down button GPIO | -1 | GPIO for volume down, auto-repeats |
-| Next track button GPIO | -1 | GPIO for next track |
-| Previous track button GPIO | -1 | GPIO for previous track |
-| Rotary encoder channel A GPIO | -1 | GPIO for encoder channel A |
-| Rotary encoder channel B GPIO | -1 | GPIO for encoder channel B |
 
 !!! note
 
-    Both rotary GPIOs must be set. If either is left at `-1` the encoder is compiled out
-    entirely.
+    Both rotary GPIOs must be set. If either is left empty the encoder is not used.
 
 !!! note
 

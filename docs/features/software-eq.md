@@ -8,19 +8,25 @@ same code, plus a level and a mute per output.
 !!! warning "Needs a chip with an FPU"
 
     The filters run in single-precision floating point, so the option exists only on the
-    ESP32, ESP32-S3 and ESP32-P4. The ESP32-S2 and ESP32-C5 have no FPU and do not offer
-    it. It is also hidden on boards with a TAS57xx or TAS58xx, whose own DSP does the job,
-    and needs the I2S output rather than S/PDIF or USB.
+    ESP32, ESP32-S3, ESP32-S31 and ESP32-P4. The ESP32-S2 and ESP32-C5 have no FPU and do
+    not offer it.
 
 ## Enabling it
 
-Layer `config/sdkconfig.defaults.software-eq` onto a board's defaults, or turn on
-**Software parametric EQ** under **Airplay ESP Configuration** in `menuconfig`. For a
-[custom board](../boards/custom.md), `CONFIG_SOFTWARE_EQ=y` in its `sdkconfig.user` file
-does the same. The page itself ships in every filesystem image.
+The ESP32-S3, ESP32-S31 and ESP32-P4 firmware has it built in, so every board on those
+chips can use it without a build of its own. Whether it runs is decided at boot from the
+[board configuration](../boards/custom.md): it runs when `output` is `i2s` (not S/PDIF)
+and `dac.type` is anything but `tas57xx` or `tas58xx`, whose own DSP does the job. The
+USB-source build (`esp32s3-usb`) has no I2S output, so no software EQ either. The page
+itself ships in every filesystem image.
+
+The original ESP32's firmware leaves it out. To build it in, turn on **Software
+parametric EQ** under **Airplay ESP Configuration** in `menuconfig`, or layer
+`config/sdkconfig.defaults.software-eq` onto the defaults of a fresh build:
 
 ```bash
-idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3;config/sdkconfig.defaults.software-eq" build
+idf.py --preset esp32 menuconfig
+idf.py --preset esp32 build
 ```
 
 ## What it applies to
@@ -61,7 +67,8 @@ as soon as they change, independently of the commit, as on the TAS58xx.
 On the I2S line each sample is normally a 16-bit word, so the EQ's output is rounded back
 to 16 bits and the software volume rounds it again. A DAC or amplifier that takes 32-bit
 words, such as the MAX98357A (which picks the word length from the bit clock), can be
-sent those instead: turn on **Send 32-bit words over I2S** (`CONFIG_I2S_32BIT_OUTPUT=y`).
+sent those instead: set `i2s.bits` to 32 in the board configuration, on the Hardware page
+or in the board's JSON. It takes effect on restart.
 The EQ then hands its output over in floating point, the volume is applied at full
 precision, and the only rounding left is into the 32-bit word.
 

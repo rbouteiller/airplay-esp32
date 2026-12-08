@@ -1,0 +1,46 @@
+{
+  "id": "louder-esp32-s3-pro",
+  "name": "Louder-ESP32-S3-Pro",
+  "chip": "esp32s3",
+  "i2s": {
+    "bck": 14,
+    "ws": 15,
+    "dout": 16
+  },
+  "i2c": {
+    "sda": 8,
+    "scl": 9
+  },
+  "dac": {
+    "type": "tas58xx",
+    "pdn": [
+      17
+    ]
+  },
+  "spi": {
+    "clk": 12,
+    "mosi": 11,
+    "miso": 13
+  },
+  "ethernet": {
+    "type": "w5500",
+    "cs": 10,
+    "int": 6,
+    "rst": 5
+  },
+  "display": {
+    "driver": "st7789",
+    "bus": "spi",
+    "width": 320,
+    "height": 240,
+    "gap_x": 0,
+    "gap_y": 0,
+    "cs": 47,
+    "dc": 38,
+    "rst": 48,
+    "bl": 42
+  },
+  "led": {
+    "rgb": 21
+  }
+}

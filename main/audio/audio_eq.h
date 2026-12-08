@@ -31,6 +31,20 @@
 #define AUDIO_EQ_TRIM_MIN_DB (-40.0f)
 #define AUDIO_EQ_TRIM_MAX_DB 0.0f
 
+/** What the software EQ is for on this board, if anything. */
+typedef enum {
+  AUDIO_EQ_ROLE_OFF,      /**< not on this board: a DSP DAC, or S/PDIF */
+  AUDIO_EQ_ROLE_SOFTWARE, /**< the /bq page's EQ, for a plain DAC */
+  AUDIO_EQ_ROLE_AB,       /**< A/B against a TAS58xx's DSP (eq_ab.h) */
+} audio_eq_role_t;
+
+/**
+ * The image may carry both the software EQ (CONFIG_SOFTWARE_EQ) and its A/B
+ * against a TAS58xx (CONFIG_SOFTWARE_EQ_AB); the board config's DAC and
+ * output say which of them, if either, runs. Fixed from boot.
+ */
+audio_eq_role_t audio_eq_role(void);
+
 /**
  * Load the committed tuning. Call once SPIFFS and settings are up. Boosts
  * play at full level: the output stage applies the volume before it rounds,

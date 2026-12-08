@@ -65,7 +65,7 @@ void audio_output_stop(void);
  * playback task is stopped.
  *
  * @param data   PCM data buffer (interleaved stereo, in I2S words: 16-bit,
- *               or 32-bit with CONFIG_I2S_32BIT_OUTPUT)
+ *               or 32-bit with the board config's i2s.bits 32)
  * @param bytes  Number of bytes to write
  * @param wait   Maximum ticks to wait for I2S DMA space
  * @return ESP_OK on success
