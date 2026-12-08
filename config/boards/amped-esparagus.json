@@ -1,0 +1,33 @@
+{
+  "id": "amped-esparagus",
+  "name": "Amped-Esparagus",
+  "chip": "esp32",
+  "i2s": {
+    "bck": 26,
+    "ws": 25,
+    "dout": 22
+  },
+  "dac": {
+    "type": "none",
+    "enable": 13
+  },
+  "spi": {
+    "clk": 18,
+    "mosi": 23,
+    "miso": 19
+  },
+  "ethernet": {
+    "type": "w5500",
+    "cs": 5,
+    "int": 35,
+    "rst": 14
+  },
+  "led": {
+    "rgb": 12
+  },
+  "buttons": {
+    "play_pause": 34,
+    "rotary_a": 33,
+    "rotary_b": 27
+  }
+}

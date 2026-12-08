@@ -146,17 +146,14 @@ static esp_err_t es8311_detect(i2c_master_bus_handle_t bus) {
 }
 
 static esp_err_t es8311_configure_clocks(uint32_t sample_rate) {
-  // The ESP32-S3 drives MCLK = sample_rate * 256 on I2S_SCK_IO (GPIO8).
-  // If CONFIG_I2S_SCK_IO < 0, we must derive MCLK internally from BCLK.
-  // BCLK = sample_rate * 32 (16-bit stereo), so MCLK-from-BCLK ratio = 8.
-#if defined(CONFIG_I2S_SCK_IO) && CONFIG_I2S_SCK_IO >= 0
-  uint32_t mclk = sample_rate * 256;
-  uint8_t reg01 = REG01_ALL_CLOCKS_ON; // external MCLK on SCK pin
-#else
-  // No MCLK pin — derive from BCLK internally
-  uint32_t mclk = sample_rate * 256; // virtual MCLK = BCLK * 8
-  uint8_t reg01 = REG01_ALL_CLOCKS_ON | REG01_MCLK_FROM_BCLK;
-#endif
+  // The I2S driver puts MCLK = sample_rate * 256 on the board's MCLK pin.
+  // Without one, the codec derives MCLK internally from BCLK:
+  // BCLK = sample_rate * 32 (16-bit stereo), so the MCLK-from-BCLK ratio is 8.
+  uint32_t mclk = sample_rate * 256; // real, or virtual (BCLK * 8)
+  uint8_t reg01 = REG01_ALL_CLOCKS_ON;
+  if (dac_hw()->mclk_gpio < 0) {
+    reg01 |= REG01_MCLK_FROM_BCLK;
+  }
 
   const es8311_coeff_t *c = find_coeff(mclk, sample_rate);
   if (!c) {

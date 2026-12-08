@@ -3,12 +3,13 @@ if DAC_TAS57XX
     config TAS57XX_MAX_VOLUME
         int "Maximum DAC volume (dB)"
         range -100 0
-        default -30
+        default -5
         help
             Maximum volume level in dB that corresponds to AirPlay volume 0 dB.
             The usable P0-R61/R62 range is 0 dB to -103 dB; the boost half of
             the register (up to +24 dB) is deliberately not used.
-            A value of -30 means AirPlay full volume maps to -30 dB on the DAC.
+            A value of -5 means AirPlay full volume maps to -5 dB on the DAC.
+            The default suits the SqueezeAMP, the one board that has one.
 
     config TAS57XX_FORCE_BCK_PLL
         bool "Always derive the PLL from BCK"
@@ -23,7 +24,7 @@ if DAC_TAS57XX
 
     config TAS57XX_FAULT_MONITOR
         bool "Poll and log amplifier fault status"
-        default n
+        default y
         help
             Periodically read the TAS57xx read-only status registers over I2C
             and log power-state transitions, output short detection, auto-mute
@@ -38,6 +39,6 @@ if DAC_TAS57XX
         int "Fault poll interval (ms)"
         depends on TAS57XX_FAULT_MONITOR
         range 100 60000
-        default 1000
+        default 500
 
 endif # DAC_TAS57XX

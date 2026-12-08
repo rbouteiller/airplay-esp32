@@ -1,8 +1,6 @@
 # =============================================================================
 # ESP32-S2 TARGET AND FLASH LAYOUT
 # =============================================================================
-# Default to ESP32-S2 Generic board profile.
-CONFIG_BOARD_ESP32S2_GENERIC=y
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
 
@@ -12,6 +10,9 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="components/boards/partitions-4m.csv"
 # =============================================================================
 # ESP32-S2 MEMORY OPTIMIZATIONS
 # =============================================================================
+# The board (pins, DAC) is run-time configuration, from
+# config/boards/<id>.json and the Hardware page.
+#
 # ESP32-S2 has ~320KB DRAM (vs 520KB on ESP32) - memory optimization is critical
 # Binary Size: ~1.3 MB, Free: ~32% of app partition (plenty of room for updates)
 
@@ -80,20 +81,3 @@ CONFIG_LED_STATUS_PLAYING_VU=y
 CONFIG_LED_STATUS_PAUSED_BLINK_SLOW=y
 CONFIG_LED_STATUS_STANDBY_OFF=y
 
-# LED inversion (active-low logic)
-CONFIG_LED_STATUS_INVERT=n
-CONFIG_LED_ERROR_INVERT=n
-
-# =============================================================================
-# GPIO defaults (adjust for your board - ESP32-S2 has 47 GPIO pins)
-CONFIG_LED_STATUS_GPIO=15
-CONFIG_I2S_SCK_IO=35
-CONFIG_I2S_BCK_IO=33
-CONFIG_I2S_WS_IO=16
-CONFIG_I2S_DO_IO=18
-
-# ST7789 TFT display support is not enabled by default.
-# The display is optional hardware — enabling it configures specific SPI
-# GPIO pins which may conflict with other peripherals on your board.
-# To enable, add the following to your own sdkconfig.defaults.esp32s2
-# or run: idf.py menuconfig -> Display Configuration

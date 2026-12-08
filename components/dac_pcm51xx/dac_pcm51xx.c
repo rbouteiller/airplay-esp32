@@ -70,11 +70,8 @@
 #define PCM51XX_VOL_MIN_DB   (-103.0f)
 
 #define I2C_LINE_SPEED       100000
+#define PCM51XX_DEFAULT_ADDR 0x4D
 #define I2C_PROBE_TIMEOUT_MS 50
-
-#ifndef CONFIG_DAC_ENABLE_GPIO
-#define CONFIG_DAC_ENABLE_GPIO -1
-#endif
 
 static const char TAG[] = "PCM51xx DAC";
 
@@ -99,12 +96,8 @@ static esp_err_t wr(uint8_t reg, uint8_t val) {
 }
 
 static esp_err_t set_enable_pin(bool on) {
-#if CONFIG_DAC_ENABLE_GPIO >= 0
-  return gpio_set_level(CONFIG_DAC_ENABLE_GPIO, on ? 1 : 0);
-#else
-  (void)on;
-  return ESP_OK;
-#endif
+  int pin = dac_hw()->enable_gpio;
+  return pin >= 0 ? gpio_set_level(pin, on ? 1 : 0) : ESP_OK;
 }
 
 // Best effort after a bus error: XSMT can still silence the output even when
@@ -218,29 +211,28 @@ static esp_err_t pcm51xx_init(void *i2c_bus) {
   s_bus = (i2c_master_bus_handle_t)i2c_bus;
   esp_err_t err;
 
-#if CONFIG_DAC_ENABLE_GPIO >= 0
-  gpio_config_t io_conf = {
-      .pin_bit_mask = (1ULL << CONFIG_DAC_ENABLE_GPIO),
-      .mode = GPIO_MODE_OUTPUT,
-      .pull_up_en = GPIO_PULLUP_DISABLE,
-      .pull_down_en = GPIO_PULLDOWN_DISABLE,
-      .intr_type = GPIO_INTR_DISABLE,
-  };
-  err = gpio_config(&io_conf);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to configure DAC enable GPIO %d",
-             CONFIG_DAC_ENABLE_GPIO);
-    goto fail;
+  const int enable_pin = dac_hw()->enable_gpio;
+  if (enable_pin >= 0) {
+    gpio_config_t io_conf = {
+        .pin_bit_mask = (1ULL << enable_pin),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    err = gpio_config(&io_conf);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Failed to configure DAC enable GPIO %d", enable_pin);
+      goto fail;
+    }
+    err = set_enable_pin(false);
+    if (err != ESP_OK) {
+      goto fail;
+    }
+    ESP_LOGI(TAG, "DAC enable GPIO %d initialized (muted)", enable_pin);
   }
-  err = set_enable_pin(false);
-  if (err != ESP_OK) {
-    goto fail;
-  }
-  ESP_LOGI(TAG, "DAC enable GPIO %d initialized (muted)",
-           CONFIG_DAC_ENABLE_GPIO);
-#endif
 
-  uint8_t addr = CONFIG_PCM51XX_I2C_ADDR;
+  uint8_t addr = dac_hw()->i2c_addr ? dac_hw()->i2c_addr : PCM51XX_DEFAULT_ADDR;
   err = i2c_master_probe(s_bus, addr, I2C_PROBE_TIMEOUT_MS);
   if (err != ESP_OK) {
     // Fall back to scanning the four strap-selectable addresses.
@@ -256,7 +248,7 @@ static esp_err_t pcm51xx_init(void *i2c_bus) {
     }
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "No PCM512x found on I2C (tried 0x%02X and 0x4C-0x4F)",
-               CONFIG_PCM51XX_I2C_ADDR);
+               addr);
       goto fail;
     }
   }

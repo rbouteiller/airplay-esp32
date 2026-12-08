@@ -32,7 +32,7 @@
 #include "usb_audio_sink.h"
 #endif
 
-#ifdef CONFIG_SOFTWARE_EQ
+#ifdef CONFIG_AUDIO_EQ
 #include "audio_eq.h"
 #endif
 
@@ -52,7 +52,8 @@
 #include "dac_tas58xx.h"
 #endif
 
-#include "iot_board.h"
+#include "board_common.h"
+#include "board_config.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -374,77 +375,109 @@ void app_main(void) {
   }
   ESP_ERROR_CHECK(ret);
   ESP_ERROR_CHECK(settings_init());
+  // Which board this is and how it is wired: everything below that touches
+  // a pin asks it.
+  board_config_init();
+#ifdef CONFIG_BT_A2DP_ENABLE
+  // Ahead of everything that allocates internal RAM, so what the controller
+  // and Bluedroid reserve at link time joins the heap while it can still be
+  // handed out in large blocks.
+  if (!settings_bt_enabled()) {
+    (void)bt_a2dp_sink_release_memory();
+  }
+#endif
   (void)audio_latency_set_trim_us(settings_get_output_latency_trim_us());
+  const board_dac_type_t dac_type = board_config_get()->dac.type;
 #ifdef CONFIG_DAC_TAS57XX
-  // Load persisted sub level offset (pre-init safe; applied on first volume).
-  float sub_off;
-  if (settings_get_sub_offset(&sub_off) == ESP_OK) {
-    dac_tas57xx_set_sub_offset_db(sub_off);
-  }
-  float ch_trim[SETTINGS_CHANNELS];
-  if (settings_get_channel_trim(ch_trim) == ESP_OK) {
-    for (int ch = 0; ch < SETTINGS_CHANNELS; ch++) {
-      dac_tas57xx_set_channel_trim_db(ch, ch_trim[ch]);
+  if (dac_type == BOARD_DAC_TAS57XX) {
+    // Load persisted sub level offset (pre-init safe; applied on first volume).
+    float sub_off;
+    if (settings_get_sub_offset(&sub_off) == ESP_OK) {
+      dac_tas57xx_set_sub_offset_db(sub_off);
     }
-  }
-#elif defined(CONFIG_DAC_TAS58XX)
-  // Digital gain, 0 dB unless set by hand.
-  float full_volume_db;
-  if (settings_get_full_volume_db(&full_volume_db) == ESP_OK) {
-    dac_tas58xx_set_full_volume_db(full_volume_db);
-  }
-  // Unless set by hand, the analog gain matches the supply, as a USB-PD
-  // trigger agrees it or as a TAS5825M measures it.
-  float analog_db;
-  if (settings_get_analog_gain_db(&analog_db) == ESP_OK) {
-    dac_tas58xx_set_analog_gain_db(analog_db);
-  }
-  dac_tas58xx_set_analog_auto(settings_get_analog_auto());
-  // Amplifier wiring must be known before the DAC is initialised.
-  bool first_pbtl;
-  if (settings_get_first_pbtl(&first_pbtl) == ESP_OK) {
-    dac_tas58xx_set_first_pbtl(first_pbtl);
-  }
-  bool second_pbtl;
-  if (settings_get_second_pbtl(&second_pbtl) == ESP_OK) {
-    dac_tas58xx_set_second_pbtl(second_pbtl);
-  }
-  // Per-output level and mute (pre-init safe; folded into the input mixer).
-  float amp_gain[SETTINGS_AMP_OUTPUTS];
-  if (settings_get_amp_gain(amp_gain) == ESP_OK) {
-    for (int i = 0; i < SETTINGS_AMP_OUTPUTS; i++) {
-      dac_tas58xx_set_gain_db(i / SETTINGS_AMP_CHANNELS,
-                              i % SETTINGS_AMP_CHANNELS, amp_gain[i]);
-    }
-  }
-  uint8_t amp_mute[SETTINGS_AMP_OUTPUTS];
-  if (settings_get_amp_mute(amp_mute) == ESP_OK) {
-    for (int i = 0; i < SETTINGS_AMP_OUTPUTS; i++) {
-      dac_tas58xx_set_ch_mute(i / SETTINGS_AMP_CHANNELS,
-                              i % SETTINGS_AMP_CHANNELS, amp_mute[i] != 0);
-    }
-  }
-  // Input routing, likewise picked up when the chips are brought up.
-  uint8_t amp_mix[SETTINGS_AMPS];
-  if (settings_get_amp_mix(amp_mix) == ESP_OK) {
-    for (int amp = 0; amp < SETTINGS_AMPS; amp++) {
-      dac_tas58xx_set_mix(amp, (tas58xx_mix_t)amp_mix[amp]);
+    float ch_trim[SETTINGS_CHANNELS];
+    if (settings_get_channel_trim(ch_trim) == ESP_OK) {
+      for (int ch = 0; ch < SETTINGS_CHANNELS; ch++) {
+        dac_tas57xx_set_channel_trim_db(ch, ch_trim[ch]);
+      }
     }
   }
 #endif
-  spiffs_storage_init();
-#ifdef CONFIG_SOFTWARE_EQ
-  // Ahead of the web server, which serves the tuning, and of the first
-  // audio, which runs through it. Without it the audio passes through flat.
-  esp_err_t eq_err = audio_eq_init();
-  if (eq_err != ESP_OK) {
-    ESP_LOGE(TAG, "Software EQ init failed: %s", esp_err_to_name(eq_err));
+#ifdef CONFIG_DAC_TAS58XX
+  if (dac_type == BOARD_DAC_TAS58XX) {
+    // Digital gain, 0 dB unless set by hand.
+    float full_volume_db;
+    if (settings_get_full_volume_db(&full_volume_db) == ESP_OK) {
+      dac_tas58xx_set_full_volume_db(full_volume_db);
+    }
+    // Unless set by hand, the analog gain matches the supply, as a USB-PD
+    // trigger agrees it or as a TAS5825M measures it.
+    float analog_db;
+    if (settings_get_analog_gain_db(&analog_db) == ESP_OK) {
+      dac_tas58xx_set_analog_gain_db(analog_db);
+    }
+    dac_tas58xx_set_analog_auto(settings_get_analog_auto());
+    // Amplifier wiring must be known before the DAC is initialised.
+    bool first_pbtl;
+    if (settings_get_first_pbtl(&first_pbtl) == ESP_OK) {
+      dac_tas58xx_set_first_pbtl(first_pbtl);
+    }
+    bool second_pbtl;
+    if (settings_get_second_pbtl(&second_pbtl) == ESP_OK) {
+      dac_tas58xx_set_second_pbtl(second_pbtl);
+    }
+    // Per-output level and mute (pre-init safe; folded into the input mixer).
+    float amp_gain[SETTINGS_AMP_OUTPUTS];
+    if (settings_get_amp_gain(amp_gain) == ESP_OK) {
+      for (int i = 0; i < SETTINGS_AMP_OUTPUTS; i++) {
+        dac_tas58xx_set_gain_db(i / SETTINGS_AMP_CHANNELS,
+                                i % SETTINGS_AMP_CHANNELS, amp_gain[i]);
+      }
+    }
+    uint8_t amp_mute[SETTINGS_AMP_OUTPUTS];
+    if (settings_get_amp_mute(amp_mute) == ESP_OK) {
+      for (int i = 0; i < SETTINGS_AMP_OUTPUTS; i++) {
+        dac_tas58xx_set_ch_mute(i / SETTINGS_AMP_CHANNELS,
+                                i % SETTINGS_AMP_CHANNELS, amp_mute[i] != 0);
+      }
+    }
+    // Input routing, likewise picked up when the chips are brought up.
+    uint8_t amp_mix[SETTINGS_AMPS];
+    if (settings_get_amp_mix(amp_mix) == ESP_OK) {
+      for (int amp = 0; amp < SETTINGS_AMPS; amp++) {
+        dac_tas58xx_set_mix(amp, (tas58xx_mix_t)amp_mix[amp]);
+      }
+    }
   }
-#elif defined(CONFIG_SOFTWARE_EQ_AB)
-  // Flat until the /bq page switches it in.
-  esp_err_t eq_err = eq_ab_init();
-  if (eq_err != ESP_OK) {
-    ESP_LOGE(TAG, "Software EQ A/B init failed: %s", esp_err_to_name(eq_err));
+#endif
+  (void)dac_type;
+  spiffs_storage_init();
+#ifdef CONFIG_AUDIO_EQ
+  switch (audio_eq_role()) {
+#ifdef CONFIG_SOFTWARE_EQ
+  case AUDIO_EQ_ROLE_SOFTWARE: {
+    // Ahead of the web server, which serves the tuning, and of the first
+    // audio, which runs through it. Without it the audio passes through
+    // flat.
+    esp_err_t eq_err = audio_eq_init();
+    if (eq_err != ESP_OK) {
+      ESP_LOGE(TAG, "Software EQ init failed: %s", esp_err_to_name(eq_err));
+    }
+    break;
+  }
+#endif
+#ifdef CONFIG_SOFTWARE_EQ_AB
+  case AUDIO_EQ_ROLE_AB: {
+    // Flat until the /bq page switches it in.
+    esp_err_t eq_err = eq_ab_init();
+    if (eq_err != ESP_OK) {
+      ESP_LOGE(TAG, "Software EQ A/B init failed: %s", esp_err_to_name(eq_err));
+    }
+    break;
+  }
+#endif
+  default:
+    break;
   }
 #endif
   log_stream_init();
@@ -462,11 +495,9 @@ void app_main(void) {
 
   // Pass the board-owned bus to the display so it reuses it rather than
   // creating a duplicate bus on the same pins.
-#if defined(CONFIG_DISPLAY_BUS_SPI)
-  display_init(iot_board_get_handle(BOARD_SPI_DISP_ID));
-#else
-  display_init(iot_board_get_handle(BOARD_I2C_DISP_ID));
-#endif
+  display_init(iot_board_get_handle(
+      board_config_get()->display.bus == BOARD_BUS_SPI ? BOARD_SPI_DISP_ID
+                                                       : BOARD_I2C_DISP_ID));
 
   // Initialize LVGL-dependent board resources (e.g., touch input) after
   // display/LVGL port is ready.
@@ -569,7 +600,7 @@ void app_main(void) {
 
 #ifdef CONFIG_BT_A2DP_ENABLE
   // Initialize Bluetooth A2DP Sink
-  {
+  if (settings_bt_enabled()) {
     char bt_name[65];
     settings_get_device_name(bt_name, sizeof(bt_name));
     esp_err_t bt_err = bt_a2dp_sink_init(bt_name, on_bt_state_changed);
@@ -581,8 +612,10 @@ void app_main(void) {
       }
       playback_events_register(on_playback_event, NULL);
     }
+    log_dram("bluetooth");
+  } else {
+    ESP_LOGI(TAG, "Bluetooth disabled in settings");
   }
-  log_dram("bluetooth");
 #endif
 
   // Boot baseline: free internal DRAM once WiFi (and BT, where enabled) are

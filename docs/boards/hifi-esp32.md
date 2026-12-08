@@ -12,26 +12,22 @@ nothing to do beyond bringing up the SPI bus that Ethernet and the display share
 
 | Environment | Chip | Ethernet | Display | Bluetooth | Prebuilt |
 | --- | --- | :-: | :-: | :-: | :-: |
-| `hifi-esp32` | ESP32 | yes | SH1106 OLED | — | — |
-| `hifi-esp32-bt` | ESP32 | yes | SH1106 OLED | yes | yes |
-| `hifi-esp32-plus` | ESP32 | yes | SH1106 OLED | — | — |
-| `hifi-esp32-plus-bt` | ESP32 | yes | SH1106 OLED | yes | yes |
-| `hifi-esparagus` | ESP32 | — | — | — | — |
-| `hifi-esparagus-bt` | ESP32 | — | — | yes | yes |
+| `hifi-esp32` | ESP32 | yes | SH1106 OLED | yes | yes |
+| `hifi-esp32-plus` | ESP32 | yes | SH1106 OLED | yes | yes |
+| `hifi-esparagus` | ESP32 | — | — | yes | yes |
 | `hifi-esp32-s3` | ESP32-S3 | yes | SH1106 OLED | — | yes |
 | `hifi-esp32-s3-plus` | ESP32-S3 | yes | SH1106 OLED | — | yes |
 | `hifi-esparagus-s3` | ESP32-S3 | — | — | — | yes |
 
 The **Esparagus** variants are the same audio design without the Ethernet jack and the
 display header; they carry a WS2812 status LED instead. Bluetooth Classic exists only on
-the original ESP32, so there is no `-bt` build for either S3 variant.
+the original ESP32, so neither S3 variant has Bluetooth.
 
 The **Plus** boards carry a PCM5122 instead of the PCM5100 — see
 [HiFi-ESP32-Plus and HiFi-ESP32-S3-Plus](#hifi-esp32-plus-and-hifi-esp32-s3-plus) below.
 
-On an ESP32 the published binary is the Bluetooth one. Build `hifi-esp32`,
-`hifi-esp32-plus` or `hifi-esparagus` yourself if you would rather have the RAM and flash
-back.
+Every ESP32 build includes Bluetooth, off until you
+[switch it on in the web UI](../features/bluetooth.md#turning-it-on).
 
 ## Features
 
@@ -54,12 +50,12 @@ back.
 
     ```bash
     # ESP32 — AirPlay + Bluetooth + Ethernet + OLED
-    pio run -e hifi-esp32-bt -t upload
-    pio run -e hifi-esp32-bt -t uploadfs
+    pio run -e hifi-esp32 -t upload
+    pio run -e hifi-esp32 -t uploadfs
 
     # ESP32 — Esparagus variant, AirPlay + Bluetooth over WiFi
-    pio run -e hifi-esparagus-bt -t upload
-    pio run -e hifi-esparagus-bt -t uploadfs
+    pio run -e hifi-esparagus -t upload
+    pio run -e hifi-esparagus -t uploadfs
 
     # ESP32-S3 — AirPlay + Ethernet + OLED
     pio run -e hifi-esp32-s3 -t upload
@@ -70,22 +66,20 @@ back.
     pio run -e hifi-esparagus-s3 -t uploadfs
 
     # Plus boards — PCM5122 under I2C control
-    pio run -e hifi-esp32-plus-bt -t upload
+    pio run -e hifi-esp32-plus -t upload
     pio run -e hifi-esp32-s3-plus -t upload
     ```
 
 === "ESP-IDF"
 
     ```bash
-    idf.py set-target esp32
-    idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.hifi-esp32;config/sdkconfig.defaults.bt" build
-    idf.py -p /dev/ttyUSB0 flash
+    idf.py --preset hifi-esp32 build
+    idf.py --preset hifi-esp32 -p /dev/ttyUSB0 flash
     ```
 
-    Swap in `config/sdkconfig.defaults.hifi-esp32-s3` after `idf.py set-target esp32s3`
-    for the S3 revision, and drop `config/sdkconfig.defaults.bt` for a build without
-    Bluetooth. The Plus boards use `config/sdkconfig.defaults.hifi-esp32-plus` and
-    `config/sdkconfig.defaults.hifi-esp32-s3-plus`.
+    Each environment has a preset of the same name: `hifi-esp32-s3` for the S3 revision,
+    `hifi-esparagus` and `hifi-esparagus-s3` for the Esparagus variants, and
+    `hifi-esp32-plus` and `hifi-esp32-s3-plus` for the Plus boards.
 
 ## Default GPIO assignments
 
@@ -113,7 +107,8 @@ The Esparagus variants use the same I2S pins and leave the SPI block unconfigure
 The **Plus** boards swap the PCM5100 for a **PCM5122**: the same line-level output on the
 same I2S pins, but with an I2C control port at address **0x4D**. The firmware programs it
 at boot to run its PLL from BCK, since neither board wires MCLK, and then uses the chip's
-own digital volume (`CONFIG_DAC_CONTROLS_VOLUME`) instead of attenuating in software. The
+own digital volume instead of attenuating in software, as it does for any board whose
+`dac.type` names a DAC it drives. The
 DAC's `XSMT` line is raised only while audio is playing, driven from playback events.
 Ethernet and the OLED sit on the shared SPI bus exactly as on the plain boards, and the
 PCM5122's DSP is not exposed.
@@ -132,13 +127,15 @@ same chip in the [table above](#default-gpio-assignments).
 
 !!! warning "Latest board revision only"
 
-    `config/sdkconfig.defaults.hifi-esp32-plus` describes board **rev J1 and later**, and
-    `config/sdkconfig.defaults.hifi-esp32-s3-plus` describes **rev H1 and later**. The
-    revision before each wires SDA and SCL the other way round and answers at 0x4C, so an
-    earlier board will not find its DAC.
+    The `hifi-esp32-plus` board preset describes board **rev J1 and later**, and
+    `hifi-esp32-s3-plus` describes **rev H1 and later**. The revision before each wires SDA
+    and SCL the other way round and answers at 0x4C, so with the preset as it stands an
+    earlier board will not find its DAC. Swap `i2c.sda` and `i2c.scl` on the Hardware page
+    (see [custom board configuration](custom.md)); the driver falls back to scanning the
+    PCM512x's strap addresses, so it finds 0x4C by itself.
 
-Neither board is fitted with the WS2812 status LED its footprint allows, so neither build
-enables one. Set `CONFIG_LED_RGB_GPIO` to 12 (ESP32) or 9 (S3) if yours has one.
+Neither board is fitted with the WS2812 status LED its footprint allows, so neither preset
+enables one. Set `led.rgb` to 12 (ESP32) or 9 (S3) on the Hardware page if yours has one.
 
 ## Related
 

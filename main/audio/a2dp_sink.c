@@ -719,6 +719,24 @@ static void bt_gap_cb(esp_bt_gap_cb_event_t event,
 /* Stack-up handler — called when Bluedroid is (re-)enabled                   */
 /* ========================================================================== */
 
+// Legacy pairing: a fixed PIN, from settings (CONFIG_BT_PIN_CODE until the web
+// UI stores one).  Read afresh each time so a resume picks up a change made
+// while the radio was down.
+static void bt_apply_pin(void) {
+  char pin_str[SETTINGS_BT_PIN_MAX_LEN + 1];
+  settings_get_bt_pin(pin_str, sizeof(pin_str));
+  esp_bt_pin_code_t pin_code;
+  uint8_t pin_len = strlen(pin_str);
+  if (pin_len > ESP_BT_PIN_CODE_LEN) {
+    pin_len = ESP_BT_PIN_CODE_LEN;
+  }
+  // Length-delimited, not a C string.
+  // NOLINTNEXTLINE(bugprone-not-null-terminated-result)
+  memcpy(pin_code, pin_str, pin_len);
+  esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_FIXED, pin_len, pin_code);
+  ESP_LOGI(TAG, "BT PIN set (%d digits)", pin_len);
+}
+
 // Register the GAP/AVRC/A2DP profiles.  Shared by the initial stack-up path
 // and bt_a2dp_sink_resume(), so a suspend/resume cycle re-registers the L2CAP
 // PSMs cleanly instead of relying on them surviving esp_bluedroid_disable().
@@ -739,19 +757,7 @@ static void bt_register_profiles(void) {
   esp_bt_gap_set_security_param(param_type, &iocap, sizeof(uint8_t));
 #endif
 
-  // Legacy Pairing — fixed PIN from Kconfig
-  esp_bt_pin_type_t pin_type = ESP_BT_PIN_TYPE_FIXED;
-  esp_bt_pin_code_t pin_code;
-  const char *pin_str = CONFIG_BT_PIN_CODE;
-  uint8_t pin_len = strlen(pin_str);
-  if (pin_len > ESP_BT_PIN_CODE_LEN) {
-    pin_len = ESP_BT_PIN_CODE_LEN;
-  }
-  // Length-delimited, not a C string.
-  // NOLINTNEXTLINE(bugprone-not-null-terminated-result)
-  memcpy(pin_code, pin_str, pin_len);
-  esp_bt_gap_set_pin(pin_type, pin_len, pin_code);
-  ESP_LOGI(TAG, "BT PIN set (%d digits)", pin_len);
+  bt_apply_pin();
 
   // AVRC Controller (to get metadata from source)
   esp_avrc_ct_register_callback(bt_avrc_ct_cb);
@@ -915,12 +921,51 @@ esp_err_t bt_a2dp_sink_init(const char *device_name,
   return ESP_OK;
 }
 
+// Runs on bt_app_task, serialised with suspend/resume, so the stack cannot be
+// coming down underneath it.
+static void bt_apply_pin_handler(uint16_t event, void *param) {
+  (void)event;
+  (void)param;
+  if (!s_bt_suspended) {
+    bt_apply_pin();
+  }
+}
+
+void bt_a2dp_sink_apply_pin(void) {
+  if (!s_bt_task_queue) {
+    return; // Not running; the PIN is read when the stack comes up.
+  }
+  if (!bt_app_work_dispatch(bt_apply_pin_handler, 0, NULL, 0)) {
+    ESP_LOGW(TAG, "Could not queue the new PIN; it applies on restart");
+  }
+}
+
+esp_err_t bt_a2dp_sink_release_memory(void) {
+  const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  const size_t before = heap_caps_get_free_size(caps);
+  // BTDM covers both the Classic and BLE controller regions as well as the
+  // Bluedroid host's .bss and .data.
+  esp_err_t err = esp_bt_mem_release(ESP_BT_MODE_BTDM);
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Bluetooth disabled: released %u bytes of DRAM",
+             (unsigned)(heap_caps_get_free_size(caps) - before));
+  } else {
+    ESP_LOGE(TAG, "Bluetooth memory release failed: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
 bool bt_a2dp_sink_is_connected(void) {
   return s_connected;
 }
 
 void bt_a2dp_sink_set_discoverable(bool discoverable) {
   s_bt_discoverable = discoverable;
+  if (!s_bt_task_queue) {
+    // Never started: Bluetooth is off in settings, and its memory has been
+    // handed to the heap, so not even a status query may touch the stack.
+    return;
+  }
   if (s_connected || s_bt_suspended) {
     // Suspended: only the saved preference is updated; the scan mode is
     // re-applied by bt_a2dp_sink_resume().

@@ -1,0 +1,40 @@
+{
+  "id": "esparagus-audio-brick-s3",
+  "name": "Esparagus Audio Brick S3",
+  "chip": "esp32s3",
+  "i2s": {
+    "bck": 14,
+    "ws": 15,
+    "dout": 16
+  },
+  "i2c": {
+    "sda": 8,
+    "scl": 9
+  },
+  "dac": {
+    "type": "tas58xx",
+    "fault": 18
+  },
+  "spi": {
+    "clk": 12,
+    "mosi": 11,
+    "miso": 13
+  },
+  "ethernet": {
+    "type": "w5500",
+    "cs": 10,
+    "int": 6,
+    "rst": 5
+  },
+  "display": {
+    "driver": "sh1106",
+    "bus": "spi",
+    "height": 64,
+    "cs": 47,
+    "dc": 38,
+    "rst": 48
+  },
+  "led": {
+    "rgb": 21
+  }
+}

@@ -90,7 +90,8 @@ Almost always wiring or power on an external DAC build.
 2. **Check the PCM5102A solder bridges** against
    [the reference photo](getting-started/shopping-list.md#check-the-dac-board).
 3. **Verify the I2S pins** match [the defaults](boards/esp32s3-pcm5102a.md#default-i2s-pins)
-   — BCK on GPIO11, DIN on GPIO12, LCK on GPIO13.
+   — BCK on GPIO11, DIN on GPIO12, LCK on GPIO13 — or whatever the device's **Hardware**
+   page says, and that it is running the board you have.
 4. **Check the volume.** Both the sender's volume and the device's own setting in the web
    interface apply.
 
@@ -186,6 +187,14 @@ and rebuild:
 rm sdkconfig.<env>
 pio run -e <env> -t build
 ```
+
+The same goes for a checkout updated across the switch to the run-time board config. The
+configure step then prints lines like
+`Default value for DAC_TAS58XX in sdkconfig is n but it is y according to Kconfig` and
+keeps the old value, so the build silently leaves out DAC drivers, W5500 Ethernet and
+whatever else the board's old configuration did not use, and the Hardware page cannot
+offer them. Delete the `sdkconfig.<env>` files, and any old `build/` directories, and
+rebuild.
 
 ### PlatformIO cannot find a platform for my chip
 

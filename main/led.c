@@ -7,33 +7,24 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/timers.h"
+#include "board_config.h"
+#include "driver/ledc.h"
+#include "led_strip.h"
 #include "playback_events.h"
 #include "settings.h"
 
-#if CONFIG_LED_STATUS_GPIO >= 0 || CONFIG_LED_ERROR_GPIO >= 0
-#include "driver/ledc.h"
-#endif
-
 #include <math.h>
-
-// Convert Kconfig boolean values to C macros
-#ifdef CONFIG_LED_STATUS_INVERT
-#define LED_STATUS_INVERT_VAL 1
-#else
-#define LED_STATUS_INVERT_VAL 0
-#endif
-
-#ifdef CONFIG_LED_ERROR_INVERT
-#define LED_ERROR_INVERT_VAL 1
-#else
-#define LED_ERROR_INVERT_VAL 0
-#endif
 
 static const char *TAG = "led";
 
+// The board config's LED pins (-1: not fitted), set by led_init().
+static int s_status_gpio = -1;
+static int s_error_gpio = -1;
+static int s_rgb_gpio = -1;
+
 // Module-level brightness (0–255), shared across all LED types.
-// Loaded from NVS in led_init(); updated by led_set_brightness().
-static uint8_t s_brightness = CONFIG_LED_STATUS_BRIGHTNESS;
+// The board's default, then NVS in led_init(); updated by led_set_brightness().
+static uint8_t s_brightness = 60;
 
 // ============================================================================
 // Configuration helpers - map Kconfig to led_mode_t
@@ -101,17 +92,18 @@ static led_mode_t get_rgb_mode_standby(void) {
 // Status LED (single color via LEDC PWM)
 // ============================================================================
 
-#if CONFIG_LED_STATUS_GPIO >= 0
-
 #define STATUS_LED_CHANNEL LEDC_CHANNEL_0
 #define STATUS_LED_TIMER   LEDC_TIMER_0
 
 static led_mode_t s_status_mode = LED_OFF;
 static TimerHandle_t s_status_timer = NULL;
 static bool s_status_on = false;
-static uint8_t s_status_duty = CONFIG_LED_STATUS_BRIGHTNESS;
+static uint8_t s_status_duty = 60;
 
 static void status_led_set_duty(uint8_t duty) {
+  if (s_status_gpio < 0) {
+    return;
+  }
   ledc_set_duty(LEDC_LOW_SPEED_MODE, STATUS_LED_CHANNEL, duty);
   ledc_update_duty(LEDC_LOW_SPEED_MODE, STATUS_LED_CHANNEL);
   ESP_LOGV(TAG, "Status LED duty set to %d", duty);
@@ -151,6 +143,9 @@ static void status_timer_cb(TimerHandle_t xTimer) {
 
 static void status_led_init(void) {
   s_status_duty = s_brightness;
+  if (s_status_gpio < 0) {
+    return;
+  }
 
   ledc_timer_config_t timer_cfg = {
       .speed_mode = LEDC_LOW_SPEED_MODE,
@@ -169,10 +164,10 @@ static void status_led_init(void) {
       .channel = STATUS_LED_CHANNEL,
       .timer_sel = STATUS_LED_TIMER,
       .intr_type = LEDC_INTR_DISABLE,
-      .gpio_num = CONFIG_LED_STATUS_GPIO,
+      .gpio_num = s_status_gpio,
       .duty = 0,
       .hpoint = 0,
-      .flags = {.output_invert = LED_STATUS_INVERT_VAL},
+      .flags = {.output_invert = board_config_get()->led.status_invert},
   };
   if (ledc_channel_config(&ch_cfg) != ESP_OK) {
     ESP_LOGE(TAG, "Status LED channel init failed");
@@ -190,11 +185,11 @@ static void status_led_init(void) {
     return;
   }
 
-  ESP_LOGI(TAG, "Status LED initialized on GPIO %d", CONFIG_LED_STATUS_GPIO);
+  ESP_LOGI(TAG, "Status LED initialized on GPIO %d", s_status_gpio);
 }
 
 static void status_led_set_mode(led_mode_t mode) {
-  if (mode == s_status_mode) {
+  if (s_status_gpio < 0 || mode == s_status_mode) {
     return;
   }
   ESP_LOGD(TAG, "Status LED mode change: %d -> %d", s_status_mode, mode);
@@ -251,27 +246,17 @@ static void status_led_set_vu(float norm) {
   status_led_set_duty(duty);
 }
 
-#else
-static void status_led_init(void) {
-}
-static void status_led_set_mode(led_mode_t mode) {
-  (void)mode;
-}
-static void status_led_set_vu(float norm) {
-  (void)norm;
-}
-#endif
-
 // ============================================================================
 // Error LED (simple on/off via LEDC)
 // ============================================================================
-
-#if CONFIG_LED_ERROR_GPIO >= 0
 
 #define ERROR_LED_CHANNEL LEDC_CHANNEL_1
 #define ERROR_LED_TIMER   LEDC_TIMER_1
 
 static void error_led_init(void) {
+  if (s_error_gpio < 0) {
+    return;
+  }
   ledc_timer_config_t timer_cfg = {
       .speed_mode = LEDC_LOW_SPEED_MODE,
       .timer_num = ERROR_LED_TIMER,
@@ -289,10 +274,10 @@ static void error_led_init(void) {
       .channel = ERROR_LED_CHANNEL,
       .timer_sel = ERROR_LED_TIMER,
       .intr_type = LEDC_INTR_DISABLE,
-      .gpio_num = CONFIG_LED_ERROR_GPIO,
+      .gpio_num = s_error_gpio,
       .duty = 0,
       .hpoint = 0,
-      .flags = {.output_invert = LED_ERROR_INVERT_VAL},
+      .flags = {.output_invert = board_config_get()->led.error_invert},
   };
   if (ledc_channel_config(&ch_cfg) != ESP_OK) {
     ESP_LOGE(TAG, "Error LED channel init failed");
@@ -303,36 +288,30 @@ static void error_led_init(void) {
   ledc_set_duty(LEDC_LOW_SPEED_MODE, ERROR_LED_CHANNEL, 0);
   ledc_update_duty(LEDC_LOW_SPEED_MODE, ERROR_LED_CHANNEL);
 
-  ESP_LOGI(TAG, "Error LED initialized on GPIO %d", CONFIG_LED_ERROR_GPIO);
+  ESP_LOGI(TAG, "Error LED initialized on GPIO %d", s_error_gpio);
 }
 
 static void error_led_set(bool on) {
+  if (s_error_gpio < 0) {
+    return;
+  }
   ledc_set_duty(LEDC_LOW_SPEED_MODE, ERROR_LED_CHANNEL, on ? s_brightness : 0);
   ledc_update_duty(LEDC_LOW_SPEED_MODE, ERROR_LED_CHANNEL);
 }
-
-#else
-static void error_led_init(void) {
-}
-static void error_led_set(bool on) {
-  (void)on;
-}
-#endif
 
 // ============================================================================
 // RGB LED (WS2812 via led_strip)
 // ============================================================================
 
-#if CONFIG_LED_RGB_GPIO >= 0
-
-#include "led_strip.h"
-
 static led_strip_handle_t s_rgb_strip = NULL;
 static led_mode_t s_rgb_mode = LED_OFF;
 
 static void rgb_led_init(void) {
+  if (s_rgb_gpio < 0) {
+    return;
+  }
   led_strip_config_t strip_cfg = {
-      .strip_gpio_num = CONFIG_LED_RGB_GPIO,
+      .strip_gpio_num = s_rgb_gpio,
       .max_leds = 1,
       .led_model = LED_MODEL_WS2812,
       .flags.invert_out = false,
@@ -350,7 +329,7 @@ static void rgb_led_init(void) {
   }
 
   led_strip_clear(s_rgb_strip);
-  ESP_LOGI(TAG, "RGB LED initialized on GPIO %d", CONFIG_LED_RGB_GPIO);
+  ESP_LOGI(TAG, "RGB LED initialized on GPIO %d", s_rgb_gpio);
 }
 
 static void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b) {
@@ -424,25 +403,6 @@ static void rgb_led_set_vu(float norm, float bass_ratio) {
   led_strip_refresh(s_rgb_strip);
 }
 
-#else
-static void rgb_led_init(void) {
-}
-static void rgb_led_set_mode(led_mode_t mode) {
-  (void)mode;
-}
-static void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b) {
-  (void)r;
-  (void)g;
-  (void)b;
-}
-static void rgb_led_clear(void) {
-}
-static void rgb_led_set_vu(float norm, float bass_ratio) {
-  (void)norm;
-  (void)bass_ratio;
-}
-#endif
-
 // ============================================================================
 // RTSP Event Handler
 // ============================================================================
@@ -500,13 +460,9 @@ static void render_state(led_state_t state) {
     break;
 
   case STATE_ERROR:
-#if CONFIG_LED_ERROR_GPIO >= 0
-    // Dedicated error LED - turn off status to avoid mixed signals
-    status_led_set_mode(LED_OFF);
-#else
-    // No error LED - use status LED to indicate error
-    status_led_set_mode(LED_BLINK_FAST);
-#endif
+    // A dedicated error LED takes over, so the status LED goes off to avoid
+    // mixed signals; without one, the status LED blinks the error.
+    status_led_set_mode(s_error_gpio >= 0 ? LED_OFF : LED_BLINK_FAST);
     rgb_led_set_color(scale_bright(0x80), 0, 0);
     error_led_set(true);
     break;
@@ -627,15 +583,21 @@ void led_audio_feed_q31(const int32_t *pcm, size_t stereo_samples) {
 
 void led_init(void) {
   ESP_LOGI(TAG, "Initializing LED subsystem");
-  ESP_LOGI(TAG, "  Status LED GPIO: %d", CONFIG_LED_STATUS_GPIO);
-  ESP_LOGI(TAG, "  Error LED GPIO: %d", CONFIG_LED_ERROR_GPIO);
-  ESP_LOGI(TAG, "  RGB LED GPIO: %d", CONFIG_LED_RGB_GPIO);
-  ESP_LOGI(TAG, "  LED brightness: %d", CONFIG_LED_STATUS_BRIGHTNESS);
+  const board_config_t *board = board_config_get();
+  s_status_gpio = board->led.status;
+  s_error_gpio = board->led.error;
+  s_rgb_gpio = board->led.rgb;
+  s_brightness = (uint8_t)board->led.brightness;
+  ESP_LOGI(TAG, "  Status LED GPIO: %d", s_status_gpio);
+  ESP_LOGI(TAG, "  Error LED GPIO: %d", s_error_gpio);
+  ESP_LOGI(TAG, "  RGB LED GPIO: %d", s_rgb_gpio);
+  ESP_LOGI(TAG, "  LED brightness: %d", s_brightness);
 
   uint8_t saved;
   if (settings_get_led_brightness(&saved) == ESP_OK) {
     s_brightness = saved;
   }
+  s_status_duty = s_brightness;
 
   status_led_init();
   error_led_init();
@@ -669,13 +631,12 @@ esp_err_t led_set_brightness(uint8_t brightness) {
   }
 
   s_brightness = brightness;
-#if CONFIG_LED_STATUS_GPIO >= 0
   s_status_duty = brightness;
-  if (s_status_mode == LED_STEADY ||
-      (s_status_mode >= LED_BLINK_SLOW && s_status_on)) {
+  if (s_status_gpio >= 0 &&
+      (s_status_mode == LED_STEADY ||
+       (s_status_mode >= LED_BLINK_SLOW && s_status_on))) {
     status_led_set_duty(s_status_duty);
   }
-#endif
   // Re-render without changing previous/current state history.
   render_state(s_current_state);
   return ESP_OK;

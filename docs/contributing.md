@@ -102,32 +102,62 @@ On every pull request to `main` or `staging`, and on every push to `main`:
 | --- | --- |
 | `format-check` | `clang-format` dry run over all C/H files, excluding `components/u8g2` |
 | `lint-check` | `scripts/lint.sh`: `clang-tidy` over every source, across the configs that build them |
-| `output-backends` | Builds the S/PDIF and USB output backends so every backend keeps linking |
-| `build` | Builds the target matrix |
+| `build` | Builds every image, and stamps boards from them |
 
 A pull request that touches only Markdown skips the firmware jobs, so a docs typo does not
 cost an ESP-IDF toolchain build.
 
-The target list lives in `.github/workflows/targets.json`. A pull request builds only the
-entries flagged `"core": true` — enough to cover every chip and every board support
-directory — while a push to `main` and a push to `staging` build all of them. The matrix
-does not fail fast, and the beta job publishes whatever succeeded, so one board failing to
-compile does not withhold every other board's build.
+What gets built is `config/targets.json`. Each **image** there is one compiled firmware,
+a chip and its sdkconfig layers. Each **board** is an image with a default board preset
+from `config/boards/` stamped in, which only regenerates one source file and relinks, so a
+build job compiles its image once and then stamps its boards. Every pull request compiles
+every image; a pull request stamps only the boards flagged `"core": true`, while a push to
+`main` or `staging` stamps them all. The matrix does not fail fast, and the beta job
+publishes whatever succeeded, so one image failing to compile does not withhold the
+others.
 
-Adding a target means an entry in `targets.json` **and** a matching
-`docs/firmware/<name>.json` manifest whose `parts[0].path` is
-`airplay2-receiver-<name>.bin`. The docs workflow silently drops a manifest whose binary is
-missing from the release, so a target added here shows up in the browser installer only
-once a release actually carries it.
+`scripts/targets.py` turns `config/targets.json` into `CMakePresets.json` and the board
+environments of `platformio.ini`, and `scripts/targets.py check` (run in `format-check`)
+fails if they are out of date or a published name has no manifest. To build what CI
+builds for one image, with ESP-IDF exported:
+
+```bash
+scripts/ci_build_image.sh esp32s3 esp32s3 OFF esp32s3 louder-esp32-s3:louder-esp32-s3
+```
+
+Binaries land in `out/`.
 
 Tagging `vMAJOR.MINOR.PATCH` triggers a release, which validates the tag against
 `version.txt` and publishes merged firmware binaries.
 
+## Adding a board
+
+A board is a board config, not a build, so most boards need no code at all.
+
+1. Write `config/boards/<id>.json`: the board's pins, DAC and display (see
+   [Custom board configuration](boards/custom.md)). Its `id` must match the file name and
+   its `chip` the chip it is built on. It then appears in the preset list on the Hardware
+   page of every image for that chip.
+2. For a published firmware, add it to `boards` in `config/targets.json` with its `image`
+   and `"publish": true`, run `python3 scripts/targets.py presets`, and add a
+   `docs/firmware/<id>.json` manifest whose `parts[0].path` is
+   `airplay2-receiver-<id>.bin`. Set `"core": true` only if the board exercises something
+   no other core board does. The docs workflow drops a manifest whose binary is missing
+   from the release, so a board shows up in the browser installer only once a release
+   carries it.
+3. Add an install card to `docs/getting-started/flashing.md`, a page under `docs/boards/`
+   and its entry in `nav:` in `mkdocs.yml`.
+
+A board that needs code of its own (a power latch, a battery gauge, a touch panel) gets a
+`components/boards/support_<name>.c`, selected by the config's `support` value, rather than
+a build of its own.
+
 ## Testing
 
-There is no unit test framework — this is embedded firmware and testing means flashing
-real hardware. When submitting a change, say which board and build environment you tested
-on.
+Host tests under `tests/` compile the real drivers, the board core and the board config
+parser against small mocks, and run in CI's `format-check` job. Beyond those, testing
+means flashing real hardware. When submitting a change, say which board and image you
+tested on.
 
 ## Editing these docs
 

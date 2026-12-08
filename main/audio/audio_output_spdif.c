@@ -28,9 +28,11 @@
  * GND  -------------------- coax signal ground
  */
 
-#include "audio_output.h"
+#include "audio_output_spdif.h"
 
+#include "audio_output.h"
 #include "audio_output_cursor.h"
+#include "dac.h"
 #include "audio_receiver.h"
 #include "audio_resample.h"
 #include "led.h"
@@ -52,8 +54,6 @@
 /* Max output frames after resampling one input frame */
 #define MAX_RESAMPLE_FRAMES \
   ((size_t)((FRAME_SAMPLES + 2) * ((double)OUTPUT_RATE / 44100) + 16))
-
-#define SPDIF_DO_PIN CONFIG_SPDIF_DO_IO
 
 #if CONFIG_FREERTOS_UNICORE
 #define PLAYBACK_CORE 0
@@ -203,7 +203,9 @@ static uint32_t staged_frames(void) {
 /* ── Volume ────────────────────────────────────────────────────────────── */
 
 static void apply_volume(int16_t *buf, size_t n) {
-#ifndef CONFIG_DAC_CONTROLS_VOLUME
+  if (dac_controls_volume()) {
+    return; // a DAC downstream does the volume
+  }
   // Ramp toward the target gain instead of applying volume changes
   // instantly.  An abrupt gain step mid-waveform is a discontinuity scaled
   // by the signal's current amplitude — the classic volume "zipper" click,
@@ -228,7 +230,6 @@ static void apply_volume(int16_t *buf, size_t n) {
     }
     buf[i] = (int16_t)(((int32_t)buf[i] * cur_q15) >> 15);
   }
-#endif
 }
 
 /* ── SPDIF buffer init ─────────────────────────────────────────────────
@@ -343,8 +344,8 @@ static void playback_task(void *arg) {
 
 /* ── Public API ────────────────────────────────────────────────────────── */
 
-esp_err_t audio_output_init(void) {
-  ESP_LOGI(TAG, "Initialising SPDIF output (amedes) on GPIO %d", SPDIF_DO_PIN);
+esp_err_t spdif_output_init(int dout_gpio) {
+  ESP_LOGI(TAG, "Initialising SPDIF output (amedes) on GPIO %d", dout_gpio);
 
   /* Pre-fill buffer with alternating M/W preambles */
   spdif_buf_init();
@@ -378,7 +379,7 @@ esp_err_t audio_output_init(void) {
               .mclk = I2S_GPIO_UNUSED,
               .bclk = I2S_GPIO_UNUSED,
               .ws = I2S_GPIO_UNUSED,
-              .dout = SPDIF_DO_PIN,
+              .dout = dout_gpio,
               .din = I2S_GPIO_UNUSED,
           },
   };
@@ -424,23 +425,23 @@ esp_err_t audio_output_init(void) {
   return ESP_OK;
 }
 
-void audio_output_start(void) {
+void spdif_output_start(void) {
   xTaskCreatePinnedToCore(playback_task, "spdif_play", 4096, NULL,
                           AUDIO_PLAYBACK_TASK_PRIORITY, NULL, PLAYBACK_CORE);
 }
 
-void audio_output_flush(void) {
+void spdif_output_flush(void) {
   flush_requested = true;
 }
 
-void audio_output_set_source_rate(int rate) {
+void spdif_output_set_source_rate(int rate) {
   if (rate > 0 && rate != source_rate) {
     source_rate = rate;
     resample_reinit_needed = true;
   }
 }
 
-uint32_t audio_output_get_hardware_latency_us(void) {
+uint32_t spdif_output_get_hardware_latency_us(void) {
   // A model of the depth measured below, for where there is no measurement:
   // right after a blocking write the ring is N descriptors ahead, less the
   // moments since the EOF that freed the buffer, and spdif_buf holds 0..95
@@ -449,7 +450,7 @@ uint32_t audio_output_get_hardware_latency_us(void) {
   return (uint32_t)((uint64_t)RING_FRAMES * 1000000ULL / OUTPUT_RATE);
 }
 
-bool audio_output_get_pipeline_us(int64_t *now_us, uint32_t *pipeline_us) {
+bool spdif_output_get_pipeline_us(int64_t *now_us, uint32_t *pipeline_us) {
   int64_t sampled_us = 0;
   uint32_t frames = 0;
   const bool known = output_cursor_depth(
@@ -467,13 +468,13 @@ bool audio_output_get_pipeline_us(int64_t *now_us, uint32_t *pipeline_us) {
   return true;
 }
 
-uint32_t audio_output_get_underruns(void) {
+uint32_t spdif_output_get_underruns(void) {
   return output_cursor_underruns(&s_cursor);
 }
 
 // As in audio_output.c: the TX FIFO's 64 x 32-bit entries are still to go
 // out when a descriptor completes.  Each audio frame is four 32-bit BMC
 // words here, so they hold 16 frames.
-uint32_t audio_output_get_fifo_frames(void) {
+uint32_t spdif_output_get_fifo_frames(void) {
   return 64U / (BMC_FRAME_BYTES / sizeof(uint32_t));
 }

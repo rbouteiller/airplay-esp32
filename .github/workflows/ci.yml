@@ -112,6 +112,12 @@ jobs:
       - name: Test the EQ page draws the filters the firmware designs
         run: python3 tests/bq_page/run.py
 
+      - name: Test the board config presets, parser and validation
+        run: python3 tests/board_config/run.py
+
+      - name: Check config/targets.json against the presets and manifests
+        run: python3 scripts/targets.py check
+
   lint-check:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -129,40 +135,10 @@ jobs:
           target: esp32s3
           command: scripts/lint.sh
 
-  # The release matrix in build.yml only covers I2S/DAC boards, so a backend
-  # that misses part of the audio_output API links fine there and breaks only
-  # for whoever selects it. These configurations ship no firmware artifact;
-  # they exist to keep every backend linking.
-  output-backends:
-    needs: [format-check, lint-check]
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        # name is a configure preset in CMakePresets.json; target must match
-        # its IDF_TARGET.
-        include:
-          - name: esp32s3-spdif
-            target: esp32s3
-          - name: esp32s3-usb
-            target: esp32s3
-          # Not an output backend, but no release board turns it on either.
-          - name: esp32s3-software-eq
-            target: esp32s3
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: "recursive"
-
-      - name: Build ${{ matrix.name }} output backend
-        uses: espressif/esp-idf-ci-action@v1
-        with:
-          esp_idf_version: v6.1
-          target: ${{ matrix.target }}
-          command: idf.py --preset ${{ matrix.name }} build
-
-  # A pull request builds the "core" subset of the target list: enough to cover
-  # every board support directory and every chip, without a job per board
-  # variant. A push to main builds the full release matrix.
+  # Every image in config/targets.json is compiled, on a pull request too:
+  # there is one per chip (plus the 4 MB, UAC and USB variants), and between
+  # them they link every DAC driver, output backend and display. A pull request
+  # stamps only the "core" boards from them; a push to main stamps them all.
   build:
     needs: [format-check, lint-check]
     uses: ./.github/workflows/build.yml
@@ -177,7 +153,7 @@ jobs:
   ci-gate:
     if: always()
     needs:
-      [changes, format-check, lint-check, output-backends, build]
+      [changes, format-check, lint-check, build]
     runs-on: ubuntu-latest
     steps:
       - name: Check upstream results

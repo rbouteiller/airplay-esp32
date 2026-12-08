@@ -66,7 +66,7 @@ Bluetooth matters to you, choose an ESP32-based board.
 | **ESP32** | Choose this for Bluetooth A2DP. Tighter on RAM, so audio buffers are halved. |
 | **ESP32-S2** | Works, but single core and no Bluetooth. Prebuilt binary available. |
 | **ESP32-C5** | Dual-band WiFi 6, RISC-V. Needs a community PlatformIO platform — see [its page](xiao-esp32c5.md). |
-| **ESP32-P4** | Experimental. A `config/sdkconfig.defaults.esp32p4` exists but there is no PlatformIO environment. |
+| **ESP32-P4** | Experimental. Build it with ESP-IDF (`idf.py --preset esp32p4`); there is no PlatformIO environment. |
 
 ## Full build environment list
 

@@ -13,10 +13,13 @@ These panels are widely available for $1–2. Search for "0.96 inch OLED I2C SSD
 | SSD1306 | 128×64 | I2C or SPI |
 | SH1106 | 128×64 | I2C or SPI |
 | SSD1309 | 128×64 | I2C or SPI |
+| SH1107 | 128×128 | I2C or SPI |
 
 128×32 panels (SSD1306 and SH1106) also work and switch to a compact two-line layout.
 
 ## Wiring (I2C, the default)
+
+An example for an original ESP32 — any free GPIOs will do:
 
 | OLED pin | ESP32 GPIO | Function |
 | --- | --- | --- |
@@ -25,53 +28,44 @@ These panels are widely available for $1–2. Search for "0.96 inch OLED I2C SSD
 | VCC | 3.3 V | Power |
 | GND | GND | Ground |
 
-The default I2C address is `0x3C`. If your panel uses `0x3D`, change it under
-**AirPlay Receiver → Display Configuration**.
+The default I2C address is `0x3C`. If your panel uses `0x3D`, set `display.addr` to it.
 
 ## Enabling the display
 
-The display is **disabled by default**.
+The display is **off by default**, except on boards that come with one. Every firmware
+image has the OLED driver built in (`CONFIG_DISPLAY_OLED`), so turning it on only means
+describing the panel: on the device's **Hardware** page, or in a board's JSON
+(`config/boards/<id>.json`) to make it a build's default. See
+[custom board configuration](../boards/custom.md). For the wiring above:
 
-=== "ESP-IDF"
+```json
+"display": {
+  "driver": "ssd1306",
+  "bus": "i2c",
+  "sda": 21,
+  "scl": 22
+}
+```
 
-    ```bash
-    idf.py menuconfig
-    # AirPlay Receiver → Display Configuration
-    #   Enable "Enable OLED display"
-    #   Select your driver (SSD1306, SH1106 or SSD1309)
-    #   Select bus type (I2C or SPI) and set GPIO pins if needed
-    ```
-
-=== "PlatformIO"
-
-    Run menuconfig through PlatformIO:
-
-    ```bash
-    pio run -e esp32s3 -t menuconfig
-    ```
-
-    Or add the options to your sdkconfig defaults directly:
-
-    ```ini
-    CONFIG_DISPLAY_ENABLED=y
-    CONFIG_DISPLAY_I2C_SDA=21
-    CONFIG_DISPLAY_I2C_SCL=22
-    ```
+Changes take effect on restart.
 
 ## Options
 
-| Option | Default | Description |
-| --- | --- | --- |
-| Display driver | SSD1306 | SSD1306, SH1106 or SSD1309 |
-| Display height | 64 pixels | 64 or 32 |
-| Bus type | I2C | I2C or SPI |
-| I2C SDA GPIO | 21 | Data line, I2C mode |
-| I2C SCL GPIO | 22 | Clock line, I2C mode |
-| I2C address | 0x3C | 7-bit address, 0x3C or 0x3D |
-| Flip display | No | Rotate output 180° |
-| Refresh interval | 500 ms | How often the display redraws, 100–5000 ms |
+These are the fields of the board's `display` section.
 
-SPI mode exposes additional GPIO settings for CLK, MOSI, CS, DC and RST.
+| Field | Default | Description |
+| --- | --- | --- |
+| `driver` | `none` | `ssd1306`, `sh1106`, `ssd1309` or `sh1107` |
+| `height` | 64 | 64, or 32 for a 128×32 panel |
+| `bus` | `i2c` | `i2c` or `spi` |
+| `sda`, `scl` | — | The panel's own I2C pins. Left empty, it shares the DAC's bus (`i2c.sda`, `i2c.scl`) |
+| `addr` | `0x3C` | 7-bit address, 0x3C or 0x3D. The Hardware page takes hex; in JSON it is a plain number (60 or 61) |
+| `flip` | `false` | Rotate output 180° |
+
+In SPI mode the panel takes `cs`, `dc` and `rst` from the `display` section, and its clock
+and data lines from the board's shared SPI bus (`spi.clk`, `spi.mosi`). How often the
+display redraws (500 ms, 100–5000 ms) is still a build option, **Display refresh
+interval** in `menuconfig`.
 
 !!! note "Submodules required"
 

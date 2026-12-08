@@ -1,0 +1,27 @@
+{
+  "id": "squeezeamp",
+  "name": "SqueezeAMP",
+  "chip": "esp32",
+  "i2s": {
+    "bck": 33,
+    "ws": 25,
+    "dout": 32
+  },
+  "spdif": {
+    "dout": 15
+  },
+  "i2c": {
+    "sda": 27,
+    "scl": 26
+  },
+  "dac": {
+    "type": "tas57xx",
+    "mute": 14,
+    "fault": 2
+  },
+  "led": {
+    "status": 12,
+    "error": 13,
+    "brightness": 80
+  }
+}

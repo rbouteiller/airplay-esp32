@@ -11,8 +11,15 @@ CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
 # (components/display/lvgl_mem.lf), out of internal RAM.
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
-# FLASH mode
+# FLASH mode and size. 8 MB is the common case; the S2, P4 and 4 MB ESP32
+# images set their own.
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
+
+# W5500 SPI Ethernet is compiled into every image (CONFIG_ETH_W5500_ENABLED);
+# whether a board has one is its board config's "ethernet" section.
+CONFIG_ETH_USE_SPI_ETHERNET=y
 
 # CPU frequency
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
@@ -86,10 +93,7 @@ CONFIG_HTTPD_WS_SUPPORT=y
 # live in internal DRAM.  Default is 16384 — far too aggressive
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 
-# Output delay of a plain I2S DAC whose driver reports none: a PCM5102A/PCM5100A
-# with its normal filter (FLT low), 22 samples. That is the DAC the generic
-# builds are documented with and the one on the Sonocotta PCM5100A boards; for
-# other chips that publish no figure it is a closer guess than 0. A driver that
-# reports its own delay (PCM512x) overrides it, and S/PDIF and USB builds
-# ignore it.
-CONFIG_DAC_PLAIN_DELAY_PCM510X_NORMAL=y
+# Which board this image runs on, and so which DAC, pins, display and
+# Ethernet it drives, is run-time configuration: config/boards/<id>.json
+# (AIRPLAY_BOARD) is the image's default and the Hardware page changes it.
+# Nothing board-specific belongs in an sdkconfig file.

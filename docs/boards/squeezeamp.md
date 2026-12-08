@@ -9,26 +9,20 @@ directly to the board.
 === "Browser"
 
     Use the SqueezeAMP installer on the [flashing page](../getting-started/flashing.md).
-    Prebuilt binaries exist for the Bluetooth build and the 4 MB variant.
 
 === "PlatformIO"
 
     ```bash
-    # AirPlay only
+    # AirPlay + Bluetooth A2DP
     pio run -e squeezeamp -t upload
     pio run -e squeezeamp -t uploadfs
-
-    # AirPlay + Bluetooth A2DP
-    pio run -e squeezeamp-bt -t upload
-    pio run -e squeezeamp-bt -t uploadfs
     ```
 
 === "ESP-IDF"
 
     ```bash
-    idf.py set-target esp32
-    idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.squeezeamp" build
-    idf.py -p /dev/ttyUSB0 flash
+    idf.py --preset squeezeamp build
+    idf.py --preset squeezeamp -p /dev/ttyUSB0 flash
     ```
 
     `idf.py flash` also writes the SPIFFS `storage` partition from `data/`, so the
@@ -38,25 +32,27 @@ directly to the board.
 
 | Environment | Flash | Bluetooth | Notes |
 | --- | --- | :-: | --- |
-| `squeezeamp` | 8 MB | — | AirPlay only |
-| `squeezeamp-bt` | 8 MB | yes | Prebuilt binary published |
-| `squeezeamp-4m` | 4 MB | — | Smaller partition table, prebuilt binary published |
+| `squeezeamp` | 8 MB | yes | Prebuilt binary published |
 
-Bluetooth does not fit alongside AirPlay in 4 MB of flash, which is why there is no
-`squeezeamp-4m-bt`.
+Bluetooth is compiled in but off until you
+[switch it on in the web UI](../features/bluetooth.md#turning-it-on). There is no build for
+a 4 MB SqueezeAMP.
 
 ## What the build configures
 
-The SqueezeAMP build selects the TAS57xx DAC driver automatically through Kconfig
-(`CONFIG_DAC_TAS57XX`) and sets the correct I2S and I2C pins. Audio buffers are reduced
-from 5000 to 2500 frames to fit the original ESP32's more limited PSRAM bandwidth.
+The SqueezeAMP build is the ESP32 firmware with the `squeezeamp` board preset
+(`config/boards/squeezeamp.json`) as its default. The preset selects the TAS57xx DAC
+driver (`dac.type: tas57xx`) and sets the I2S, I2C, S/PDIF, mute, fault and LED pins;
+all of them can be changed on the Hardware page — see
+[custom board configuration](custom.md).
 
 ## Hybrid flow DSP
 
 The SqueezeAMP's TAS5754M has a miniDSP core, so it can run a TI **HybridFlow** process
 flow: a full-range stereo chain with EQ, bass enhancement and a compander, or a two-way
 bi-amp crossover. The firmware ships the base flows and tunes them live from the
-`/hf` page.
+`/hf` page. A freshly flashed board starts on the full-range stereo flow (HF1); the page
+switches it to bi-amp or off, and the choice is kept across reboots.
 
 The TAS5754M is the part all of this has been tested on. See
 [HybridFlow DSP](../features/hybridflow.md) for the flows, the tuning workflow and the

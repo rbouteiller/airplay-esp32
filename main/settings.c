@@ -17,7 +17,9 @@ static const char *TAG = "settings";
 #define NVS_NAMESPACE  "airplay"
 #define NVS_KEY_VOLUME "volume_db"
 #ifdef CONFIG_BT_A2DP_ENABLE
-#define NVS_KEY_BT_VOLUME "bt_vol"
+#define NVS_KEY_BT_VOLUME  "bt_vol"
+#define NVS_KEY_BT_ENABLED "bt_en"
+#define NVS_KEY_BT_PIN     "bt_pin"
 #endif
 #define NVS_KEY_WIFI_SSID      "wifi_ssid"
 #define NVS_KEY_WIFI_PASSWORD  "wifi_pass"
@@ -60,6 +62,8 @@ static int32_t g_latency_trim_us;
 #ifdef CONFIG_BT_A2DP_ENABLE
 static uint8_t g_bt_volume = 25; /* default: 20 % */
 static bool g_bt_volume_loaded = false;
+static bool g_bt_enabled;
+static bool g_bt_enabled_configured;
 #endif
 
 static bool g_airplay_v1;
@@ -97,6 +101,15 @@ esp_err_t settings_init(void) {
                g_airplay_v1 ? "v1 (classic RAOP)" : "v2");
     }
 
+#ifdef CONFIG_BT_A2DP_ENABLE
+    uint8_t bt_enabled;
+    if (nvs_get_u8(nvs, NVS_KEY_BT_ENABLED, &bt_enabled) == ESP_OK) {
+      g_bt_enabled = bt_enabled != 0;
+      ESP_LOGI(TAG, "Loaded Bluetooth: %s",
+               g_bt_enabled ? "enabled" : "disabled");
+    }
+#endif
+
 #ifdef CONFIG_SENDSPIN_ENABLE
     uint8_t sendspin;
     if (nvs_get_u8(nvs, NVS_KEY_SENDSPIN, &sendspin) == ESP_OK) {
@@ -110,6 +123,9 @@ esp_err_t settings_init(void) {
   }
 
   g_airplay_v1_configured = g_airplay_v1;
+#ifdef CONFIG_BT_A2DP_ENABLE
+  g_bt_enabled_configured = g_bt_enabled;
+#endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   g_sendspin_enabled_configured = g_sendspin_enabled;
 #endif
@@ -228,6 +244,92 @@ esp_err_t settings_persist_bt_volume(void) {
     ESP_LOGI(TAG, "Persisted BT volume: %d/127", g_bt_volume);
   } else {
     ESP_LOGE(TAG, "Failed to persist BT volume: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+bool settings_bt_enabled(void) {
+  return g_bt_enabled;
+}
+
+bool settings_bt_enabled_configured(void) {
+  return g_bt_enabled_configured;
+}
+
+esp_err_t settings_set_bt_enabled(bool enabled) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  err = nvs_set_u8(nvs, NVS_KEY_BT_ENABLED, enabled ? 1 : 0);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    // Not applied to g_bt_enabled: a disabled boot released the stack's
+    // memory, and an enabled one has the radio up; only a restart changes it.
+    g_bt_enabled_configured = enabled;
+    ESP_LOGI(TAG, "Saved Bluetooth: %s", enabled ? "enabled" : "disabled");
+  } else {
+    ESP_LOGE(TAG, "Failed to save Bluetooth: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+static bool bt_pin_valid(const char *pin) {
+  size_t len = strlen(pin);
+  if (len == 0 || len > SETTINGS_BT_PIN_MAX_LEN) {
+    return false;
+  }
+  for (size_t i = 0; i < len; i++) {
+    if (pin[i] < '0' || pin[i] > '9') {
+      return false;
+    }
+  }
+  return true;
+}
+
+esp_err_t settings_get_bt_pin(char *pin, size_t len) {
+  if (!pin || len < SETTINGS_BT_PIN_MAX_LEN + 1) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  nvs_handle_t nvs;
+  if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) == ESP_OK) {
+    size_t size = len;
+    esp_err_t err = nvs_get_str(nvs, NVS_KEY_BT_PIN, pin, &size);
+    nvs_close(nvs);
+    if (err == ESP_OK && bt_pin_valid(pin)) {
+      return ESP_OK;
+    }
+  }
+  snprintf(pin, len, "%s", CONFIG_BT_PIN_CODE);
+  return ESP_OK;
+}
+
+esp_err_t settings_set_bt_pin(const char *pin) {
+  if (!pin || !bt_pin_valid(pin)) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+  err = nvs_set_str(nvs, NVS_KEY_BT_PIN, pin);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved Bluetooth PIN (%u digits)", (unsigned)strlen(pin));
+  } else {
+    ESP_LOGE(TAG, "Failed to save Bluetooth PIN: %s", esp_err_to_name(err));
   }
   return err;
 }

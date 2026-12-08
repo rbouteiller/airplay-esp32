@@ -1,0 +1,20 @@
+{
+  "id": "esp32s2-generic",
+  "name": "ESP32-S2 Generic",
+  "chip": "esp32s2",
+  "generic": true,
+  "i2s": {
+    "mclk": 35,
+    "bck": 33,
+    "ws": 16,
+    "dout": 18
+  },
+  "dac": {
+    "type": "none"
+  },
+  "led": {
+    "status": 15,
+    "status_invert": false,
+    "error_invert": false
+  }
+}

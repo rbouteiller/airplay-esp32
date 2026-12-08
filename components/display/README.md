@@ -7,7 +7,7 @@ Supports two display families via a shared `display_init()` API:
 | OLED (u8g2) | SSD1306, SH1106, SSD1309, SH1107 — 128×64 or 128×32 | u8g2 + I2C/SPI |
 | ST7789 TFT | 1.9" IPS 320×170 landscape | esp_lcd + LVGL 9 + esp_lvgl_port |
 
-When the display is disabled (`CONFIG_DISPLAY_ENABLED=n`), only `display_stub.c` is compiled — zero runtime cost.
+`CONFIG_DISPLAY_OLED` and `CONFIG_DISPLAY_TFT` (S3 only) decide which drivers are built into the image. Which one runs, and on which pins, is the board config's `display` section (the Hardware page, or `config/boards/<id>.json`): `display_select.c` starts the driver it names, and does nothing when the board has no display. With neither driver built, only `display_select.c` is compiled.
 
 ---
 
@@ -42,14 +42,17 @@ Shows track title, artist, album, progress bar and playback time. Auto-scrolls l
 
 ### Enabling
 
-```bash
-idf.py menuconfig
-# AirPlay Receiver → Display Configuration → Enable display
-# Select driver: SSD1306 / SH1106 / SSD1309
-# Select bus: I2C or SPI
+Describe the panel in the board config, on the Hardware page or in the board's JSON:
+
+```json
+"display": { "driver": "ssd1306", "bus": "i2c", "sda": 21, "scl": 22 }
 ```
 
-### Default Wiring (I2C)
+`driver` is `ssd1306`, `sh1106`, `ssd1309` or `sh1107`; `height` is 64 (default) or 32.
+Left without `sda`/`scl`, an I2C panel shares the DAC's bus (`i2c.sda`/`i2c.scl`). An SPI
+panel takes `cs`, `dc` and `rst`, with clock and data from the board's `spi` bus.
+
+### Example Wiring (I2C)
 
 | OLED Pin | ESP32 GPIO |
 |----------|------------|
@@ -58,7 +61,7 @@ idf.py menuconfig
 | VCC      | 3.3V       |
 | GND      | GND        |
 
-Default I2C address: `0x3C`. Change in menuconfig if your display uses `0x3D`.
+Default I2C address: `0x3C`. Set `display.addr` if your display uses `0x3D`.
 
 ---
 
@@ -68,24 +71,20 @@ Full-colour display showing track metadata on a bitmap background with a progres
 
 ### Enabling
 
-```bash
-idf.py menuconfig
-# AirPlay Receiver → Display Configuration → Enable display
-# Select driver: ST7789 TFT (320×170 landscape)
+The S3 image builds the driver in (`CONFIG_DISPLAY_TFT`). Turn it on in the board
+config, on the Hardware page or in the board's JSON:
+
+```json
+"spi": { "clk": 18, "mosi": 17 },
+"display": {
+  "driver": "st7789", "bus": "spi",
+  "width": 320, "height": 170, "gap_y": 35,
+  "cs": 15, "dc": 16, "rst": 21, "bl": 38
+}
 ```
 
-Or add to `config/sdkconfig.defaults.esp32s3`:
-
-```
-CONFIG_DISPLAY_ENABLED=y
-CONFIG_DISPLAY_DRIVER_ST7789=y
-CONFIG_DISPLAY_SPI_CLK=18
-CONFIG_DISPLAY_SPI_MOSI=17
-CONFIG_DISPLAY_SPI_CS=15
-CONFIG_DISPLAY_SPI_DC=16
-CONFIG_DISPLAY_SPI_RST=21
-CONFIG_DISPLAY_BL_GPIO=38
-```
+`width`/`height` default to 320×170. `gap_x`/`gap_y` default to 0; the 1.9" 320×170
+panel needs `gap_y` 35, a 320×240 panel 0.
 
 ### Wiring (ESP32-S3)
 

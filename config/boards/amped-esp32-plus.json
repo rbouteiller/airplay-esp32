@@ -1,0 +1,38 @@
+{
+  "id": "amped-esp32-plus",
+  "name": "Amped-ESP32-Plus",
+  "chip": "esp32",
+  "i2s": {
+    "bck": 26,
+    "ws": 25,
+    "dout": 22
+  },
+  "i2c": {
+    "sda": 21,
+    "scl": 27,
+    "recover": true
+  },
+  "dac": {
+    "type": "pcm51xx",
+    "enable": 13
+  },
+  "spi": {
+    "clk": 18,
+    "mosi": 23,
+    "miso": 19
+  },
+  "ethernet": {
+    "type": "w5500",
+    "cs": 5,
+    "int": 35,
+    "rst": 14
+  },
+  "display": {
+    "driver": "sh1106",
+    "bus": "spi",
+    "height": 64,
+    "cs": 15,
+    "dc": 4,
+    "rst": 32
+  }
+}

@@ -38,28 +38,20 @@ static const dac_ops_t fake_ops = {
 
 static const dac_ops_t plain_ops = {0};
 
-/* What each build's preset gives, at a 44.1 kHz and a 96 kHz output. */
-static void test_delay_sources(void) {
+/* What a board config's plain-DAC preset gives, at a 44.1 kHz and a 96 kHz
+ * output. */
+static void test_delay_sources(dac_plain_delay_t plain, uint32_t custom_q4,
+                               uint32_t want44, uint32_t want96) {
+  dac_hw_t hw = DAC_HW_DEFAULT;
+  hw.plain_delay = plain;
+  hw.plain_delay_q4 = custom_q4;
+  dac_set_hw(&hw);
   printf("output delay: driver, preset (%s), unknown\n",
          dac_output_delay_preset_name());
   dac_delay_source_t source;
-#if defined(CONFIG_DAC_PLAIN_DELAY_PCM510X_NORMAL)
-  const uint32_t want44 = 352U, want96 = 352U;
-#elif defined(CONFIG_DAC_PLAIN_DELAY_PCM510X_LOW_LATENCY)
-  const uint32_t want44 = 56U, want96 = 56U;
-#elif defined(CONFIG_DAC_PLAIN_DELAY_CS434X)
-  const uint32_t want44 = 160U, want96 = 80U;
-#elif defined(CONFIG_DAC_PLAIN_DELAY_CUSTOM)
-  const uint32_t want44 = CONFIG_DAC_PLAIN_DELAY_CUSTOM_Q4,
-                 want96 = CONFIG_DAC_PLAIN_DELAY_CUSTOM_Q4;
-#else
-  const uint32_t want44 = 0U, want96 = 0U;
-#endif
-#if defined(CONFIG_DAC_PLAIN_DELAY_UNKNOWN)
-  const dac_delay_source_t preset = DAC_DELAY_UNKNOWN;
-#else
-  const dac_delay_source_t preset = DAC_DELAY_FROM_PRESET;
-#endif
+  const dac_delay_source_t preset = plain == DAC_PLAIN_DELAY_UNKNOWN
+                                        ? DAC_DELAY_UNKNOWN
+                                        : DAC_DELAY_FROM_PRESET;
 
   dac_register(&plain_ops);
   uint32_t q4 = dac_get_output_delay_q4(44100, &source);
@@ -117,7 +109,11 @@ static void test_breakdown(void) {
 }
 
 int main(void) {
-  test_delay_sources();
+  test_delay_sources(DAC_PLAIN_DELAY_UNKNOWN, 0, 0, 0);
+  test_delay_sources(DAC_PLAIN_DELAY_PCM510X_NORMAL, 0, 352, 352);
+  test_delay_sources(DAC_PLAIN_DELAY_PCM510X_LOW_LATENCY, 0, 56, 56);
+  test_delay_sources(DAC_PLAIN_DELAY_CS434X, 0, 160, 80);
+  test_delay_sources(DAC_PLAIN_DELAY_CUSTOM, 100, 100, 100);
   test_breakdown();
   if (failures) {
     printf("%d check(s) failed\n", failures);

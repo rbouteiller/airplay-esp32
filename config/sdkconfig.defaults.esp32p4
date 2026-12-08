@@ -2,17 +2,14 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
 # PSRAM is on from the base defaults; the P4's is HEX mode, its only option.
 
+# The software EQ backs the /bq page for a plain I2S DAC.
+CONFIG_SOFTWARE_EQ=y
+
 # WiFi comes from an ESP32-C6 co-processor via esp_wifi_remote + esp_hosted
 CONFIG_ESP_WIFI_REMOTE_ENABLED=y
 CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
 CONFIG_ESP_WIFI_REMOTE_LIBRARY_HOSTED=y
 CONFIG_ESP_HOSTED_P4_DEV_BOARD_NONE=y
-
-# GPIO defaults
-CONFIG_I2S_SCK_IO=1
-CONFIG_I2S_BCK_IO=4
-CONFIG_I2S_WS_IO=22
-CONFIG_I2S_DO_IO=5
 
 # Hosted SDIO transport (esp_hosted 2.x names): slot 1, 4-bit bus
 CONFIG_ESP_HOSTED_HOST_TRANSPORT_BUS_SDIO=y

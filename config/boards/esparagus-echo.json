@@ -1,0 +1,28 @@
+{
+  "id": "esparagus-echo",
+  "name": "Esparagus-Echo",
+  "chip": "esp32s3",
+  "i2s": {
+    "bck": 18,
+    "ws": 8,
+    "dout": 17
+  },
+  "dac": {
+    "type": "none",
+    "enable": 9
+  },
+  "spi": {
+    "clk": 12,
+    "mosi": 11,
+    "miso": 13
+  },
+  "ethernet": {
+    "type": "w5500",
+    "cs": 10,
+    "int": 6,
+    "rst": 5
+  },
+  "led": {
+    "rgb": 42
+  }
+}

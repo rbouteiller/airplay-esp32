@@ -44,6 +44,6 @@ void vTaskDelay(uint32_t ticks);
 #define pdMS_TO_TICKS(ms) (ms)
 
 #define CONFIG_HUSB238A 1
-#ifndef CONFIG_HUSB238A_MAX_VOLTS
-#define CONFIG_HUSB238A_MAX_VOLTS 20
+#ifndef TEST_MAX_VOLTS
+#define TEST_MAX_VOLTS 20
 #endif

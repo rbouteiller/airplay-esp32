@@ -1,0 +1,18 @@
+{
+  "id": "esp32s31-generic",
+  "name": "ESP32-S31 Generic",
+  "chip": "esp32s31",
+  "generic": true,
+  "i2s": {
+    "mclk": 2,
+    "bck": 3,
+    "ws": 4,
+    "dout": 5
+  },
+  "dac": {
+    "type": "none"
+  },
+  "led": {
+    "rgb": 60
+  }
+}

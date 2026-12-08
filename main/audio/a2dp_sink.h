@@ -36,6 +36,24 @@ esp_err_t bt_a2dp_sink_init(const char *device_name,
                             bt_a2dp_state_cb_t state_cb);
 
 /**
+ * Hand the Bluetooth controller's and Bluedroid's static memory to the heap.
+ *
+ * For a boot with Bluetooth switched off in settings: call it instead of
+ * bt_a2dp_sink_init(), and early, before Wi-Fi has carved up internal RAM.
+ * Irreversible until restart, after which no Bluetooth API may be called; the
+ * functions below then do nothing, since the sink was never started.
+ */
+esp_err_t bt_a2dp_sink_release_memory(void);
+
+/**
+ * Hand the stored pairing PIN (settings_get_bt_pin()) to the running stack,
+ * for the next device that pairs.  Devices already paired keep their link
+ * keys.  Asynchronous; does nothing if the sink never started, and while the
+ * radio is suspended the resume applies it instead.
+ */
+void bt_a2dp_sink_apply_pin(void);
+
+/**
  * Check if a Bluetooth A2DP audio session is active.
  */
 bool bt_a2dp_sink_is_connected(void);

@@ -1,0 +1,45 @@
+{
+  "id": "waveshare-esp32s3",
+  "name": "Waveshare ESP32-S3-Touch-LCD-1.54",
+  "chip": "esp32s3",
+  "support": "waveshare-s3-lcd154",
+  "i2s": {
+    "mclk": 8,
+    "bck": 9,
+    "ws": 10,
+    "dout": 12
+  },
+  "touch": {
+    "int": 48,
+    "rst": 47
+  },
+  "i2c": {
+    "sda": 42,
+    "scl": 41
+  },
+  "dac": {
+    "type": "es8311"
+  },
+  "spi": {
+    "clk": 38,
+    "mosi": 39
+  },
+  "display": {
+    "driver": "st7789",
+    "bus": "spi",
+    "width": 240,
+    "height": 240,
+    "gap_x": 0,
+    "gap_y": 35,
+    "cs": 21,
+    "dc": 45,
+    "rst": 40,
+    "bl": 46
+  },
+  "buttons": {
+    "play_pause": 5,
+    "volume_up": 4,
+    "volume_down": 0,
+    "double_click": true
+  }
+}

@@ -639,6 +639,8 @@ static void tas57xx_program_device(tas57xx_dev_t *d) {
   }
 }
 
+static void tas57xx_seed_default_flow(void);
+
 // Load a hybrid-flow for device index i and program it.
 //   single device   -> /spiffs/hf/tas57xx_fw.bin   (legacy name)
 //   multiple devices -> /spiffs/hf/tas57xx_fw<i>.bin (mains=0, sub=1, ...)
@@ -650,6 +652,9 @@ static void tas57xx_load_hf(int i, bool multi) {
   // TAS578x has no miniDSP / hybrid-flow.
   if (d->addr == TAS578x) {
     return;
+  }
+  if (i == 0) {
+    tas57xx_seed_default_flow();
   }
 
   char path[48];
@@ -807,6 +812,11 @@ static void tas57xx_hf1_load_config_locked(void) {
              "flow's own tuning",
              HF1_CONFIG_PATH);
   }
+}
+
+bool dac_tas57xx_has_minidsp(void) {
+  // Set by init and never changed after, so no lock is needed to read it.
+  return s_dev_count > 0 && s_devs[0].addr != TAS578x;
 }
 
 bool dac_tas57xx_hf1_available(void) {
@@ -1231,6 +1241,48 @@ static uint8_t *tas57xx_read_file(const char *path, long *out_size) {
   return buf;
 }
 
+/* The working flow every selection writes, and the marker left when the flow
+ * is switched off, so the HF1 default below does not bring it back. A new
+ * SPIFFS image clears both, which brings the default back with it. */
+#define HF_WORK_PATH "/spiffs/hf/tas57xx_fw.bin"
+#define HF_OFF_PATH  "/spiffs/hf/tas57xx_fw.off"
+
+static bool tas57xx_file_exists(const char *path) {
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) {
+    return false;
+  }
+  fclose(f);
+  return true;
+}
+
+/* A part with a miniDSP starts on HybridFlow 1. With no working flow on flash
+ * (a fresh SPIFFS image) and the flow not switched off, the mains amp gets a
+ * copy of the HF1 base for the rate the output starts at; a later rate change
+ * swaps it for its twin as for any selected flow. Runs before the flow is
+ * loaded, so the normal load path picks the copy up. */
+static void tas57xx_seed_default_flow(void) {
+  if (tas57xx_file_exists(HF_WORK_PATH) ||
+      tas57xx_file_exists("/spiffs/hf/tas57xx_fw0.bin") ||
+      tas57xx_file_exists(HF_OFF_PATH)) {
+    return;
+  }
+  char path[64];
+  tas57xx_base_path(1, path, sizeof(path));
+  long size = 0;
+  uint8_t *base = tas57xx_read_file(path, &size);
+  if (base == NULL) {
+    ESP_LOGW(TAG, "No HybridFlow 1 base at %s", path);
+    return;
+  }
+  if (tas57xx_flow_has_input_mix(base)) {
+    ESP_LOGE(TAG, "%s is not a HybridFlow 1 image", path);
+  } else if (tas57xx_write_atomic(HF_WORK_PATH, base, (size_t)size) == ESP_OK) {
+    ESP_LOGI(TAG, "No flow on flash - starting on HybridFlow 1 from %s", path);
+  }
+  free(base);
+}
+
 bool dac_tas57xx_flow_base_available(int flow) {
   if (flow != 1 && flow != 3) {
     return false;
@@ -1328,11 +1380,12 @@ static esp_err_t tas57xx_select_flow_locked(int flow, const uint8_t *base,
     return ESP_ERR_INVALID_STATE;
   }
   if (d->hf_path[0] == '\0') {
-    snprintf(d->hf_path, sizeof(d->hf_path), "/spiffs/hf/tas57xx_fw.bin");
+    snprintf(d->hf_path, sizeof(d->hf_path), "%s", HF_WORK_PATH);
   }
 
   esp_err_t err = tas57xx_write_atomic(d->hf_path, base, size);
   if (err == ESP_OK) {
+    remove(HF_OFF_PATH);
     err = tas57xx_reload_flow_locked(d);
   }
   if (err == ESP_OK) {
@@ -1377,8 +1430,8 @@ static esp_err_t tas57xx_install_base_locked(int flow) {
 }
 
 /* Drop the flow entirely: the miniDSP goes back to its ROM stereo program,
- * which is all a part without a usable HybridFlow can offer. Caller holds the
- * mutex. */
+ * which is all a part without a usable HybridFlow can offer. The marker keeps
+ * it that way across reboots. Caller holds the mutex. */
 static esp_err_t tas57xx_clear_flow_locked(void) {
   tas57xx_dev_t *d = s_dev_count > 0 ? &s_devs[0] : NULL;
   if (d == NULL) {
@@ -1386,6 +1439,13 @@ static esp_err_t tas57xx_clear_flow_locked(void) {
   }
   if (d->hf_path[0] != '\0') {
     remove(d->hf_path);
+  }
+  FILE *off = fopen(HF_OFF_PATH, "wb");
+  if (off != NULL) {
+    fclose(off);
+  } else {
+    ESP_LOGW(TAG, "Cannot create %s - HybridFlow 1 returns at boot",
+             HF_OFF_PATH);
   }
   free(d->hf_buf);
   d->hf_buf = NULL;

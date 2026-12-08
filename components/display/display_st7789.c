@@ -13,16 +13,11 @@
  * initialises normally with a blank (black) background. The background can be
  * updated without reflashing by uploading a new file via the HTTP file API.
  *
- * GPIO assignments (configured via sdkconfig / menuconfig):
- *   CLK  -> CONFIG_DISPLAY_SPI_CLK  (default 18)
- *   MOSI -> CONFIG_DISPLAY_SPI_MOSI (default 17)
- *   CS   -> CONFIG_DISPLAY_SPI_CS   (default 15)
- *   DC   -> CONFIG_DISPLAY_SPI_DC   (default 16)
- *   RST  -> CONFIG_DISPLAY_SPI_RST  (default 21)
- *   BL   -> CONFIG_DISPLAY_BL_GPIO  (default 38)
+ * The panel's size, offsets and pins come from the board config ("display");
+ * it is on the board's shared SPI bus ("spi"), which the board core brings up.
  */
 
-#include "display.h"
+#include "display_internal.h"
 #include "audio_output.h"
 #include "board_common.h"
 #include "playback_control.h"
@@ -51,9 +46,11 @@ static const char *TAG = "display_st7789";
 // Hardware configuration
 // ============================================================================
 
-#define DISPLAY_WIDTH      CONFIG_DISPLAY_ST7789_WIDTH
-#define DISPLAY_HEIGHT     CONFIG_DISPLAY_ST7789_HEIGHT
-#define LCD_HOST           SPI2_HOST
+// The panel's size, from the board config at init.
+static int s_width = 320;
+static int s_height = 170;
+#define DISPLAY_WIDTH      s_width
+#define DISPLAY_HEIGHT     s_height
 #define LCD_PIXEL_CLOCK_HZ (40 * 1000 * 1000)
 #define DRAW_BUF_LINES     10
 
@@ -621,62 +618,44 @@ static void display_task(void *pvParameters) {
 // Initialization
 // ============================================================================
 
-void display_init(void *bus) {
+void display_st7789_init(const board_config_t *board, void *bus) {
+  s_width = board->display.width > 0 ? board->display.width : 320;
+  s_height = board->display.height > 0 ? board->display.height : 170;
+  const int bl_gpio = board->display.bl;
+
   s_state_mutex = xSemaphoreCreateMutex();
   assert(s_state_mutex != NULL);
 
-  // The main/main.c contract (from PR #59) is:
-  //   bus != NULL → a pre-initialised spi_host_device_t passed as
-  //                 (void*)(intptr_t)host. Use it and skip our own
-  //                 spi_bus_initialize() to share the board's SPI bus.
-  //   bus == NULL → fall back to initialising our own SPI bus from the
-  //                 GPIO pins in Kconfig. Used by boards that don't
-  //                 expose a shared SPI bus for the display.
-  spi_host_device_t spi_host =
-      (bus != NULL) ? (spi_host_device_t)(intptr_t)bus : LCD_HOST;
+  // The board core brings the shared SPI bus up for an SPI display.
+  if (bus == NULL) {
+    ESP_LOGW(TAG, "No SPI bus — display disabled");
+    return;
+  }
+  spi_host_device_t spi_host = (spi_host_device_t)(intptr_t)bus;
 
   ESP_LOGI(TAG,
            "Initializing ST7789 (%dx%d landscape) host=%d "
            "CLK=%d MOSI=%d CS=%d DC=%d RST=%d BL=%d",
-           DISPLAY_WIDTH, DISPLAY_HEIGHT, (int)spi_host, CONFIG_DISPLAY_SPI_CLK,
-           CONFIG_DISPLAY_SPI_MOSI, CONFIG_DISPLAY_SPI_CS,
-           CONFIG_DISPLAY_SPI_DC, CONFIG_DISPLAY_SPI_RST,
-           CONFIG_DISPLAY_BL_GPIO);
+           DISPLAY_WIDTH, DISPLAY_HEIGHT, (int)spi_host, board->spi.clk,
+           board->spi.mosi, board->display.cs, board->display.dc,
+           board->display.rst, bl_gpio);
 
-  // Backlight GPIO is optional — a value of -1 means "not wired / always on",
-  // which matches the Kconfig default. BIT64(-1) is undefined, and
-  // gpio_set_level(-1, ...) returns ESP_ERR_INVALID_ARG, so skip the config
-  // entirely when the pin is not set.
-  if (CONFIG_DISPLAY_BL_GPIO >= 0) {
+  // The backlight is optional: -1 means not wired, or always on.
+  if (bl_gpio >= 0) {
     gpio_config_t bl_cfg = {
-        .pin_bit_mask = BIT64(CONFIG_DISPLAY_BL_GPIO),
+        .pin_bit_mask = BIT64(bl_gpio),
         .mode = GPIO_MODE_OUTPUT,
     };
     ESP_ERROR_CHECK(gpio_config(&bl_cfg));
-    gpio_set_level(CONFIG_DISPLAY_BL_GPIO, 0);
+    gpio_set_level(bl_gpio, 0);
   }
 
   bg_load_from_spiffs();
 
-  // Only initialise the SPI bus ourselves if the caller didn't pass a
-  // pre-initialised one. Calling spi_bus_initialize() on a host that is
-  // already initialised returns ESP_ERR_INVALID_STATE.
-  if (bus == NULL) {
-    spi_bus_config_t buscfg = {
-        .mosi_io_num = CONFIG_DISPLAY_SPI_MOSI,
-        .miso_io_num = -1,
-        .sclk_io_num = CONFIG_DISPLAY_SPI_CLK,
-        .quadwp_io_num = -1,
-        .quadhd_io_num = -1,
-        .max_transfer_sz = DISPLAY_WIDTH * DRAW_BUF_LINES * sizeof(uint16_t),
-    };
-    ESP_ERROR_CHECK(spi_bus_initialize(spi_host, &buscfg, SPI_DMA_CH_AUTO));
-  }
-
   esp_lcd_panel_io_handle_t io_handle = NULL;
   esp_lcd_panel_io_spi_config_t io_cfg = {
-      .dc_gpio_num = CONFIG_DISPLAY_SPI_DC,
-      .cs_gpio_num = CONFIG_DISPLAY_SPI_CS,
+      .dc_gpio_num = board->display.dc,
+      .cs_gpio_num = board->display.cs,
       .pclk_hz = LCD_PIXEL_CLOCK_HZ,
       .lcd_cmd_bits = 8,
       .lcd_param_bits = 8,
@@ -688,7 +667,7 @@ void display_init(void *bus) {
 
   esp_lcd_panel_handle_t panel_handle = NULL;
   esp_lcd_panel_dev_config_t panel_cfg = {
-      .reset_gpio_num = CONFIG_DISPLAY_SPI_RST,
+      .reset_gpio_num = board->display.rst,
       .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
       .bits_per_pixel = 16,
   };
@@ -737,8 +716,8 @@ void display_init(void *bus) {
   // the ST7789 MADCTL register during display registration.
   ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel_handle, true));
   ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel_handle, true, false));
-  ESP_ERROR_CHECK(esp_lcd_panel_set_gap(
-      panel_handle, CONFIG_DISPLAY_ST7789_GAP_X, CONFIG_DISPLAY_ST7789_GAP_Y));
+  ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel_handle, board->display.gap_x,
+                                        board->display.gap_y));
 
   // Acquire the LVGL port mutex before touching LVGL widgets. The port task
   // is already running at this point, so we must wait on the lock rather
@@ -753,8 +732,8 @@ void display_init(void *bus) {
     abort();
   }
 
-  if (CONFIG_DISPLAY_BL_GPIO >= 0) {
-    gpio_set_level(CONFIG_DISPLAY_BL_GPIO, 1);
+  if (bl_gpio >= 0) {
+    gpio_set_level(bl_gpio, 1);
   }
 
   s_display.state = DISPLAY_STATE_STANDBY;

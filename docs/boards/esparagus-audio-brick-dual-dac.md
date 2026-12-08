@@ -36,9 +36,8 @@ pio run -e esparagus-audio-brick-dual-uac -t uploadfs
 Under ESP-IDF:
 
 ```bash
-idf.py set-target esp32s3
-idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.esparagus-audio-brick-dual-dac" build
-idf.py -p /dev/ttyUSB0 flash
+idf.py --preset esparagus-audio-brick-dual-dac build
+idf.py --preset esparagus-audio-brick-dual-dac -p /dev/ttyUSB0 flash
 ```
 
 Both variants also have a prebuilt binary in the
@@ -65,14 +64,15 @@ does with the two pins the single-DAC board spends on FAULTZ and PWDN.
 | Ethernet CS | 10 | W5500 |
 | Ethernet INT | 6 | W5500 |
 | Ethernet RST | 5 | W5500 |
-| Display CS | 47 | SH1106 OLED |
-| Display DC | 38 | SH1106 OLED |
-| Display RST | 48 | SH1106 OLED |
+| Display CS | 47 | 320×240 ST7789 TFT |
+| Display DC | 38 | 320×240 ST7789 TFT |
+| Display RST | 48 | 320×240 ST7789 TFT |
+| Display backlight | 2 | 320×240 ST7789 TFT |
 
 !!! note "No fault line"
 
     GPIO 18 and 17 are the two DAC enables, so neither amplifier's FAULTZ pin
-    reaches the MCU (`CONFIG_SPKFAULT_GPIO=-1`). The driver polls both parts' fault
+    reaches the MCU, and the preset leaves `dac.fault` unset. The driver polls both parts' fault
     registers every two seconds instead, which catches over-current and thermal
     shutdown a little later than an interrupt would but reports the same detail.
 

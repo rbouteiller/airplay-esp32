@@ -159,7 +159,7 @@ meaning.
 
 A TAS5805M has no input mixer to sum with, so a bridged one plays the left I2S channel.
 The output **channel mode** decides what that carries instead, and it starts on mono
-(L+R) on a board built with `CONFIG_TAS58XX_FORCE_PBTL`.
+(L+R) on a board whose configuration sets `dac.pbtl`.
 
 ### Configuration options
 
@@ -176,17 +176,14 @@ the Channel section. Select:
     Changing the PBTL setting only takes effect after a reboot. The web UI indicates this
     with the message "Restart to apply the new wiring."
 
-#### From menuconfig (forced mode)
+#### From the board configuration (forced mode)
 
-To prevent accidental changes, PBTL can be forced in `menuconfig`:
-
-```bash
-pio run -e <env> -t menuconfig
-```
-
-Navigate to **DAC Configuration** → **TAS58xx DAC options** and set:
-
-- **Force PBTL (mono) mode on primary amplifier** — Enable to lock the setting
+A board whose amplifier is bridged in copper, such as the
+[Louder-ESP32-Mini](../boards/louder-esp32.md#louder-esp32-mini), sets `"pbtl": true` in
+the `dac` section of its board configuration. That brings the primary amplifier up bridged
+before its outputs ever switch, and locks the setting. Set it on the Hardware page, or in
+the board's JSON (`config/boards/<id>.json`) for a build default — see
+[custom board configuration](../boards/custom.md).
 
 When forced:
 

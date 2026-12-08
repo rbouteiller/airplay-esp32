@@ -4,7 +4,9 @@
 #include "mocks.h"
 #include "dac.h"
 #include "dac_pcm51xx.h"
-#include "iot_board.h"
+#include "board_common.h"
+#include "board_config.h"
+#include "board_internal.h"
 #include "playback_events.h"
 
 #include <assert.h>
@@ -21,6 +23,72 @@ static uint8_t regs[256];
 static uint8_t reset_psel = 1;
 static void (*before_lock)(void);
 static playback_event_callback_t listener;
+
+/* ---- The board config: HiFi-ESP32-Plus, with or without Ethernet ---- */
+
+static board_config_t board = {
+    .name = "HiFi-ESP32-Plus (test)",
+    .output = BOARD_OUTPUT_I2S,
+    .i2s = {.mclk = -1, .bck = 26, .ws = 25, .dout = 22, .gnd = -1, .vcc = -1,
+            .bits = 16},
+    .i2c = {.sda = 21, .scl = 27},
+    .dac = {.type = BOARD_DAC_PCM51XX,
+            .enable = TEST_DAC_ENABLE_GPIO,
+            .pdn = {-1, -1},
+            .mute = -1,
+            .fault = -1,
+            .jack = -1,
+            .addr = TEST_PCM51XX_I2C_ADDR,
+            .delay = BOARD_DAC_DELAY_UNKNOWN},
+    .spi = {.clk = 18, .mosi = 23, .miso = 19},
+    .eth = {.type = BOARD_ETH_NONE, .cs = -1, .irq = -1, .rst = -1},
+    .display = {.driver = BOARD_DISPLAY_NONE},
+};
+
+const board_config_t *board_config_get(void) {
+  return &board;
+}
+
+const char *board_dac_type_name(board_dac_type_t type) {
+  return type == BOARD_DAC_PCM51XX ? "pcm51xx" : "other";
+}
+
+/* ---- The building blocks board_core.c uses but this board does not ---- */
+
+esp_err_t board_mute_init(int pin, bool active_high) {
+  (void)active_high;
+  assert(pin < 0);
+  return ESP_OK;
+}
+void board_mute_assert(void) {}
+esp_err_t board_pdn_cycle(const int pdn[2]) {
+  assert(pdn[0] < 0 && pdn[1] < 0);
+  return ESP_OK;
+}
+const dac_ops_t board_enable_pin_dac_ops = {0};
+esp_err_t board_monitor_start(int fault_pin, int jack_pin, bool tas58xx) {
+  assert(fault_pin < 0 && jack_pin < 0 && !tas58xx);
+  return ESP_OK;
+}
+void board_monitor_stop(void) {}
+int gpio_get_level(int gpio) {
+  (void)gpio;
+  return 1;
+}
+esp_err_t gpio_set_direction(int gpio, int mode) {
+  (void)gpio;
+  (void)mode;
+  return ESP_OK;
+}
+void esp_rom_delay_us(uint32_t us) {
+  (void)us;
+}
+void esp_rom_gpio_pad_select_gpio(uint32_t gpio) {
+  (void)gpio;
+}
+void esp_deep_sleep_start(void) {
+  assert(0);
+}
 
 const char *esp_err_to_name(esp_err_t err) {
   (void)err;
@@ -59,12 +127,12 @@ void vTaskDelay(uint32_t ticks) {
 }
 
 esp_err_t gpio_config(const gpio_config_t *config) {
-  assert(config->pin_bit_mask == (1ULL << CONFIG_DAC_ENABLE_GPIO));
+  assert(config->pin_bit_mask == (1ULL << TEST_DAC_ENABLE_GPIO));
   return fail_gpio ? ESP_FAIL : ESP_OK;
 }
 
 esp_err_t gpio_set_level(int gpio, uint32_t level) {
-  assert(gpio == CONFIG_DAC_ENABLE_GPIO);
+  assert(gpio == TEST_DAC_ENABLE_GPIO);
   enabled = level != 0;
   return ESP_OK;
 }
@@ -72,13 +140,13 @@ esp_err_t gpio_set_level(int gpio, uint32_t level) {
 esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus, uint16_t address,
                            int timeout) {
   assert(bus == &bus_token && timeout > 0);
-  return !fail_probe && address == CONFIG_PCM51XX_I2C_ADDR ? ESP_OK
+  return !fail_probe && address == TEST_PCM51XX_I2C_ADDR ? ESP_OK
                                                            : ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t board_i2c_add_device(i2c_master_bus_handle_t bus, uint8_t address,
                                uint32_t speed, i2c_master_dev_handle_t *dev) {
-  assert(bus == &bus_token && address == CONFIG_PCM51XX_I2C_ADDR && speed > 0);
+  assert(bus == &bus_token && address == TEST_PCM51XX_I2C_ADDR && speed > 0);
   assert(!device_live);
   if (fail_add) {
     return ESP_FAIL;
@@ -135,7 +203,10 @@ esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *config,
 }
 
 esp_err_t i2c_del_master_bus(i2c_master_bus_handle_t bus) {
-  assert(bus == &bus_token && bus_live && !device_live);
+  assert(bus == &bus_token && bus_live);
+  if (device_live) {
+    return ESP_ERR_INVALID_STATE; // as IDF does with a device still attached
+  }
   bus_live = false;
   return ESP_OK;
 }
@@ -361,7 +432,8 @@ static void test_board_failures(void) {
   assert(iot_board_init() == ESP_OK);
   fail_remove = true;
   assert(iot_board_deinit() == ESP_FAIL);
-  assert(!iot_board_is_init() && bus_live && device_live);
+  // The DAC keeps its bus, but cleanup carries on past it: SPI is freed.
+  assert(!iot_board_is_init() && bus_live && device_live && !spi_live);
   fail_remove = false;
   assert(iot_board_init() == ESP_OK); // Reclaims the retained bus first.
   assert(iot_board_deinit() == ESP_OK);
@@ -369,11 +441,21 @@ static void test_board_failures(void) {
 }
 
 int main(void) {
+  /* What board_core.c would hand the driver before init. */
+  dac_hw_t hw = DAC_HW_DEFAULT;
+  hw.enable_gpio = TEST_DAC_ENABLE_GPIO;
+  hw.i2c_addr = TEST_PCM51XX_I2C_ADDR;
+  hw.plain_delay = DAC_PLAIN_DELAY_UNKNOWN;
+  dac_set_hw(&hw);
   dac_register(&dac_pcm51xx_ops);
   test_init_failures();
   test_volume_and_playback();
   test_output_delay();
   test_deinit_lifetime();
-  test_board_failures();
+  for (int eth = 0; eth < 2; eth++) {
+    printf("Board core, Ethernet %s\n", eth ? "on" : "off");
+    board.eth.type = eth ? BOARD_ETH_W5500 : BOARD_ETH_NONE;
+    test_board_failures();
+  }
   return 0;
 }

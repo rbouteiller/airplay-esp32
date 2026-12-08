@@ -1,0 +1,16 @@
+{
+  "id": "hifi-esparagus-s3",
+  "name": "HiFi-Esparagus-S3",
+  "chip": "esp32s3",
+  "i2s": {
+    "bck": 14,
+    "ws": 15,
+    "dout": 16
+  },
+  "dac": {
+    "type": "none"
+  },
+  "led": {
+    "rgb": 9
+  }
+}

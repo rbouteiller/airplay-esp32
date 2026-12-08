@@ -302,11 +302,7 @@ static int s_dev_count = 0;
 static i2c_master_bus_handle_t s_bus_handle = NULL;
 
 /* Whether the primary amplifier is bridged (PBTL) mono. Read at init only. */
-#ifdef CONFIG_TAS58XX_FORCE_PBTL
-static bool s_first_pbtl = CONFIG_TAS58XX_FORCE_PBTL;
-#else
 static bool s_first_pbtl = false;
-#endif
 /* The wiring the primary chip was actually brought up in. PBTL is only
  * writable during init, so a change made later must not alter how the running
  * chip is driven until the user has rewired and restarted. */
@@ -319,14 +315,11 @@ static bool s_second_pbtl = true;
  * are driven until the user has rewired and restarted. */
 static bool s_active_second_pbtl = true;
 
-/* Whether PBTL mode is forced by configuration (cannot be changed from UI). */
-#ifndef CONFIG_DAC_TAS58XX
-static bool s_forced_first_pbtl = false;
-#elif !defined(CONFIG_TAS58XX_FORCE_PBTL)
-static bool s_forced_first_pbtl = false;
-#else
-static bool s_forced_first_pbtl = CONFIG_TAS58XX_FORCE_PBTL;
-#endif
+/* Whether the board is bridged (PBTL) in copper, so the primary amplifier
+ * must never run as a stereo pair (board config "dac.pbtl"). */
+static bool forced_first_pbtl(void) {
+  return dac_hw()->force_pbtl;
+}
 
 /* Cached master AirPlay volume so a level change can be re-applied alone. */
 static float s_last_airplay_db = -15.0f;
@@ -775,7 +768,6 @@ void dac_tas58xx_fault_clear(void) {
   REG_UNLOCK();
 }
 
-#if CONFIG_SPKFAULT_GPIO < 0
 /*
  * Boards without a FAULTZ line to the MCU (e.g. the rev-D dual-DAC brick)
  * would otherwise never notice an over-current or over-temperature shutdown,
@@ -787,6 +779,7 @@ static TaskHandle_t s_fault_task = NULL;
 static volatile bool s_fault_task_stop = false;
 
 static void tas58xx_fault_task(void *arg) {
+  (void)arg;
   static uint8_t last[TAS58XX_MAX_DEVICES][3];
 
   while (1) {
@@ -834,7 +827,6 @@ static void tas58xx_fault_task(void *arg) {
     REG_UNLOCK();
   }
 }
-#endif /* CONFIG_SPKFAULT_GPIO < 0 */
 
 /*
  * A TAS5825M measures its own supply (PVDD_ADC, V = code / 8.428), so a board
@@ -1458,6 +1450,9 @@ static esp_err_t tas58xx_init(void *i2c_bus) {
    * Any crossover between the two is a matter for the biquad chains, not for
    * the wiring.
    */
+  if (forced_first_pbtl()) {
+    s_first_pbtl = true;
+  }
   s_active_first_pbtl = s_first_pbtl;
   if (s_first_pbtl) {
     s_devs[0].pbtl_mono = true;
@@ -1536,15 +1531,13 @@ static esp_err_t tas58xx_init(void *i2c_bus) {
   }
   REG_UNLOCK();
 
-#if CONFIG_SPKFAULT_GPIO < 0
   s_fault_task_stop = false;
-  if (s_fault_task == NULL &&
+  if (dac_hw()->fault_gpio < 0 && s_fault_task == NULL &&
       xTaskCreate(tas58xx_fault_task, "tas58xx_fault", 3072, NULL, 2,
                   &s_fault_task) != pdPASS) {
     ESP_LOGW(TAG, "Failed to start the fault monitor task");
     s_fault_task = NULL;
   }
-#endif
 
   s_pvdd_dev = NULL;
   for (int i = 0;
@@ -1562,9 +1555,7 @@ static esp_err_t tas58xx_init(void *i2c_bus) {
 static esp_err_t tas58xx_deinit(void) {
   esp_err_t err = ESP_OK;
 
-#if CONFIG_SPKFAULT_GPIO < 0
   s_fault_task_stop = true;
-#endif
   s_pvdd_dev = NULL;
 
   REG_LOCK();
@@ -1719,7 +1710,7 @@ static void set_power_mode_dev(tas58xx_dev_t *dev, dac_power_mode_t mode) {
       ESP_LOGE(TAG,
                "FAILED to reach PLAY — POWER_STATE=0x%02X "
                "(is I2S providing BCLK/WS on GPIO %d/%d?)",
-               ps, CONFIG_I2S_BCK_IO, CONFIG_I2S_WS_IO);
+               ps, dac_hw()->bck_gpio, dac_hw()->ws_gpio);
     }
 
     // Clear any faults from PLAY transition
@@ -2024,7 +2015,7 @@ int dac_tas58xx_get_device_count(void) {
 }
 
 bool dac_tas58xx_get_first_pbtl(void) {
-  return s_first_pbtl;
+  return s_first_pbtl || forced_first_pbtl();
 }
 
 bool dac_tas58xx_get_active_first_pbtl(void) {
@@ -2032,7 +2023,7 @@ bool dac_tas58xx_get_active_first_pbtl(void) {
 }
 
 void dac_tas58xx_set_first_pbtl(bool pbtl) {
-  if (s_forced_first_pbtl) {
+  if (forced_first_pbtl()) {
     ESP_LOGW(TAG, "Primary amplifier PBTL mode is forced by configuration - "
                   "ignoring request");
     return;
@@ -2071,7 +2062,7 @@ bool dac_tas58xx_can_route(int dev) {
 }
 
 bool dac_tas58xx_is_first_pbtl_forced(void) {
-  return s_forced_first_pbtl;
+  return forced_first_pbtl();
 }
 
 esp_err_t dac_tas58xx_set_mix(int dev, tas58xx_mix_t mix) {
@@ -3605,12 +3596,12 @@ static void tas58xx_apply_again_locked(void) {
 /* The analog gain to play at: the one set by hand, or the one that matches
  * the supply. Below about 5.2 V that runs out at the bottom of the range and
  * loud passages clip. While the supply is unknown it is the board's
- * CONFIG_TAS58XX_ANALOG_GAIN_UNKNOWN_SUPPLY. */
+ * board config's "dac.gain_unknown_supply". */
 static float analog_gain_target(void) {
   float db = s_analog_hand_db;
   if (s_analog_auto) {
     db = s_supply_mv > 0 ? dac_tas58xx_clean_db(s_supply_mv)
-                         : (float)CONFIG_TAS58XX_ANALOG_GAIN_UNKNOWN_SUPPLY;
+                         : (float)dac_hw()->gain_unknown_supply_db;
   }
   return fmaxf(db, TAS58XX_ANALOG_GAIN_MIN_DB);
 }

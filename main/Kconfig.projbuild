@@ -1,29 +1,11 @@
 menu "Airplay ESP Configuration"
-    # Board configuration is now in components/boards/Kconfig.projbuild
+    # Which board this is, and its pins, are the board config's
+    # (config/boards/*.json, the Hardware page), not Kconfig's.
     
     menu "LED Configuration"
-        config LED_STATUS_BRIGHTNESS
-            int "Status LED brightness (0-100% duty for the on phase)"
-            range 0 255
-            default 60
-            help
-                Brightness level for the status LED (0=off, 255=max).
-
-        config LED_STATUS_INVERT
-            bool "Invert Status LED output (active-low)"
-            default y
-            help
-                If enabled, the status LED output is inverted (active-low).
-                Use this if your LED is connected with inverted logic
-                (e.g., LED cathode to GPIO instead of anode).
-
-        config LED_ERROR_INVERT
-            bool "Invert Error LED output (active-low)"
-            default y
-            help
-                If enabled, the error LED output is inverted (active-low).
-                Use this if your LED is connected with inverted logic
-                (e.g., LED cathode to GPIO instead of anode).
+        # Which LEDs a board has, which way round they are wired and how
+        # bright they start are in the board config ("led"). What they show
+        # is here.
 
         menu "Status LED Behavior"
             choice LED_STATUS_ON_PLAYING
@@ -172,10 +154,10 @@ menu "Airplay ESP Configuration"
             Select the audio output backend.
 
         config AUDIO_OUTPUT_I2S
-            bool "I2S (standard DAC)"
-
-        config AUDIO_OUTPUT_SPDIF
-            bool "SPDIF (bit-banged via I2S)"
+            bool "I2S or S/PDIF, as the board config says"
+            help
+                A DAC on I2S, or S/PDIF bit-banged through the I2S
+                peripheral: the board config's "output" picks one at boot.
 
         config AUDIO_OUTPUT_USB
             bool "USB Audio Class (UAC)"
@@ -192,13 +174,14 @@ menu "Airplay ESP Configuration"
 
     config SOFTWARE_EQ
         bool "Software parametric EQ"
-        depends on AUDIO_OUTPUT_I2S && !DAC_TAS58XX && !DAC_TAS57XX
+        depends on AUDIO_OUTPUT_I2S
         depends on SOC_CPU_HAS_FPU && SPIRAM
         default n
         help
             Run the Biquad EQ page (/bq) on the ESP32 itself, for plain I2S
             DACs and amplifiers (PCM5102A, MAX98357A, ...) that have no DSP
-            of their own: 15 sections per channel (peaking, shelves, high-
+            of their own (it stands aside on a board whose config names a
+            TAS57xx or TAS58xx): 15 sections per channel (peaking, shelves, high-
             and low-pass, notch, ...) plus a level trim and mute per output.
             Applies to AirPlay, Sendspin, USB and Bluetooth audio alike.
 
@@ -221,38 +204,22 @@ menu "Airplay ESP Configuration"
             DSP, with the DSP's sections set flat and the level matched, so
             a fault in the DSP path can be told by ear from one in the
             tuning. The choice is saved. Only for a board with one
-            amplifier.
+            amplifier, and only where the board config names a TAS58xx.
 
     config AUDIO_EQ
         bool
         default y if SOFTWARE_EQ || SOFTWARE_EQ_AB
 
-    config I2S_32BIT_OUTPUT
-        bool "Send 32-bit words over I2S"
-        depends on AUDIO_OUTPUT_I2S && !DAC_TAS58XX && !DAC_TAS57XX
-        default n
-        help
-            Send each sample as a 32-bit word (64 bit clocks per frame)
-            instead of a 16-bit one. The software EQ then hands its output
-            over unrounded, the software volume is applied at full precision,
-            and the only rounding left is into the 32-bit word. With 16-bit
-            words both are cut back to 16 bits, whose noise floor sits above
-            that of a good DAC or amplifier: the MAX98357A's is specified
-            with 24- or 32-bit data.
-
-            The DAC must accept 32-bit I2S frames. The MAX98357A picks the
-            word length from the bit clock by itself; a DAC set up over I2C
-            needs its driver to agree. Costs about 12 KB more internal RAM,
-            16 KB with the software EQ: the DMA ring doubles, and the words
-            need buffers of their own.
-
     choice OUTPUT_SAMPLE_RATE
         prompt "Output sample rate"
         default OUTPUT_SAMPLE_RATE_44100
-        depends on !DAC_TAS57XX && !AUDIO_OUTPUT_USB
+        depends on !AUDIO_OUTPUT_USB
         help
             Sample rate for I2S/SPDIF output. If the AirPlay source sends a
             different rate, the audio is resampled automatically.
+
+            Keep 44100 for an image that may run on a TAS57xx board (the
+            SqueezeAMP): its hybrid flows are tuned at that rate.
 
             TAS58xx has no sample rate converter — its DSP runs at whatever
             rate arrives — and the driver redesigns every biquad when the
@@ -370,158 +337,30 @@ menu "Airplay ESP Configuration"
     endmenu
 
     menu "Display Configuration"
-        config DISPLAY_ENABLED
-            bool "Enable display"
-            default n
+        # Whether a board has a display, which controller, and its pins are
+        # in the board config ("display"). These only decide what the image
+        # can drive.
+
+        config DISPLAY_OLED
+            bool "OLED display support (SSD1306, SH1106, SSD1309, SH1107)"
+            default y
             help
-                Enable an I2C or SPI OLED display for showing track metadata,
-                playback position, and a progress bar.
+                Build in the u8g2 OLED driver, for a board config with an
+                OLED "display" on I2C or SPI.
+
+        config DISPLAY_TFT
+            bool "TFT display support (ST7789, LVGL)"
+            depends on IDF_TARGET_ESP32S3
+            default y
+            help
+                Build in the ST7789 driver and LVGL, for a board config with
+                "display": {"driver": "st7789"}.
+
+        config DISPLAY_ENABLED
+            bool
+            default y if DISPLAY_OLED || DISPLAY_TFT
 
         if DISPLAY_ENABLED
-            choice DISPLAY_DRIVER
-                prompt "Display driver"
-                default DISPLAY_DRIVER_SSD1306
-                help
-                    Select the display controller IC.
-
-                config DISPLAY_DRIVER_SSD1306
-                    bool "SSD1306 (128x64) OLED"
-                config DISPLAY_DRIVER_SH1106
-                    bool "SH1106 (128x64) OLED"
-                config DISPLAY_DRIVER_SSD1309
-                    bool "SSD1309 (128x64) OLED"
-                config DISPLAY_DRIVER_SH1107
-                    bool "SH1107 (128x128) OLED"
-                config DISPLAY_DRIVER_ST7789
-                    bool "ST7789 TFT"
-            endchoice
-
-            choice DISPLAY_HEIGHT
-                prompt "Display height"
-                default DISPLAY_HEIGHT_64
-                depends on !DISPLAY_DRIVER_ST7789
-                help
-                    Select the display pixel height. 128x32 displays use
-                    a compact two-line layout with scrolling text.
-
-                config DISPLAY_HEIGHT_64
-                    bool "64 pixels (128x64)"
-                config DISPLAY_HEIGHT_32
-                    bool "32 pixels (128x32)"
-                    depends on !DISPLAY_DRIVER_SSD1309 && !DISPLAY_DRIVER_SH1107
-            endchoice
-
-            choice DISPLAY_BUS
-                prompt "Display bus"
-                default DISPLAY_BUS_SPI if DISPLAY_DRIVER_ST7789
-                default DISPLAY_BUS_I2C
-                help
-                    Select the communication bus for the display.
-
-                config DISPLAY_BUS_I2C
-                    bool "I2C"
-                config DISPLAY_BUS_SPI
-                    bool "SPI"
-            endchoice
-
-            if DISPLAY_BUS_I2C
-                config DISPLAY_I2C_SDA
-                    int "Display I2C SDA GPIO"
-                    default 21
-                    help
-                        GPIO pin for the display I2C data line.
-
-                config DISPLAY_I2C_SCL
-                    int "Display I2C SCL GPIO"
-                    default 22
-                    help
-                        GPIO pin for the display I2C clock line.
-
-                config DISPLAY_I2C_ADDR
-                    hex "Display I2C address (7-bit)"
-                    default 0x3C
-                    help
-                        7-bit I2C address of the OLED display.
-                        Common values: 0x3C or 0x3D.
-            endif
-
-            if DISPLAY_BUS_SPI || DISPLAY_DRIVER_ST7789
-                config DISPLAY_SPI_CLK
-                    int "Display SPI CLK GPIO"
-                    default 18
-                    help
-                        GPIO pin for the display SPI clock line.
-
-                config DISPLAY_SPI_MOSI
-                    int "Display SPI MOSI GPIO"
-                    default 23
-                    help
-                        GPIO pin for the display SPI data (MOSI) line.
-
-                config DISPLAY_SPI_CS
-                    int "Display SPI CS GPIO"
-                    default 5
-                    help
-                        GPIO pin for the display SPI chip select.
-
-                config DISPLAY_SPI_DC
-                    int "Display SPI DC GPIO"
-                    default 16
-                    help
-                        GPIO pin for the display SPI data/command select.
-
-                config DISPLAY_SPI_RST
-                    int "Display SPI RST GPIO"
-                    default -1
-                    help
-                        GPIO pin for the display reset line.
-                        Set to -1 if not connected.
-
-                config DISPLAY_BL_GPIO
-                    int "Display backlight GPIO"
-                    default -1
-                    depends on DISPLAY_DRIVER_ST7789
-                    help
-                        GPIO pin for the display backlight.
-                        Set to -1 if not used or always on.
-
-                config DISPLAY_ST7789_WIDTH
-                    int "ST7789 display width"
-                    default 320
-                    depends on DISPLAY_DRIVER_ST7789
-                    help
-                        Horizontal resolution exposed to LVGL after panel
-                        rotation/mirroring.
-
-                config DISPLAY_ST7789_HEIGHT
-                    int "ST7789 display height"
-                    default 170
-                    depends on DISPLAY_DRIVER_ST7789
-                    help
-                        Vertical resolution exposed to LVGL after panel
-                        rotation/mirroring.
-
-                config DISPLAY_ST7789_GAP_X
-                    int "ST7789 panel X gap"
-                    default 0
-                    depends on DISPLAY_DRIVER_ST7789
-                    help
-                        X offset passed to esp_lcd_panel_set_gap().
-
-                config DISPLAY_ST7789_GAP_Y
-                    int "ST7789 panel Y gap"
-                    default 35
-                    depends on DISPLAY_DRIVER_ST7789
-                    help
-                        Y offset passed to esp_lcd_panel_set_gap().
-            endif
-
-            config DISPLAY_FLIP
-                bool "Flip display 180 degrees"
-                default n
-                help
-                    Rotate the display output 180 degrees.
-
             config DISPLAY_UPDATE_MS
                 int "Display refresh interval (ms)"
                 default 500
@@ -530,15 +369,15 @@ menu "Airplay ESP Configuration"
                     How often the display redraws in milliseconds.
 
             config DISPLAY_BLANK_TIMEOUT_MS
-                int "Screen blank timeout while disconnected (ms, 0 to disable)"
+                int "OLED blank timeout while disconnected (ms, 0 to disable)"
                 default 120000
                 range 0 3600000
-                depends on !DISPLAY_DRIVER_ST7789
+                depends on DISPLAY_OLED
                 help
                     Put the OLED panel into power-save mode after this long
                     with no AirPlay/Bluetooth/USB connection. It wakes again
                     as soon as a source connects. Set to 0 to keep the
-                    "AirPlay Ready" screen on indefinitely.
+                    panel on permanently.
         endif
     endmenu
 
@@ -584,77 +423,6 @@ menu "Airplay ESP Configuration"
                 cabable of and want album art.
     endmenu
 
-    menu "Button Configuration"
-        config BTN_PLAY_PAUSE_GPIO
-            int "Play/Pause button GPIO (-1 to disable)"
-            default -1
-            range -1 48
-            help
-                GPIO pin for the play/pause button (active-low, internal pull-up).
-                Set to -1 to disable.
-
-        config BTN_VOLUME_UP_GPIO
-            int "Volume Up button GPIO (-1 to disable)"
-            default -1
-            range -1 48
-            help
-                GPIO pin for the volume up button (active-low, internal pull-up).
-                Supports long-press auto-repeat.
-                Set to -1 to disable.
-
-        config BTN_VOLUME_DOWN_GPIO
-            int "Volume Down button GPIO (-1 to disable)"
-            default -1
-            range -1 48
-            help
-                GPIO pin for the volume down button (active-low, internal pull-up).
-                Supports long-press auto-repeat.
-                Set to -1 to disable.
-
-        config BTN_NEXT_GPIO
-            int "Next Track button GPIO (-1 to disable)"
-            default -1
-            range -1 48
-            help
-                GPIO pin for the next track button (active-low, internal pull-up).
-                Set to -1 to disable.
-
-        config BTN_PREV_GPIO
-            int "Previous Track button GPIO (-1 to disable)"
-            default -1
-            range -1 48
-            help
-                GPIO pin for the previous track button (active-low, internal pull-up).
-                Set to -1 to disable.
-
-        config BTN_PLAY_PAUSE_DOUBLE_CLICK
-            bool "Play/Pause double-click cycles channel mode"
-            default n
-            help
-                When enabled, a single play/pause press is deferred until the
-                double-click window expires. Two presses within that window
-                cycle the audio channel mode instead of play/pause.
-
-        config BTN_ROTARY_A_GPIO
-            int "Rotary encoder channel A GPIO (-1 to disable)"
-            default -1
-            range -1 48
-            help
-                GPIO pin for channel A of a quadrature rotary encoder
-                (active-low, internal pull-up, common pin to GND). Turning the
-                encoder clockwise raises the volume, anti-clockwise lowers it.
-                Both channel A and channel B must be set for the encoder to be
-                enabled. Set to -1 to disable.
-
-        config BTN_ROTARY_B_GPIO
-            int "Rotary encoder channel B GPIO (-1 to disable)"
-            default -1
-            range -1 48
-            help
-                GPIO pin for channel B of a quadrature rotary encoder
-                (active-low, internal pull-up, common pin to GND).
-                Set to -1 to disable.
-    endmenu
 
     menu "Sendspin"
         config SENDSPIN_ENABLE

@@ -280,7 +280,7 @@ static void test_absent(void) {
   assert(husb238a_request(9) == ESP_ERR_INVALID_STATE);
   husb238a_status_t status;
   assert(husb238a_get_status(&status) == ESP_ERR_INVALID_STATE);
-  assert(status.max_volts == CONFIG_HUSB238A_MAX_VOLTS && !status.pd);
+  assert(status.max_volts == TEST_MAX_VOLTS && !status.pd);
   puts("ok   no chip: nothing added, nothing asked for, no supply reported");
 }
 
@@ -307,7 +307,7 @@ static void test_enables_then_asks(void) {
   assert(husb238a_init(&bus_token, 20, on_supply) == ESP_OK);
   assert(husb238a_present() && sim.control1 == (0x05 | CONTROL1_ENABLE));
   assert(sim.ignored == 0 && sim.get_caps == 0);
-#if CONFIG_HUSB238A_MAX_VOLTS >= 20
+#if TEST_MAX_VOLTS >= 20
   EXPECT_SELECTS(20);
   EXPECT_SUPPLIES(20000);
 #else
@@ -321,7 +321,7 @@ static void test_enables_then_asks(void) {
   assert(status.offer_ma[0] == 3000 && status.offer_ma[2] == 0 &&
          status.offer_ma[4] == 3200);
   assert(status.supply_mv == sim.supplies[0]);
-  assert(status.requested_volts == (CONFIG_HUSB238A_MAX_VOLTS >= 20 ? 20 : 15));
+  assert(status.requested_volts == (TEST_MAX_VOLTS >= 20 ? 20 : 15));
   puts("ok   enables the chip, keeps CONTROL1's other bits, asks for the top");
 }
 
@@ -404,7 +404,7 @@ static void test_changes(void) {
   assert(husb238a_request(10) == ESP_ERR_INVALID_ARG);
   assert(husb238a_request(4) == ESP_ERR_INVALID_ARG);
   assert(husb238a_request(28) == ESP_ERR_INVALID_ARG);
-#if CONFIG_HUSB238A_MAX_VOLTS < 20
+#if TEST_MAX_VOLTS < 20
   assert(husb238a_request(20) == ESP_ERR_INVALID_ARG);
 #endif
   assert(sim.n_selects == 3 && status.requested_volts == 12);
@@ -431,8 +431,9 @@ static void test_refused(void) {
 }
 
 int main(void) {
-  printf("HUSB238A host tests (CONFIG_HUSB238A_MAX_VOLTS=%d)\n",
-         CONFIG_HUSB238A_MAX_VOLTS);
+  printf("HUSB238A host tests (max %d V, as a board config would set)\n",
+         TEST_MAX_VOLTS);
+  husb238a_set_max_volts(TEST_MAX_VOLTS);
   test_absent();
   test_first_probe_refused();
   test_enables_then_asks();

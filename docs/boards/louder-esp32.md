@@ -15,30 +15,29 @@ is what the part can do rather than which build you flash:
   flow-select register, so the driver skips a dump rather than write it to the wrong
   place. See [TAS5805M boards](esparagus-audio-brick.md#tas5805m-boards).
 
-Volume is done in the amplifier (`CONFIG_DAC_CONTROLS_VOLUME`) rather than in software.
+Volume is done in the amplifier rather than in software.
 
 ## Variants
 
 | Environment | Chip | Amplifier | Bluetooth | Prebuilt |
 | --- | --- | --- | :-: | :-: |
-| `louder-esp32` | ESP32 | TAS5805M | — | — |
-| `louder-esp32-bt` | ESP32 | TAS5805M | yes | yes |
-| `louder-esp32-plus` | ESP32 | TAS5825M | — | — |
-| `louder-esp32-plus-bt` | ESP32 | TAS5825M | yes | yes |
+| `louder-esp32` | ESP32 | TAS5805M | yes | yes |
+| `louder-esp32-plus` | ESP32 | TAS5825M | yes | yes |
 | `louder-esp32-s3` | ESP32-S3 | TAS5805M | — | yes |
 | `louder-esp32-s3-plus` | ESP32-S3 | TAS5825M | — | yes |
 | `louder-esp32-s3-pro` | ESP32-S3 | TAS5825M | — | yes |
 | `louder-esp32-s3-mini` | ESP32-S3 | TAS5805M, bridged | — | yes |
 | `louder-esp32-s3-mini-uac` | ESP32-S3 | TAS5805M, bridged | — | — |
 
-Bluetooth Classic exists only on the original ESP32, so no S3 board has a `-bt` build. On
-an ESP32 the published binary is the Bluetooth one.
+Bluetooth Classic exists only on the original ESP32, so no S3 board has Bluetooth. Every
+ESP32 build includes it, off until you
+[switch it on in the web UI](../features/bluetooth.md#turning-it-on).
 
 !!! note "Esparagus Louder is a separate board"
 
     The [Esparagus Louder](esparagus-audio-brick.md#esparagus-louder) is the same
     amplifier family on Sonocotta's Esparagus form factor and has its own environments
-    (`esparagus-louder`, `-bt`, `-s3`). Its ESP32 build differs from `louder-esp32` in
+    (`esparagus-louder`, `esparagus-louder-s3`). Its ESP32 build differs from `louder-esp32` in
     pinout: it has a FAULTZ line and an RGB LED, and no `PDN` pin.
 
 ## Louder-ESP32-Mini
@@ -50,15 +49,17 @@ the Louder-ESP32-S3's pins, without the Ethernet or the display. Sonocotta's
 configurations for the 42 mm and 55 mm boards share the pins and the output wiring.
 
 Its amplifier is **bridged (PBTL)**: the board ties each channel's two half-bridges
-together, so all four drive the one speaker. That is wiring, not a setting, so the board
-has a build of its own. `louder-esp32-s3-mini` sets `CONFIG_TAS58XX_FORCE_PBTL`, which
-brings the amplifier up bridged before its outputs ever switch, and locks the Configuration
-page's Primary amplifier choice to bridged.
+together, so all four drive the one speaker. That is wiring, not a preference, so the
+board has a preset and a build of its own. The `louder-esp32-s3-mini` board configuration
+sets `dac.pbtl: true`, which brings the amplifier up bridged before its outputs ever switch,
+and locks the Configuration page's Primary amplifier choice to bridged.
 
-!!! danger "Only flash the Mini's own build"
+!!! danger "Only run the Mini's own board configuration"
 
-    Every other Louder build starts the amplifier as a stereo pair, which drives the tied
-    half-bridges against each other, and lets the Speaker page choose stereo.
+    Every other Louder preset starts the amplifier as a stereo pair, which drives the tied
+    half-bridges against each other, and lets the Speaker page choose stereo. Flash the
+    Mini's own build, or pick the Louder-ESP32-S3-Mini preset on the Hardware page, and
+    leave `dac.pbtl` on if you edit the board there.
 
 A bridged TAS5805M plays the left I2S channel, and the TAS5805M has no input mixer to sum
 the pair into it here. So the board starts with the output channel set to **Mono (L+R)**.
@@ -120,7 +121,8 @@ frequencies that is often hard to hear.
 
     The board's supply capacitors are rated for 25 V and the TAS5805M for 26.4 V. The
     trigger can negotiate up to 48 V from an EPR charger, but the firmware only ever asks
-    for the fixed 5–20 V offers, and never above `CONFIG_HUSB238A_MAX_VOLTS`.
+    for the fixed 5–20 V offers, and never above the board's `usb_pd.max_volts` (20 in
+    the Mini's preset).
 
 ## Louder-ESP32-S3-Pro
 
@@ -161,12 +163,12 @@ Because it is electrically a Plus board, the TAS5825M's process flows, PPC3 dump
 
     ```bash
     # ESP32 + TAS5805M
-    pio run -e louder-esp32-bt -t upload
-    pio run -e louder-esp32-bt -t uploadfs
+    pio run -e louder-esp32 -t upload
+    pio run -e louder-esp32 -t uploadfs
 
     # ESP32 + TAS5825M
-    pio run -e louder-esp32-plus-bt -t upload
-    pio run -e louder-esp32-plus-bt -t uploadfs
+    pio run -e louder-esp32-plus -t upload
+    pio run -e louder-esp32-plus -t uploadfs
 
     # ESP32-S3 + TAS5805M
     pio run -e louder-esp32-s3 -t upload
@@ -184,14 +186,12 @@ Because it is electrically a Plus board, the TAS5825M's process flows, PPC3 dump
 === "ESP-IDF"
 
     ```bash
-    idf.py set-target esp32
-    idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.louder-esp32-plus;config/sdkconfig.defaults.bt" build
-    idf.py -p /dev/ttyUSB0 flash
+    idf.py --preset louder-esp32-plus build
+    idf.py --preset louder-esp32-plus -p /dev/ttyUSB0 flash
     ```
 
-    Swap in `config/sdkconfig.defaults.louder-esp32-s3-plus` after
-    `idf.py set-target esp32s3` for the S3 revision, or
-    `config/sdkconfig.defaults.louder-esp32-s3-pro` for the Pro.
+    Each environment has a preset of the same name: `louder-esp32-s3-plus` for the S3
+    revision, `louder-esp32-s3-pro` for the Pro, and so on.
 
 ## Default GPIO assignments
 
