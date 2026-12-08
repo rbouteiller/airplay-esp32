@@ -1,0 +1,44 @@
+# ==========================================
+# YB-ESP32-S3-AMP N8R2
+# ==========================================
+
+# Flash: 8MB
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
+
+# PSRAM: 2MB QSPI
+CONFIG_SPIRAM_MODE_QUAD=y
+
+# CONFIG_SOFTWARE_EQ=y
+
+# ==========================================
+# I2S Audio - MAX98357A
+# ==========================================
+
+CONFIG_I2S_SCK_IO=-1
+CONFIG_I2S_BCK_IO=5
+CONFIG_I2S_WS_IO=6
+CONFIG_I2S_DO_IO=7
+CONFIG_I2S_GND_IO=-1
+
+# ==========================================
+# Status LED
+# ==========================================
+
+CONFIG_LED_STATUS_GPIO=47
+CONFIG_LED_STATUS_INVERT=n
+CONFIG_LED_STATUS_PLAYING_STEADY=y
+CONFIG_LED_STATUS_PAUSED_BLINK_MEDIUM=y
+# CONFIG_LED_STATUS_STANDBY_OFF=y
+# CONFIG_LED_STATUS_STANDBY_BLINK_SLOW=y
+
+# ==========================================
+# Buttons
+# ==========================================
+
+# whatever works for you. see:
+# https://raw.githubusercontent.com/yellobyte/YB-ESP32-S3-AMP/main/doc/YB-ESP32-S3-AMP_pinlayout.jpg
+
+# CONFIG_BTN_VOLUME_UP_GPIO=18
+# CONFIG_BTN_VOLUME_DOWN_GPIO=17
+# CONFIG_BTN_PLAY_PAUSE_GPIO=16
