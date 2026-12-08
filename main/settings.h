@@ -60,6 +60,26 @@ esp_err_t settings_set_bt_volume(uint8_t volume);
  * Call once at session disconnect rather than on every change.
  */
 esp_err_t settings_persist_bt_volume(void);
+
+/**
+ * Whether the Bluetooth A2DP sink was started this boot.
+ *
+ * Fixed at settings_init(): an off setting hands the controller's and
+ * Bluedroid's DRAM back to the heap at boot, which cannot be undone without a
+ * restart. Defaults to off.
+ */
+bool settings_bt_enabled(void);
+
+/**
+ * The Bluetooth setting held in storage, which takes effect on the next boot.
+ * Differs from settings_bt_enabled() only after a change.
+ */
+bool settings_bt_enabled_configured(void);
+
+/**
+ * Save whether to run the Bluetooth A2DP sink. Takes effect on restart.
+ */
+esp_err_t settings_set_bt_enabled(bool enabled);
 #endif
 
 /**

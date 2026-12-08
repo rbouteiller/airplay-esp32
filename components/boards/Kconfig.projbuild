@@ -12,10 +12,6 @@ menu "Board Configuration"
             bool "SqueezeAMP (8MB flash)"
             depends on IDF_TARGET_ESP32
 
-        config BOARD_SQUEEZEAMP_4M
-            bool "SqueezeAMP (4MB flash)"
-            depends on IDF_TARGET_ESP32
-
         config BOARD_ESP32S2_GENERIC
             bool "ESP32-S2 Generic"
             depends on IDF_TARGET_ESP32S2
@@ -157,7 +153,6 @@ menu "Board Configuration"
     config BOARD_TARGET_PATH
         string
         default "squeezeamp" if BOARD_SQUEEZEAMP
-        default "squeezeamp" if BOARD_SQUEEZEAMP_4M
         default "esp32s2-generic" if BOARD_ESP32S2_GENERIC
         default "esp32s3-generic" if BOARD_ESP32S3_GENERIC
         default "esp32s31-generic" if BOARD_ESP32S31_GENERIC
@@ -194,7 +189,7 @@ menu "Board Configuration"
 
     config BOARD_SQUEEZEAMP_COMMON
         bool
-        default y if BOARD_SQUEEZEAMP || BOARD_SQUEEZEAMP_4M
+        default y if BOARD_SQUEEZEAMP
 
     menu "Pin Configuration"
         menu "LED GPIOs"

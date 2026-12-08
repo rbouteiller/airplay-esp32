@@ -1597,6 +1597,13 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   cJSON_AddBoolToObject(info, "hf1_supported", false);
   cJSON_AddBoolToObject(info, "hf3_supported", false);
 #endif
+#ifdef CONFIG_BT_A2DP_ENABLE
+  cJSON_AddBoolToObject(info, "bt_supported", true);
+  cJSON_AddBoolToObject(info, "bt_enabled", settings_bt_enabled_configured());
+  cJSON_AddBoolToObject(info, "bt_active", settings_bt_enabled());
+#else
+  cJSON_AddBoolToObject(info, "bt_supported", false);
+#endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   cJSON_AddBoolToObject(info, "sendspin_supported", true);
   cJSON_AddBoolToObject(info, "sendspin_enabled",
@@ -1699,6 +1706,11 @@ static esp_err_t status_handler(httpd_req_t *req) {
   if (settings_airplay_v1_configured() != settings_airplay_v1()) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay mode"));
   }
+#ifdef CONFIG_BT_A2DP_ENABLE
+  if (settings_bt_enabled_configured() != settings_bt_enabled()) {
+    cJSON_AddItemToArray(restart, cJSON_CreateString("Bluetooth"));
+  }
+#endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   if (settings_sendspin_enabled_configured() != settings_sendspin_enabled()) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("Sendspin"));
@@ -1741,6 +1753,63 @@ static esp_err_t system_restart_handler(httpd_req_t *req) {
 
   return ESP_OK;
 }
+
+#ifdef CONFIG_BT_A2DP_ENABLE
+static esp_err_t bt_mode_get_handler(httpd_req_t *req) {
+  cJSON *json = cJSON_CreateObject();
+  cJSON_AddBoolToObject(json, "enabled", settings_bt_enabled_configured());
+  cJSON_AddBoolToObject(json, "restart_required",
+                        settings_bt_enabled_configured() !=
+                            settings_bt_enabled());
+  cJSON_AddBoolToObject(json, "success", true);
+  char *json_str = cJSON_Print(json);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  return ESP_OK;
+}
+
+static esp_err_t bt_mode_post_handler(httpd_req_t *req) {
+  char *content = recv_body(req, 128);
+  if (!content) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+
+  cJSON *json = cJSON_Parse(content);
+  free(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  cJSON *response = cJSON_CreateObject();
+  cJSON *val = cJSON_GetObjectItem(json, "enabled");
+  if (!val || !cJSON_IsBool(val)) {
+    cJSON_AddBoolToObject(response, "success", false);
+    cJSON_AddStringToObject(response, "error", "Expected {\"enabled\": bool}");
+  } else {
+    const bool enabled = cJSON_IsTrue(val);
+    esp_err_t err = settings_set_bt_enabled(enabled);
+    cJSON_AddBoolToObject(response, "success", err == ESP_OK);
+    if (err != ESP_OK) {
+      cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
+    } else {
+      cJSON_AddBoolToObject(response, "restart_required",
+                            enabled != settings_bt_enabled());
+    }
+  }
+
+  char *json_str = cJSON_Print(response);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  cJSON_Delete(response);
+  return ESP_OK;
+}
+#endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
 static esp_err_t sendspin_mode_get_handler(httpd_req_t *req) {
@@ -3378,17 +3447,21 @@ esp_err_t web_server_start(uint16_t port) {
 
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = port;
-#ifdef CONFIG_BT_ENABLED
-  config.max_open_sockets = 2;   // BT: tighter socket budget (LWIP 12)
-  config.send_wait_timeout = 10; // BT/WiFi coexistence slows TCP drain
-#else
   config.max_open_sockets = 3; // Limit to save lwIP socket slots for AirPlay
+#ifdef CONFIG_BT_A2DP_ENABLE
+  if (settings_bt_enabled()) {
+    config.max_open_sockets = 2;   // BT: tighter socket budget
+    config.send_wait_timeout = 10; // BT/WiFi coexistence slows TCP drain
+  }
 #endif
   config.lru_purge_enable = true; // Reclaim stale sockets when all are in use
   // Slots are allocated up front and httpd_register_uri_handler failures are
   // unchecked, so an undercount silently drops whatever registers last, which
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
   config.max_uri_handlers = 47; // 41 here + /ws/logs, plus 5 spare
+#ifdef CONFIG_BT_A2DP_ENABLE
+  config.max_uri_handlers += 2; // bluetooth mode get/post
+#endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   config.max_uri_handlers += 5; // /sendspin + mode get/post + unpair + reset
   // The Sendspin server holds its WebSocket open for as long as the speaker
@@ -3631,6 +3704,18 @@ esp_err_t web_server_start(uint16_t port) {
                                     .method = HTTP_POST,
                                     .handler = system_restart_handler};
   register_uri(&system_restart_uri);
+
+#ifdef CONFIG_BT_A2DP_ENABLE
+  httpd_uri_t bt_mode_get_uri = {.uri = "/api/bluetooth/mode",
+                                 .method = HTTP_GET,
+                                 .handler = bt_mode_get_handler};
+  register_uri(&bt_mode_get_uri);
+
+  httpd_uri_t bt_mode_post_uri = {.uri = "/api/bluetooth/mode",
+                                  .method = HTTP_POST,
+                                  .handler = bt_mode_post_handler};
+  register_uri(&bt_mode_post_uri);
+#endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
   httpd_uri_t sendspin_mode_get_uri = {.uri = "/api/sendspin/mode",

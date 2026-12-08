@@ -9,26 +9,20 @@ directly to the board.
 === "Browser"
 
     Use the SqueezeAMP installer on the [flashing page](../getting-started/flashing.md).
-    Prebuilt binaries exist for the Bluetooth build and the 4 MB variant.
 
 === "PlatformIO"
 
     ```bash
-    # AirPlay only
+    # AirPlay + Bluetooth A2DP
     pio run -e squeezeamp -t upload
     pio run -e squeezeamp -t uploadfs
-
-    # AirPlay + Bluetooth A2DP
-    pio run -e squeezeamp-bt -t upload
-    pio run -e squeezeamp-bt -t uploadfs
     ```
 
 === "ESP-IDF"
 
     ```bash
-    idf.py set-target esp32
-    idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.squeezeamp" build
-    idf.py -p /dev/ttyUSB0 flash
+    idf.py --preset squeezeamp build
+    idf.py --preset squeezeamp -p /dev/ttyUSB0 flash
     ```
 
     `idf.py flash` also writes the SPIFFS `storage` partition from `data/`, so the
@@ -38,12 +32,11 @@ directly to the board.
 
 | Environment | Flash | Bluetooth | Notes |
 | --- | --- | :-: | --- |
-| `squeezeamp` | 8 MB | — | AirPlay only |
-| `squeezeamp-bt` | 8 MB | yes | Prebuilt binary published |
-| `squeezeamp-4m` | 4 MB | — | Smaller partition table, prebuilt binary published |
+| `squeezeamp` | 8 MB | yes | Prebuilt binary published |
 
-Bluetooth does not fit alongside AirPlay in 4 MB of flash, which is why there is no
-`squeezeamp-4m-bt`.
+Bluetooth is compiled in but off until you
+[switch it on in the web UI](../features/bluetooth.md#turning-it-on). There is no build for
+a 4 MB SqueezeAMP.
 
 ## What the build configures
 

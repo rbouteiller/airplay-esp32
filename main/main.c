@@ -374,6 +374,14 @@ void app_main(void) {
   }
   ESP_ERROR_CHECK(ret);
   ESP_ERROR_CHECK(settings_init());
+#ifdef CONFIG_BT_A2DP_ENABLE
+  // Ahead of everything that allocates internal RAM, so what the controller
+  // and Bluedroid reserve at link time joins the heap while it can still be
+  // handed out in large blocks.
+  if (!settings_bt_enabled()) {
+    (void)bt_a2dp_sink_release_memory();
+  }
+#endif
   (void)audio_latency_set_trim_us(settings_get_output_latency_trim_us());
 #ifdef CONFIG_DAC_TAS57XX
   // Load persisted sub level offset (pre-init safe; applied on first volume).
@@ -569,7 +577,7 @@ void app_main(void) {
 
 #ifdef CONFIG_BT_A2DP_ENABLE
   // Initialize Bluetooth A2DP Sink
-  {
+  if (settings_bt_enabled()) {
     char bt_name[65];
     settings_get_device_name(bt_name, sizeof(bt_name));
     esp_err_t bt_err = bt_a2dp_sink_init(bt_name, on_bt_state_changed);
@@ -581,8 +589,10 @@ void app_main(void) {
       }
       playback_events_register(on_playback_event, NULL);
     }
+    log_dram("bluetooth");
+  } else {
+    ESP_LOGI(TAG, "Bluetooth disabled in settings");
   }
-  log_dram("bluetooth");
 #endif
 
   // Boot baseline: free internal DRAM once WiFi (and BT, where enabled) are

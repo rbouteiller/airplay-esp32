@@ -1,5 +1,5 @@
 {
-  "name": "ESP32 AirPlay 2 Receiver (Louder-ESP32-Plus)",
+  "name": "ESP32 AirPlay 2 Receiver (Amped-ESP32)",
   "version": "latest",
   "new_install_prompt_erase": true,
   "builds": [
@@ -7,7 +7,7 @@
       "chipFamily": "ESP32",
       "parts": [
         {
-          "path": "airplay2-receiver-louder-esp32-plus-bt.bin",
+          "path": "airplay2-receiver-amped-esp32.bin",
           "offset": 0
         }
       ]

@@ -1,5 +1,5 @@
 {
-  "name": "ESP32 AirPlay 2 Receiver (Amped-ESP32)",
+  "name": "ESP32 AirPlay 2 Receiver (HiFi-Esparagus)",
   "version": "latest",
   "new_install_prompt_erase": true,
   "builds": [
@@ -7,7 +7,7 @@
       "chipFamily": "ESP32",
       "parts": [
         {
-          "path": "airplay2-receiver-amped-esp32-bt.bin",
+          "path": "airplay2-receiver-hifi-esparagus.bin",
           "offset": 0
         }
       ]

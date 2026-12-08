@@ -21,24 +21,23 @@ Volume is done in the amplifier (`CONFIG_DAC_CONTROLS_VOLUME`) rather than in so
 
 | Environment | Chip | Amplifier | Bluetooth | Prebuilt |
 | --- | --- | --- | :-: | :-: |
-| `louder-esp32` | ESP32 | TAS5805M | — | — |
-| `louder-esp32-bt` | ESP32 | TAS5805M | yes | yes |
-| `louder-esp32-plus` | ESP32 | TAS5825M | — | — |
-| `louder-esp32-plus-bt` | ESP32 | TAS5825M | yes | yes |
+| `louder-esp32` | ESP32 | TAS5805M | yes | yes |
+| `louder-esp32-plus` | ESP32 | TAS5825M | yes | yes |
 | `louder-esp32-s3` | ESP32-S3 | TAS5805M | — | yes |
 | `louder-esp32-s3-plus` | ESP32-S3 | TAS5825M | — | yes |
 | `louder-esp32-s3-pro` | ESP32-S3 | TAS5825M | — | yes |
 | `louder-esp32-s3-mini` | ESP32-S3 | TAS5805M, bridged | — | yes |
 | `louder-esp32-s3-mini-uac` | ESP32-S3 | TAS5805M, bridged | — | — |
 
-Bluetooth Classic exists only on the original ESP32, so no S3 board has a `-bt` build. On
-an ESP32 the published binary is the Bluetooth one.
+Bluetooth Classic exists only on the original ESP32, so no S3 board has Bluetooth. Every
+ESP32 build includes it, off until you
+[switch it on in the web UI](../features/bluetooth.md#turning-it-on).
 
 !!! note "Esparagus Louder is a separate board"
 
     The [Esparagus Louder](esparagus-audio-brick.md#esparagus-louder) is the same
     amplifier family on Sonocotta's Esparagus form factor and has its own environments
-    (`esparagus-louder`, `-bt`, `-s3`). Its ESP32 build differs from `louder-esp32` in
+    (`esparagus-louder`, `esparagus-louder-s3`). Its ESP32 build differs from `louder-esp32` in
     pinout: it has a FAULTZ line and an RGB LED, and no `PDN` pin.
 
 ## Louder-ESP32-Mini
@@ -161,12 +160,12 @@ Because it is electrically a Plus board, the TAS5825M's process flows, PPC3 dump
 
     ```bash
     # ESP32 + TAS5805M
-    pio run -e louder-esp32-bt -t upload
-    pio run -e louder-esp32-bt -t uploadfs
+    pio run -e louder-esp32 -t upload
+    pio run -e louder-esp32 -t uploadfs
 
     # ESP32 + TAS5825M
-    pio run -e louder-esp32-plus-bt -t upload
-    pio run -e louder-esp32-plus-bt -t uploadfs
+    pio run -e louder-esp32-plus -t upload
+    pio run -e louder-esp32-plus -t uploadfs
 
     # ESP32-S3 + TAS5805M
     pio run -e louder-esp32-s3 -t upload
@@ -184,14 +183,12 @@ Because it is electrically a Plus board, the TAS5825M's process flows, PPC3 dump
 === "ESP-IDF"
 
     ```bash
-    idf.py set-target esp32
-    idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.louder-esp32-plus;config/sdkconfig.defaults.bt" build
-    idf.py -p /dev/ttyUSB0 flash
+    idf.py --preset louder-esp32-plus build
+    idf.py --preset louder-esp32-plus -p /dev/ttyUSB0 flash
     ```
 
-    Swap in `config/sdkconfig.defaults.louder-esp32-s3-plus` after
-    `idf.py set-target esp32s3` for the S3 revision, or
-    `config/sdkconfig.defaults.louder-esp32-s3-pro` for the Pro.
+    Each environment has a preset of the same name: `louder-esp32-s3-plus` for the S3
+    revision, `louder-esp32-s3-pro` for the Pro, and so on.
 
 ## Default GPIO assignments
 

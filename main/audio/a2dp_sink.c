@@ -915,12 +915,32 @@ esp_err_t bt_a2dp_sink_init(const char *device_name,
   return ESP_OK;
 }
 
+esp_err_t bt_a2dp_sink_release_memory(void) {
+  const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  const size_t before = heap_caps_get_free_size(caps);
+  // BTDM covers both the Classic and BLE controller regions as well as the
+  // Bluedroid host's .bss and .data.
+  esp_err_t err = esp_bt_mem_release(ESP_BT_MODE_BTDM);
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Bluetooth disabled: released %u bytes of DRAM",
+             (unsigned)(heap_caps_get_free_size(caps) - before));
+  } else {
+    ESP_LOGE(TAG, "Bluetooth memory release failed: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
 bool bt_a2dp_sink_is_connected(void) {
   return s_connected;
 }
 
 void bt_a2dp_sink_set_discoverable(bool discoverable) {
   s_bt_discoverable = discoverable;
+  if (!s_bt_task_queue) {
+    // Never started: Bluetooth is off in settings, and its memory has been
+    // handed to the heap, so not even a status query may touch the stack.
+    return;
+  }
   if (s_connected || s_bt_suspended) {
     // Suspended: only the saved preference is updated; the scan mode is
     // re-applied by bt_a2dp_sink_resume().

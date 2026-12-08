@@ -14,18 +14,16 @@ boards use: muted until a client presses play, standby on pause, off on disconne
 
 | Environment | Chip | Ethernet | Display | Controls | Bluetooth | Prebuilt |
 | --- | --- | :-: | :-: | --- | :-: | :-: |
-| `amped-esp32` | ESP32 | yes | SH1106 OLED | — | — | — |
-| `amped-esp32-bt` | ESP32 | yes | SH1106 OLED | — | yes | yes |
-| `amped-esp32-plus` | ESP32 | yes | SH1106 OLED | — | — | — |
-| `amped-esp32-plus-bt` | ESP32 | yes | SH1106 OLED | — | yes | yes |
-| `amped-esparagus` | ESP32 | yes | — | rotary encoder | — | — |
-| `amped-esparagus-bt` | ESP32 | yes | — | rotary encoder | yes | yes |
+| `amped-esp32` | ESP32 | yes | SH1106 OLED | — | yes | yes |
+| `amped-esp32-plus` | ESP32 | yes | SH1106 OLED | — | yes | yes |
+| `amped-esparagus` | ESP32 | yes | — | rotary encoder | yes | yes |
 | `amped-esp32-s3` | ESP32-S3 | yes | SH1106 OLED | — | — | yes |
 | `amped-esp32-s3-plus` | ESP32-S3 | yes | SH1106 OLED | — | — | yes |
 | `amped-esparagus-plus-s3` | ESP32-S3 | yes | ST7789 TFT | rotary encoder | — | — |
 
-Bluetooth Classic exists only on the original ESP32, so there is no `-bt` build for the
-S3 boards. On an ESP32 the published binary is the Bluetooth one.
+Bluetooth Classic exists only on the original ESP32, so the S3 boards have no Bluetooth.
+Every ESP32 build includes it, off until you
+[switch it on in the web UI](../features/bluetooth.md#turning-it-on).
 
 The **Plus** boards pair a PCM5122 with a TPA3118 — see
 [Amped-ESP32-Plus and Amped-ESP32-S3-Plus](#amped-esp32-plus-and-amped-esp32-s3-plus)
@@ -65,33 +63,32 @@ below.
 
     ```bash
     # ESP32 — AirPlay + Bluetooth + Ethernet + OLED
-    pio run -e amped-esp32-bt -t upload
-    pio run -e amped-esp32-bt -t uploadfs
+    pio run -e amped-esp32 -t upload
+    pio run -e amped-esp32 -t uploadfs
 
     # ESP32 — Esparagus rev M, rotary encoder
-    pio run -e amped-esparagus-bt -t upload
-    pio run -e amped-esparagus-bt -t uploadfs
+    pio run -e amped-esparagus -t upload
+    pio run -e amped-esparagus -t uploadfs
 
     # ESP32-S3
     pio run -e amped-esp32-s3 -t upload
     pio run -e amped-esp32-s3 -t uploadfs
 
     # Plus boards — PCM5122 under I2C control
-    pio run -e amped-esp32-plus-bt -t upload
+    pio run -e amped-esp32-plus -t upload
     pio run -e amped-esp32-s3-plus -t upload
     ```
 
 === "ESP-IDF"
 
     ```bash
-    idf.py set-target esp32
-    idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.amped-esp32;config/sdkconfig.defaults.bt" build
-    idf.py -p /dev/ttyUSB0 flash
+    idf.py --preset amped-esp32 build
+    idf.py --preset amped-esp32 -p /dev/ttyUSB0 flash
     ```
 
-    Swap in `config/sdkconfig.defaults.amped-esp32-s3` after `idf.py set-target esp32s3`
-    for the S3 revision. The Plus boards use `config/sdkconfig.defaults.amped-esp32-plus`
-    and `config/sdkconfig.defaults.amped-esp32-s3-plus`.
+    Each environment has a preset of the same name: `amped-esp32-s3` for the S3 revision,
+    `amped-esparagus` for the Esparagus, and `amped-esp32-plus` and `amped-esp32-s3-plus`
+    for the Plus boards.
 
 ## Default GPIO assignments
 

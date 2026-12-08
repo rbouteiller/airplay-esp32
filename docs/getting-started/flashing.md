@@ -23,6 +23,9 @@ Each board has an **Install** button for the latest release and, beside it, a da
 **Install beta** button for a build of the current `staging` branch. Read
 [beta builds](#beta-builds) before using the second one.
 
+Every build for the original ESP32 includes [Bluetooth A2DP](../features/bluetooth.md). It
+is off until you switch it on in the web UI.
+
 ### Generic boards
 
 <div class="grid cards" markdown>
@@ -91,27 +94,13 @@ Each board has an **Install** button for the latest release and, beside it, a da
 
 -   __SqueezeAMP__
 
-    ESP32 + TAS5756. Includes Bluetooth A2DP. For 8 MB flash boards.
+    ESP32 + TAS5756. Includes Bluetooth A2DP. Needs 8 MB of flash.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/squeezeamp-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/squeezeamp.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/squeezeamp-bt.json">
-      <button slot="activate" class="md-button md-button--beta">Install beta</button>
-      <span slot="unsupported"></span>
-      <span slot="not-allowed"></span>
-    </esp-web-install-button>
-
--   __SqueezeAMP (4 MB flash)__
-
-    For the 4 MB flash variant. No Bluetooth — it does not fit.
-
-    <esp-web-install-button manifest="/airplay-esp32/firmware/squeezeamp-4m.json">
-      <button slot="activate" class="md-button md-button--primary">Install</button>
-      <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
-      <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/squeezeamp-4m.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/squeezeamp.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -145,11 +134,11 @@ Ethernet. Bluetooth A2DP only exists on the original ESP32.
 
     ESP32 + TAS58xx. Includes Bluetooth A2DP and W5500 Ethernet.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/esparagus-audio-brick-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/esparagus-audio-brick.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/esparagus-audio-brick-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/esparagus-audio-brick.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -201,11 +190,11 @@ Ethernet. Bluetooth A2DP only exists on the original ESP32.
 
     ESP32 + TAS58xx. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/esparagus-louder-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/esparagus-louder.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/esparagus-louder-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/esparagus-louder.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -240,11 +229,11 @@ W5500 Ethernet and an OLED; the Esparagus ones do not. The **Plus** boards carry
 
     ESP32 + PCM5100, Ethernet and OLED. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/hifi-esp32-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/hifi-esp32.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/hifi-esp32-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/hifi-esp32.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -254,11 +243,11 @@ W5500 Ethernet and an OLED; the Esparagus ones do not. The **Plus** boards carry
 
     ESP32 (rev J1+) + PCM5122 with I2C control, Ethernet and OLED. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/hifi-esp32-plus-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/hifi-esp32-plus.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/hifi-esp32-plus-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/hifi-esp32-plus.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -268,11 +257,11 @@ W5500 Ethernet and an OLED; the Esparagus ones do not. The **Plus** boards carry
 
     ESP32 + PCM5100, WiFi only. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/hifi-esparagus-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/hifi-esparagus.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/hifi-esparagus-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/hifi-esparagus.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -333,11 +322,11 @@ W5500 Ethernet and an OLED; the Esparagus ones do not. The **Plus** boards carry
 
     ESP32 + MAX98357A, Ethernet and OLED. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/loud-esp32-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/loud-esp32.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/loud-esp32-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/loud-esp32.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -347,11 +336,11 @@ W5500 Ethernet and an OLED; the Esparagus ones do not. The **Plus** boards carry
 
     ESP32 + dual MAX98357A, WiFi only. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/loud-esparagus-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/loud-esparagus.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/loud-esparagus-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/loud-esparagus.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -399,11 +388,11 @@ pair a **PCM5122** with a **TPA3118** — same idea, with the DAC under I2C cont
 
     ESP32 + PCM5100 + TPA31xx, Ethernet and OLED. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/amped-esp32-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/amped-esp32.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/amped-esp32-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/amped-esp32.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -413,11 +402,11 @@ pair a **PCM5122** with a **TPA3118** — same idea, with the DAC under I2C cont
 
     ESP32 (rev J1+) + PCM5122 + TPA3118, Ethernet and OLED. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/amped-esp32-plus-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/amped-esp32-plus.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/amped-esp32-plus-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/amped-esp32-plus.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -427,11 +416,11 @@ pair a **PCM5122** with a **TPA3118** — same idea, with the DAC under I2C cont
 
     ESP32 rev M, Ethernet and a rotary encoder. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/amped-esparagus-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/amped-esparagus.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/amped-esparagus-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/amped-esparagus.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -479,11 +468,11 @@ that matches the board, the pinouts differ.
 
     ESP32 + TAS5805M, Ethernet and OLED. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/louder-esp32-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/louder-esp32.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/louder-esp32-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/louder-esp32.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>
@@ -493,11 +482,11 @@ that matches the board, the pinouts differ.
 
     ESP32 + TAS5825M, Ethernet and OLED. Includes Bluetooth A2DP.
 
-    <esp-web-install-button manifest="/airplay-esp32/firmware/louder-esp32-plus-bt.json">
+    <esp-web-install-button manifest="/airplay-esp32/firmware/louder-esp32-plus.json">
       <button slot="activate" class="md-button md-button--primary">Install</button>
       <span slot="unsupported">Your browser cannot flash over USB. Use Chrome, Edge or Opera on desktop.</span>
       <span slot="not-allowed">Flashing needs a secure (HTTPS) connection.</span>
-    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/louder-esp32-plus-bt.json">
+    </esp-web-install-button><esp-web-install-button class="install-beta" manifest="/airplay-esp32/firmware/beta/louder-esp32-plus.json">
       <button slot="activate" class="md-button md-button--beta">Install beta</button>
       <span slot="unsupported"></span>
       <span slot="not-allowed"></span>

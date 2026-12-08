@@ -20,7 +20,7 @@ family and the same driver, but it is not the same part: see
 - Automatic power state management (deep sleep / standby / play) driven by AirPlay session state
 - 8 MB flash
 - [Bluetooth A2DP](../features/bluetooth.md) on the **ESP32 revision only** — the S3 has no
-  Bluetooth Classic radio, so there is no `-bt` build for it
+  Bluetooth Classic radio
 - [W5500 SPI Ethernet](../features/ethernet.md) with automatic WiFi failover, on both
   revisions
 
@@ -29,19 +29,15 @@ family and the same driver, but it is not the same part: see
 === "Browser"
 
     Use the Esparagus Audio Brick installer on the
-    [flashing page](../getting-started/flashing.md). The published binary is the
-    Bluetooth + Ethernet build.
+    [flashing page](../getting-started/flashing.md). The ESP32 binary includes
+    Bluetooth, off until you switch it on in the web UI.
 
 === "PlatformIO"
 
     ```bash
-    # ESP32 — AirPlay + Ethernet
+    # ESP32 — AirPlay + Bluetooth + Ethernet
     pio run -e esparagus-audio-brick -t upload
     pio run -e esparagus-audio-brick -t uploadfs
-
-    # ESP32 — AirPlay + Bluetooth + Ethernet
-    pio run -e esparagus-audio-brick-bt -t upload
-    pio run -e esparagus-audio-brick-bt -t uploadfs
 
     # ESP32-S3 — AirPlay + Ethernet (no Bluetooth on this chip)
     pio run -e esparagus-audio-brick-s3 -t upload
@@ -366,18 +362,17 @@ page expects them.
 
 | Environment | Chip | Bluetooth | Prebuilt | Notes |
 | --- | --- | :-: | :-: | --- |
-| `esparagus-audio-brick` | ESP32 | — | — | AirPlay + Ethernet |
-| `esparagus-audio-brick-bt` | ESP32 | yes | yes | Adds Bluetooth A2DP |
+| `esparagus-audio-brick` | ESP32 | yes | yes | AirPlay + Bluetooth A2DP + Ethernet |
 | `esparagus-audio-brick-s3` | ESP32-S3 | — | yes | S3 pinout, PSRAM, no Bluetooth Classic on this chip |
 | `esparagus-audio-brick-dual-dac` | ESP32-S3 | — | yes | [Dual](esparagus-audio-brick-dual-dac.md), two amplifiers: stereo at 0x4C, second at 0x4D |
 | `esparagus-audio-brick-dual-uac` | ESP32-S3 | — | yes | [Dual](esparagus-audio-brick-dual-dac.md) as a USB audio device |
 
 The ones marked prebuilt are in the
-[browser installer](../getting-started/flashing.md). On the ESP32 the published binary is
-the Bluetooth one, so build `esparagus-audio-brick` yourself if you want that RAM back.
+[browser installer](../getting-started/flashing.md). The ESP32 build includes Bluetooth,
+off until you [switch it on in the web UI](../features/bluetooth.md#turning-it-on).
 
-Bluetooth Classic exists only on the original ESP32, so the `-bt` build has no S3
-equivalent; an S3 brick reaches the network over Ethernet or WiFi. The Dual has two
+Bluetooth Classic exists only on the original ESP32, so the S3 bricks have no Bluetooth;
+an S3 brick reaches the network over Ethernet or WiFi. The Dual has two
 amplifiers and a pinout of its own, and gets [its own page](esparagus-audio-brick-dual-dac.md).
 
 ### Esparagus Louder
@@ -386,8 +381,7 @@ The Esparagus Louder is the same amplifier design on a board of its own.
 
 | Environment | Chip | Bluetooth | Prebuilt |
 | --- | --- | :-: | :-: |
-| `esparagus-louder` | ESP32 | — | — |
-| `esparagus-louder-bt` | ESP32 | yes | yes |
+| `esparagus-louder` | ESP32 | yes | yes |
 | `esparagus-louder-s3` | ESP32-S3 | — | yes |
 
 ```bash

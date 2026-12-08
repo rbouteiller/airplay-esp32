@@ -2,6 +2,9 @@
 
 Every PlatformIO environment defined in `platformio.ini`. The default is `esp32s3`.
 
+A "yes" under Bluetooth means [Bluetooth A2DP](../features/bluetooth.md) is compiled in. It
+is on every original-ESP32 environment and stays off until switched on in the web UI.
+
 ## Generic boards
 
 | Environment | Chip | Flash | Notes |
@@ -17,16 +20,12 @@ Every PlatformIO environment defined in `platformio.ini`. The default is `esp32s
 
 | Environment | Chip | DAC | Flash | Bluetooth |
 | --- | --- | --- | --- | :-: |
-| `squeezeamp` | ESP32 | TAS5756 | 8 MB | — |
-| `squeezeamp-bt` | ESP32 | TAS5756 | 8 MB | yes |
-| `squeezeamp-4m` | ESP32 | TAS5756 | 4 MB | — |
-| `esparagus-audio-brick` | ESP32 | TAS58xx | 8 MB | — |
-| `esparagus-audio-brick-bt` | ESP32 | TAS58xx | 8 MB | yes |
+| `squeezeamp` | ESP32 | TAS5756 | 8 MB | yes |
+| `esparagus-audio-brick` | ESP32 | TAS58xx | 8 MB | yes |
 | `esparagus-audio-brick-s3` | ESP32-S3 | TAS58xx | 8 MB | — |
 | `esparagus-audio-brick-dual-dac` | ESP32-S3 | 2× TAS58xx | 8 MB | — |
 | `esparagus-audio-brick-dual-uac` | ESP32-S3 | 2× TAS58xx | 8 MB | — |
-| `esparagus-louder` | ESP32 | TAS58xx | 8 MB | — |
-| `esparagus-louder-bt` | ESP32 | TAS58xx | 8 MB | yes |
+| `esparagus-louder` | ESP32 | TAS58xx | 8 MB | yes |
 | `esparagus-louder-s3` | ESP32-S3 | TAS58xx | 8 MB | — |
 | `smartamp` | ESP32 | — | 4 MB | yes |
 
@@ -45,38 +44,28 @@ The [HiFi](../boards/hifi-esp32.md), [Loud](../boards/loud-esp32.md),
 [Amped](../boards/amped-esp32.md) and [Louder](../boards/louder-esp32.md) families all
 come in an `-esp32` form with an Ethernet jack and an OLED header, and an `-esparagus`
 form without either. Bluetooth Classic exists only on the original ESP32, so no S3
-environment has a `-bt` variant.
+environment has Bluetooth.
 
 | Environment | Chip | DAC / amp | Flash | Bluetooth |
 | --- | --- | --- | --- | :-: |
-| `hifi-esp32` | ESP32 | PCM5100 | 8 MB | — |
-| `hifi-esp32-bt` | ESP32 | PCM5100 | 8 MB | yes |
-| `hifi-esp32-plus` | ESP32 | PCM5122 | 8 MB | — |
-| `hifi-esp32-plus-bt` | ESP32 | PCM5122 | 8 MB | yes |
-| `hifi-esparagus` | ESP32 | PCM5100 | 8 MB | — |
-| `hifi-esparagus-bt` | ESP32 | PCM5100 | 8 MB | yes |
+| `hifi-esp32` | ESP32 | PCM5100 | 8 MB | yes |
+| `hifi-esp32-plus` | ESP32 | PCM5122 | 8 MB | yes |
+| `hifi-esparagus` | ESP32 | PCM5100 | 8 MB | yes |
 | `hifi-esp32-s3` | ESP32-S3 | PCM5100 | 8 MB | — |
 | `hifi-esp32-s3-plus` | ESP32-S3 | PCM5122 | 8 MB | — |
 | `hifi-esparagus-s3` | ESP32-S3 | PCM5100 | 8 MB | — |
-| `loud-esp32` | ESP32 | MAX98357A | 8 MB | — |
-| `loud-esp32-bt` | ESP32 | MAX98357A | 8 MB | yes |
-| `loud-esparagus` | ESP32 | 2× MAX98357A | 8 MB | — |
-| `loud-esparagus-bt` | ESP32 | 2× MAX98357A | 8 MB | yes |
+| `loud-esp32` | ESP32 | MAX98357A | 8 MB | yes |
+| `loud-esparagus` | ESP32 | 2× MAX98357A | 8 MB | yes |
 | `loud-esp32-s3` | ESP32-S3 | 2× MAX98357A | 8 MB | — |
 | `esparagus-echo` | ESP32-S3 | 2× MAX98357A | 8 MB | — |
-| `amped-esp32` | ESP32 | PCM5100 + TPA31xx | 8 MB | — |
-| `amped-esp32-bt` | ESP32 | PCM5100 + TPA31xx | 8 MB | yes |
-| `amped-esp32-plus` | ESP32 | PCM5122 + TPA3118 | 8 MB | — |
-| `amped-esp32-plus-bt` | ESP32 | PCM5122 + TPA3118 | 8 MB | yes |
-| `amped-esparagus` | ESP32 | PCM5100 + TPA31xx | 8 MB | — |
-| `amped-esparagus-bt` | ESP32 | PCM5100 + TPA31xx | 8 MB | yes |
+| `amped-esp32` | ESP32 | PCM5100 + TPA31xx | 8 MB | yes |
+| `amped-esp32-plus` | ESP32 | PCM5122 + TPA3118 | 8 MB | yes |
+| `amped-esparagus` | ESP32 | PCM5100 + TPA31xx | 8 MB | yes |
 | `amped-esp32-s3` | ESP32-S3 | PCM5100 + TPA31xx | 8 MB | — |
 | `amped-esp32-s3-plus` | ESP32-S3 | PCM5122 + TPA3118 | 8 MB | — |
 | `amped-esparagus-plus-s3` | ESP32-S3 | PCM5122 + TPA3118 | 8 MB | — |
-| `louder-esp32` | ESP32 | TAS5805M | 8 MB | — |
-| `louder-esp32-bt` | ESP32 | TAS5805M | 8 MB | yes |
-| `louder-esp32-plus` | ESP32 | TAS5825M | 8 MB | — |
-| `louder-esp32-plus-bt` | ESP32 | TAS5825M | 8 MB | yes |
+| `louder-esp32` | ESP32 | TAS5805M | 8 MB | yes |
+| `louder-esp32-plus` | ESP32 | TAS5825M | 8 MB | yes |
 | `louder-esp32-s3` | ESP32-S3 | TAS5805M | 8 MB | — |
 | `louder-esp32-s3-mini` | ESP32-S3 | TAS5805M, bridged | 8 MB | — |
 | `louder-esp32-s3-mini-uac` | ESP32-S3 | TAS5805M, bridged | 8 MB | — |
@@ -114,24 +103,20 @@ idf.py -DSDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults
 CI builds a subset of environments and attaches them to each release. These are the ones
 available in the [browser installer](../getting-started/flashing.md):
 
-`esp32s3`, `waveshare-esp32s3`, `esp32s2`, `squeezeamp-bt`, `squeezeamp-4m`, `smartamp`,
-`esparagus-audio-brick-bt`, `esparagus-audio-brick-s3`, `esparagus-audio-brick-dual-dac`,
-`esparagus-audio-brick-dual-uac`, `esparagus-louder-bt`, `esparagus-louder-s3`,
-`esparagus-echo`, `hifi-esp32-bt`, `hifi-esp32-plus-bt`, `hifi-esparagus-bt`,
-`hifi-esp32-s3`, `hifi-esp32-s3-plus`, `hifi-esparagus-s3`, `loud-esp32-bt`,
-`loud-esparagus-bt`, `loud-esp32-s3`, `amped-esp32-bt`, `amped-esparagus-bt`,
-`amped-esp32-s3`, `amped-esp32-plus-bt`, `amped-esp32-s3-plus`, `louder-esp32-bt`,
-`louder-esp32-plus-bt`, `louder-esp32-s3`, `louder-esp32-s3-plus`, `louder-esp32-s3-pro`,
+`esp32s3`, `waveshare-esp32s3`, `esp32s2`, `esp32c5-xiao`, `squeezeamp`, `smartamp`,
+`esparagus-audio-brick`, `esparagus-audio-brick-s3`, `esparagus-audio-brick-dual-dac`,
+`esparagus-audio-brick-dual-uac`, `esparagus-louder`, `esparagus-louder-s3`,
+`esparagus-echo`, `hifi-esp32`, `hifi-esp32-plus`, `hifi-esparagus`,
+`hifi-esp32-s3`, `hifi-esp32-s3-plus`, `hifi-esparagus-s3`, `loud-esp32`,
+`loud-esparagus`, `loud-esp32-s3`, `amped-esp32`, `amped-esparagus`,
+`amped-esp32-s3`, `amped-esp32-plus`, `amped-esp32-s3-plus`, `louder-esp32`,
+`louder-esp32-plus`, `louder-esp32-s3`, `louder-esp32-s3-plus`, `louder-esp32-s3-pro`,
 `louder-esp32-s3-mini`.
 
 The list lives in `.github/workflows/targets.json`, and each entry needs a matching
 `docs/firmware/<name>.json` manifest for the installer to offer it.
 
-Everything else you build yourself. On an ESP32 board that can do Bluetooth the published
-binary always includes it, so there is no prebuilt `squeezeamp`, `esparagus-audio-brick`,
-`esparagus-louder`, `hifi-esp32`, `hifi-esp32-plus`, `loud-esp32`, `amped-esp32`,
-`amped-esp32-plus` or `louder-esp32` — build one of those yourself if you want the RAM
-and flash back. `amped-esparagus-plus-s3` has no prebuilt binary either.
+Everything else you build yourself, `amped-esparagus-plus-s3` included.
 
 The same list runs on every push to `staging` and publishes a rolling
 [beta](../getting-started/flashing.md#beta-builds) pre-release, so each of these boards
@@ -150,12 +135,14 @@ later files overriding earlier ones:
 
 ```ini
 board_build.cmake_extra_args =
-    "-DSDKCONFIG_DEFAULTS=config/sdkconfig.defaults;config/sdkconfig.defaults.squeezeamp;config/sdkconfig.defaults.bt"
+    "-DSDKCONFIG_DEFAULTS=config/sdkconfig.defaults;config/sdkconfig.defaults.squeezeamp"
 ```
 
-Here the common defaults come first, then the SqueezeAMP board configuration, then the
-Bluetooth overlay. Adding `config/sdkconfig.defaults.bt` to the end of any ESP32 board's chain is
-how Bluetooth gets enabled.
+Here the common defaults come first, then the SqueezeAMP board configuration. ESP-IDF also
+loads `<file>.<target>` straight after each file in the chain, so on every ESP32 build
+`config/sdkconfig.defaults.esp32` follows the common defaults without being named. That
+file compiles [Bluetooth A2DP](../features/bluetooth.md) in; it stays off until switched on
+in the web UI, and a board's own file can still override it.
 
 !!! warning "Delete the cached sdkconfig after changing defaults"
 

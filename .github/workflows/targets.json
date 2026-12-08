@@ -16,15 +16,11 @@
     "core": true
   },
   {
-    "name": "squeezeamp-bt",
+    "name": "squeezeamp",
     "core": true
   },
   {
-    "name": "squeezeamp-4m",
-    "core": true
-  },
-  {
-    "name": "esparagus-audio-brick-bt",
+    "name": "esparagus-audio-brick",
     "core": true
   },
   {
@@ -40,7 +36,7 @@
     "core": true
   },
   {
-    "name": "esparagus-louder-bt",
+    "name": "esparagus-louder",
     "core": false
   },
   {
@@ -52,15 +48,15 @@
     "core": false
   },
   {
-    "name": "hifi-esp32-bt",
+    "name": "hifi-esp32",
     "core": false
   },
   {
-    "name": "hifi-esp32-plus-bt",
+    "name": "hifi-esp32-plus",
     "core": false
   },
   {
-    "name": "hifi-esparagus-bt",
+    "name": "hifi-esparagus",
     "core": false
   },
   {
@@ -76,11 +72,11 @@
     "core": false
   },
   {
-    "name": "loud-esp32-bt",
+    "name": "loud-esp32",
     "core": false
   },
   {
-    "name": "loud-esparagus-bt",
+    "name": "loud-esparagus",
     "core": false
   },
   {
@@ -88,11 +84,11 @@
     "core": false
   },
   {
-    "name": "amped-esp32-bt",
+    "name": "amped-esp32",
     "core": false
   },
   {
-    "name": "amped-esparagus-bt",
+    "name": "amped-esparagus",
     "core": false
   },
   {
@@ -100,7 +96,7 @@
     "core": false
   },
   {
-    "name": "amped-esp32-plus-bt",
+    "name": "amped-esp32-plus",
     "core": false
   },
   {
@@ -108,11 +104,11 @@
     "core": false
   },
   {
-    "name": "louder-esp32-bt",
+    "name": "louder-esp32",
     "core": false
   },
   {
-    "name": "louder-esp32-plus-bt",
+    "name": "louder-esp32-plus",
     "core": false
   },
   {

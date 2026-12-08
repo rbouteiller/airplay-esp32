@@ -22,6 +22,12 @@
 <option value='1'>Legacy (v1)</option>
 </select></div>
 <p class='hint'>Some software only works with AirPlay v1. Apple devices still work in that mode, but without v2 features such as multi-speaker sync. The volume and track buttons on the speaker need v1. Takes effect after a restart.</p></div>
+<div class='form-group' id='bt-box' hidden><label for='bt-enable'>Bluetooth</label>
+<div class='row'><select id='bt-enable' onchange='saveBluetooth()'>
+<option value='0'>Disabled</option>
+<option value='1'>Enabled</option>
+</select></div>
+<p class='hint'>Lets a phone or computer pair with this speaker and play to it over Bluetooth. Pairing uses a fixed PIN. The speaker stops showing up on Bluetooth while an AirPlay or Sendspin session is active. Takes effect after a restart.</p></div>
 <div id='sendspin-box' hidden>
 <div class='form-group'><label for='sendspin-enable'>Sendspin</label>
 <div class='row'><select id='sendspin-enable' onchange='saveSendspin()'>
@@ -307,7 +313,7 @@ Shell.info().then(async function(i){
 }).catch(function(){});
 
 /* ---- playback ---- */
-var airplayV1=false,sendspinOn=false;
+var airplayV1=false,btOn=false,sendspinOn=false;
 
 async function saveName(){
   var inp=$('dev-name'),n=inp.value.trim(),b=$('name-btn');
@@ -325,6 +331,13 @@ async function saveAirplayMode(){
     if(!d.success)throw new Error(d.error);
     airplayV1=v1;Shell.tick(sel,true);Shell.refresh();}
   catch(e){sel.value=airplayV1?'1':'0';Shell.tick(sel,false,e.message);}
+}
+async function saveBluetooth(){
+  var sel=$('bt-enable'),en=sel.value==='1';
+  try{var d=await Shell.post('/api/bluetooth/mode',{enabled:en});
+    if(!d.success)throw new Error(d.error);
+    btOn=en;Shell.tick(sel,true);Shell.refresh();}
+  catch(e){sel.value=btOn?'1':'0';Shell.tick(sel,false,e.message);}
 }
 async function saveSendspin(){
   var sel=$('sendspin-enable'),en=sel.value==='1';
@@ -367,6 +380,10 @@ Shell.info().then(async function(i){
   try{var d=await Shell.get('/api/airplay/mode');
     airplayV1=!!d.v1;$('airplay-mode').value=d.v1?'1':'0';}
   catch(e){console.warn('Could not load the AirPlay mode',e);}
+  /* Only an ESP32 build has Bluetooth, and registers /api/bluetooth/mode. */
+  if(i.bt_supported){
+    $('bt-box').hidden=false;
+    btOn=!!i.bt_enabled;$('bt-enable').value=btOn?'1':'0';}
   /* Only a Sendspin build registers /api/sendspin/mode. */
   if(i.sendspin_supported){
     $('sendspin-box').hidden=false;showPairing(i);

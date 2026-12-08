@@ -1,8 +1,13 @@
-# Bluetooth A2DP Sink defaults (ESP32 Classic BT only)
-# Include this in sdkconfig for boards that support Classic Bluetooth.
-# These options are ignored on ESP32-S3/C3/etc which lack Classic BT.
+# ESP32 (original) defaults: Bluetooth A2DP sink, and the memory tuning it needs.
 #
-# To enable: Component config → Bluetooth → then these are set automatically.
+# Never named in a SDKCONFIG_DEFAULTS chain. ESP-IDF loads <file>.<target>
+# right after each defaults file it is given, so this one follows
+# config/sdkconfig.defaults on every ESP32 build, and a board's own file can
+# still override it.
+#
+# Bluetooth is compiled into every ESP32 build but only started when it is
+# switched on in the web UI (NVS "bt_en", off by default). Switched off, the
+# controller's and Bluedroid's static memory is handed to the heap at boot.
 
 CONFIG_BT_ENABLED=y
 CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY=y

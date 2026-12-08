@@ -19,6 +19,6 @@ CONFIG_I2S_DO_IO=27
 CONFIG_DAC_I2C_SDA=14
 CONFIG_DAC_I2C_SCL=26
 
-# Bluetooth PIN code (overrides sdkconfig.defaults.bt)
+# Bluetooth PIN code (overrides sdkconfig.defaults.esp32)
 CONFIG_BT_PIN_CODE="0000"
 
