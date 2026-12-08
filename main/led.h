@@ -15,6 +15,7 @@ typedef enum {
   LED_BLINK_MEDIUM, // 500ms on/off (paused)
   LED_BLINK_FAST,   // 250ms on/off
   LED_VU,           // Audio visualization
+  LED_BREATHE,      // Breathing cycle 3 seconds (paused)
 } led_mode_t;
 
 /**

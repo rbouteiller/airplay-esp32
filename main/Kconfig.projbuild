@@ -50,6 +50,8 @@ menu "Airplay ESP Configuration"
                     bool "Blink slow"
                 config LED_STATUS_PAUSED_BLINK_MEDIUM
                     bool "Blink medium"
+                config LED_STATUS_PAUSED_BREATHE
+                    bool "Breathing"
             endchoice
 
             choice LED_STATUS_ON_STANDBY

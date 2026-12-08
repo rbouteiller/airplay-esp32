@@ -30,6 +30,7 @@
 #endif
 
 static const char *TAG = "led";
+static float s_breathe_phase = 0.0f;
 
 // Module-level brightness (0–255), shared across all LED types.
 // Loaded from NVS in led_init(); updated by led_set_brightness().
@@ -56,6 +57,8 @@ static led_mode_t get_status_mode_paused(void) {
   return LED_STEADY;
 #elif defined(CONFIG_LED_STATUS_PAUSED_BLINK_SLOW)
   return LED_BLINK_SLOW;
+#elif defined(CONFIG_LED_STATUS_PAUSED_BREATHE)
+  return LED_BREATHE;
 #else
   return LED_BLINK_MEDIUM;
 #endif
@@ -117,8 +120,33 @@ static void status_led_set_duty(uint8_t duty) {
   ESP_LOGV(TAG, "Status LED duty set to %d", duty);
 }
 
+#define LED_BREATHE_PERIOD_MS 3000
+#define LED_BREATHE_UPDATE_MS 20
+
+static void status_led_breathe(void) {
+    s_breathe_phase += (float)LED_BREATHE_UPDATE_MS /
+                       (float)LED_BREATHE_PERIOD_MS;
+    if (s_breathe_phase >= 1.0f) {
+        s_breathe_phase -= 1.0f;
+    }
+    float brightness = (1.0f + cosf(s_breathe_phase * 2.0f * M_PI)) * 0.5f;
+    brightness *= brightness;
+    uint8_t duty = (uint8_t)(brightness * s_status_duty);
+    status_led_set_duty(duty);
+}
+
 static void status_timer_cb(TimerHandle_t xTimer) {
   (void)xTimer;
+  if (s_status_mode == LED_BREATHE) {
+    status_led_breathe();
+
+    xTimerChangePeriod(
+        s_status_timer,
+        pdMS_TO_TICKS(LED_BREATHE_UPDATE_MS),
+        10
+    );
+    return;
+  }
   s_status_on = !s_status_on;
   status_led_set_duty(s_status_on ? s_status_duty : 0);
   ESP_LOGD(TAG, "Status LED timer: mode=%d, state=%s", s_status_mode,
@@ -239,6 +267,24 @@ static void status_led_set_mode(led_mode_t mode) {
     ESP_LOGD(TAG, "Status LED: VU mode (initial OFF)");
     // Initialize to OFF, will be updated by led_audio_feed()
     status_led_set_duty(0);
+    break;
+  case LED_BREATHE:
+    ESP_LOGD(TAG, "Status LED: BREATHING");
+    if (!s_status_timer) {
+        ESP_LOGE(TAG, "Status LED timer not initialized!");
+        break;
+    }
+    s_breathe_phase = 0.0f;
+    // Start at full brightness
+    status_led_set_duty(s_status_duty);
+    BaseType_t breathe_ret = xTimerChangePeriod(
+        s_status_timer,
+        pdMS_TO_TICKS(LED_BREATHE_UPDATE_MS),
+        10
+    );
+    if (breathe_ret != pdPASS) {
+        ESP_LOGE(TAG, "Failed to start breathing animation");
+    }
     break;
   }
 }
