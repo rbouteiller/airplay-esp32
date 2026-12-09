@@ -1947,10 +1947,10 @@ static float tas57xx_map_volume_db(float volume_airplay_db) {
   }
 
   // Volume mapping (2:1 scaling):
-  // AirPlay 0 dB    -> DAC CONFIG_TAS57XX_MAX_VOLUME
+  // AirPlay 0 dB    -> DAC MAX, the board config's "dac.max_volume"
   // AirPlay -25 dB  -> DAC (MAX - 50)
   // AirPlay -30..-25 dB -> DAC mute(-103)..(MAX-50) (steep roll-off)
-  float max_db = (float)CONFIG_TAS57XX_MAX_VOLUME;
+  float max_db = (float)dac_hw()->max_volume_db;
   float db_level;
   if (volume_airplay_db >= -25.0f) {
     // 2:1 linear scaling: 25 dB AirPlay range -> 50 dB DAC range

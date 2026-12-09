@@ -64,6 +64,7 @@ typedef struct {
   uint8_t i2c_addr;              /**< 7-bit; 0 for the driver's default */
   bool force_pbtl;               /**< bridged in copper: never stereo */
   int8_t gain_unknown_supply_db; /**< analog gain until the supply is known */
+  int8_t max_volume_db;          /**< TAS57xx: DAC level of AirPlay 0 dB */
   dac_plain_delay_t plain_delay; /**< for a DAC with no driver figure */
   uint32_t plain_delay_q4;       /**< DAC_PLAIN_DELAY_CUSTOM */
 } dac_hw_t;
@@ -77,6 +78,7 @@ typedef struct {
    .i2c_addr = 0,                                 \
    .force_pbtl = false,                           \
    .gain_unknown_supply_db = -10,                 \
+   .max_volume_db = -5,                           \
    .plain_delay = DAC_PLAIN_DELAY_PCM510X_NORMAL, \
    .plain_delay_q4 = 0}
 

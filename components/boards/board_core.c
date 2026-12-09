@@ -109,6 +109,7 @@ static void set_dac_hw(const board_config_t *cfg) {
   hw.i2c_addr = cfg->dac.addr;
   hw.force_pbtl = cfg->dac.pbtl;
   hw.gain_unknown_supply_db = cfg->dac.gain_unknown_supply;
+  hw.max_volume_db = cfg->dac.max_volume;
   hw.plain_delay = (dac_plain_delay_t)cfg->dac.delay;
   hw.plain_delay_q4 = cfg->dac.delay_q4;
   dac_set_hw(&hw);

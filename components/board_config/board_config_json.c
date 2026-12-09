@@ -132,6 +132,7 @@ static const field_t k_fields[] = {
     INT("dac", "addr", dac.addr, 0, 0x7F),
     BOOL("dac", "pbtl", dac.pbtl),
     INT("dac", "gain_unknown_supply", dac.gain_unknown_supply, -16, 0),
+    INT("dac", "max_volume", dac.max_volume, -100, 0),
     ENUM("dac", "delay", dac.delay, k_delay_names),
     INT("dac", "delay_q4", dac.delay_q4, 0, 1L << 20),
 
@@ -282,6 +283,7 @@ void board_config_defaults(board_config_t *cfg) {
   }
   cfg->i2s.bits = 16;
   cfg->dac.gain_unknown_supply = -10;
+  cfg->dac.max_volume = -5;
   cfg->dac.delay = BOARD_DAC_DELAY_PCM510X_NORMAL;
   cfg->display.addr = 0x3C;
   cfg->led.status_invert = true; /* LEDs are wired active-low by default */

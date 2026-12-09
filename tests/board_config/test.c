@@ -108,6 +108,7 @@ static void test_defaults(void) {
   CHECK(c.i2s.bits == 16);
   CHECK(c.display.addr == 0x3C);
   CHECK(c.dac.delay == BOARD_DAC_DELAY_PCM510X_NORMAL);
+  CHECK(c.dac.max_volume == -5);
   /* An empty board has no I2S pins: not usable. */
   char err[128];
   CHECK(!valid(&c, err, sizeof(err)));
@@ -119,7 +120,8 @@ static void test_parse(void) {
   CHECK(apply(&c, "{\"id\":\"x\",\"name\":\"X\",\"chip\":\"esp32s3\","
                   "\"i2s\":{\"bck\":14,\"ws\":15,\"dout\":16},"
                   "\"dac\":{\"type\":\"tas58xx\",\"pdn\":[18,17],"
-                  "\"pbtl\":true,\"gain_unknown_supply\":-16},"
+                  "\"pbtl\":true,\"gain_unknown_supply\":-16,"
+                  "\"max_volume\":-12},"
                   "\"i2c\":{\"sda\":8,\"scl\":9},"
                   "\"display\":{\"driver\":\"sh1106\",\"bus\":\"spi\","
                   "\"cs\":47,\"dc\":38}}"));
@@ -130,6 +132,7 @@ static void test_parse(void) {
   CHECK(c.dac.pdn[0] == 18 && c.dac.pdn[1] == 17);
   CHECK(c.dac.pbtl);
   CHECK(c.dac.gain_unknown_supply == -16);
+  CHECK(c.dac.max_volume == -12);
   CHECK(c.display.driver == BOARD_DISPLAY_SH1106);
   CHECK(c.display.bus == BOARD_BUS_SPI);
 

@@ -119,6 +119,7 @@ typedef struct {
     uint8_t addr; /**< 7-bit I2C address; 0 for the driver's default */
     bool pbtl;    /**< amp bridged in copper (TAS58xx): never stereo */
     int8_t gain_unknown_supply; /**< TAS58xx analog gain (dB), supply unknown */
+    int8_t max_volume;          /**< TAS57xx dB at AirPlay full volume */
     board_dac_delay_t delay;    /**< plain DACs: datasheet group delay */
     uint32_t delay_q4;          /**< BOARD_DAC_DELAY_CUSTOM, 1/16 samples */
   } dac;

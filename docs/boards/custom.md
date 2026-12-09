@@ -55,7 +55,7 @@ DAC). This one describes an ESP32-S3 with a PCM5102A, two buttons and a status L
 | `i2s` | `bck`, `ws`, `dout`, `mclk`, `bits` (16 or 32), `gnd` and `vcc` (pins held low or high to power a DAC module) |
 | `spdif` | `dout` |
 | `i2c` | `sda`, `scl`, `recover` (clock out a stuck bus at boot) |
-| `dac` | `type` (`none`, `tas57xx`, `tas58xx`, `pcm51xx`, `es8311`, `es8388`), `addr`, `enable`, `pdn` (one or two pins), `mute`, `mute_active_high`, `fault`, `jack`, `pbtl`, `gain_unknown_supply`, `delay`, `delay_q4` |
+| `dac` | `type` (`none`, `tas57xx`, `tas58xx`, `pcm51xx`, `es8311`, `es8388`), `addr`, `enable`, `pdn` (one or two pins), `mute`, `mute_active_high`, `fault`, `jack`, `pbtl`, `gain_unknown_supply`, `max_volume`, `delay`, `delay_q4` |
 | `spi` | `clk`, `mosi`, `miso` (shared by Ethernet and an SPI display) |
 | `ethernet` | `type` (`none`, `w5500`), `cs`, `int`, `rst` |
 | `display` | `driver` (`none`, `ssd1306`, `sh1106`, `ssd1309`, `sh1107`, `st7789`), `bus` (`i2c`, `spi`), `width`, `height`, `gap_x`, `gap_y`, `flip`, `addr`, `sda`, `scl` (an OLED on its own bus), `cs`, `dc`, `rst`, `bl` |
@@ -67,7 +67,8 @@ A DAC with an I2C control port (`tas57xx`, `tas58xx`, `pcm51xx`, `es8311`, `es83
 the volume itself; with `type: none` the firmware scales the samples. `enable` on a plain
 DAC is driven high only while playing, as on the MAX98357A and TPA31xx boards. `fault` and
 `jack` are active-low inputs. With no `fault` pin a TAS58xx is polled instead. `pbtl` marks
-a TAS58xx bridged in copper as one mono output.
+a TAS58xx bridged in copper as one mono output. `max_volume` (−100 to 0 dB, default −5) is
+the level a TAS57xx plays AirPlay's full volume at; the volume curve hangs below it.
 
 With a plain I2S DAC other than a PCM5102A, set `dac.delay` to its filter's group delay
 (`cs434x`, `pcm510x-low-latency`, or `custom` with `delay_q4` in 1/16 samples), or
