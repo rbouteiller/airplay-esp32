@@ -821,6 +821,11 @@ static void tas57xx_load_hf(int i, bool multi) {
     f = fopen(path, "rb");
   }
 
+  /* Whether the file the load reads may be replaced by this wiring's default:
+   * only when it is missing, holds nothing a download could use, or holds a
+   * flow this wiring forbids. A read that fails for want of memory or on an
+   * I/O error says nothing about the file, so it is left for the next boot. */
+  bool replaceable = f == NULL;
   if (f) {
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
@@ -829,6 +834,7 @@ static void tas57xx_load_hf(int i, bool multi) {
     // truncated file would be read past the end of the buffer.
     if (size < 2) {
       ESP_LOGE(TAG, "HF file %s is empty or unreadable", path);
+      replaceable = true;
     } else {
       uint8_t *buf = malloc((size_t)size);
       if (buf && fread(buf, 1, (size_t)size, f) == (size_t)size) {
@@ -850,11 +856,13 @@ static void tas57xx_load_hf(int i, bool multi) {
       if (tas57xx_flow_allowed(d, d->flow)) {
         return;
       }
-      // Left on flash: wiring is a board fact, and the board may change back.
+      // The mains replaces it below with the default its wiring runs; its
+      // tuning is in that flow's .cfg, restored whenever it is selected again.
       ESP_LOGW(TAG,
                "%s is HybridFlow %d, which @0x%02X cannot run %s - ignoring it",
                path, d->flow, d->addr,
                tas57xx_is_bridged(d) ? "bridged (PBTL)" : "in stereo");
+      replaceable = true;
       free(d->hf_buf);
       d->hf_buf = NULL;
       d->hf_size = 0;
@@ -864,8 +872,8 @@ static void tas57xx_load_hf(int i, bool multi) {
   }
 
   // The mains with no flow it can run gets this wiring's default, written
-  // over whatever file it would have loaded.
-  if (i == 0 && tas57xx_install_default_flow(d, path)) {
+  // over the file it would have loaded.
+  if (i == 0 && replaceable && tas57xx_install_default_flow(d, path)) {
     return;
   }
 
