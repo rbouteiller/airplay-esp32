@@ -1124,11 +1124,20 @@ static esp_err_t tas57xx_reload_flow_locked(tas57xx_dev_t *d) {
   fseek(f, 0, SEEK_SET);
   uint8_t *buf = size >= 2 ? malloc((size_t)size) : NULL;
   esp_err_t err = ESP_OK;
-  if (buf && fread(buf, 1, (size_t)size, f) == (size_t)size) {
+  int flow = 0;
+  if (buf && fread(buf, 1, (size_t)size, f) == (size_t)size &&
+      !tas57xx_flow_allowed(d, flow = tas57xx_flow_kind(buf))) {
+    /* The same rule load_hf() applies at boot. Checked before the swap, so
+     * the flow that is running and its cache stay as they are. */
+    ESP_LOGW(TAG, "%s holds HybridFlow %d, which this %s amp cannot run",
+             d->hf_path, flow, tas57xx_is_bridged(d) ? "bridged" : "stereo");
+    free(buf);
+    err = ESP_ERR_NOT_SUPPORTED;
+  } else if (buf && flow != 0) {
     free(d->hf_buf);
     d->hf_buf = buf;
     d->hf_size = size;
-    d->flow = tas57xx_flow_kind(d->hf_buf);
+    d->flow = flow;
   } else {
     free(buf);
     err = ESP_FAIL;

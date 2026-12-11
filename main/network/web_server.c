@@ -2239,7 +2239,9 @@ static bool is_path_allowed(const char *path) {
 
 /* httpd_query_key_value() hands back the value as sent, so a browser's
  * encodeURIComponent() leaves "%2Fspiffs%2F..." where curl sends "/spiffs/".
- * Decoded in place, before the prefix and ".." checks see it. */
+ * Decoded in place, before the prefix and ".." checks see it. Only %XX: a
+ * '+' is a space in a form body, not in a path, and a file may be named
+ * with one. */
 static void url_decode(char *s) {
   char *out = s;
   for (const char *in = s; *in != '\0'; in++) {
@@ -2248,8 +2250,6 @@ static void url_decode(char *s) {
       char hex[3] = {in[1], in[2], '\0'};
       *out++ = (char)strtol(hex, NULL, 16);
       in += 2;
-    } else if (*in == '+') {
-      *out++ = ' ';
     } else {
       *out++ = *in;
     }

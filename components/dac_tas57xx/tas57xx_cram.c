@@ -288,7 +288,12 @@ static void design(const tas57xx_bq_t *bq, double fs, double b[3],
   double A = pow(10.0, gain_db / 40.0);
 
   const double half_power_db = 10.0 * log10(2.0);
-  if (bq->type == TAS57XX_BQ_LOW_SHELF && gain_db > half_power_db) {
+  /* Only at PurePath's own shelf Q, which is what the rule was derived and
+   * captured at (0.707 counts). At any other Q it would put the corner
+   * somewhere nothing has measured, so those keep the midpoint. */
+  const bool purepath_q = fabs(q - M_SQRT1_2) < 0.01;
+  if (bq->type == TAS57XX_BQ_LOW_SHELF && gain_db > half_power_db &&
+      purepath_q) {
     // A boosting bass shelf is entered at its half-power point, 3 dB under
     // the shelf, not at its midpoint. For the RBJ shelf at Q 1/sqrt(2),
     // |H(jx)|^2 = A^2 (A^2 + x^4) / (1 + A^2 x^4), so that point sits at

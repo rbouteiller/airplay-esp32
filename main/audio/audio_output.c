@@ -92,6 +92,11 @@ static TaskHandle_t playback_task_handle = NULL;
 static volatile int source_rate = 44100;
 static volatile bool resample_reinit_needed = false;
 static volatile audio_channel_mode_t channel_mode = AUDIO_CHANNEL_STEREO;
+/* A single bridged amplifier plays the left frame on both bridges, so stereo
+ * would drop the right channel: on one, stereo is played as the L+R sum. A
+ * saved or chosen stereo still reads back as stereo; left and right still
+ * pick one side. */
+static bool s_bridged_sum = false;
 
 /* What is queued ahead of the next write, read from the driver's own buffer
  * queue (audio_output_cursor.h).  The playback task hands the driver whole
@@ -318,6 +323,9 @@ static void apply_channel_mode(int16_t *buf, size_t frames) {
     return;
   }
   audio_channel_mode_t mode = channel_mode;
+  if (mode == AUDIO_CHANNEL_STEREO && s_bridged_sum) {
+    mode = AUDIO_CHANNEL_MONO;
+  }
   if (mode == AUDIO_CHANNEL_STEREO) {
     return;
   }
@@ -502,6 +510,7 @@ esp_err_t audio_output_init(void) {
   if (board->dac.pbtl) {
     channel_mode = AUDIO_CHANNEL_MONO;
   }
+  s_bridged_sum = board->dac.pbtl;
 
   uint8_t saved_mode;
   if (settings_get_channel_mode(&saved_mode) == ESP_OK &&
@@ -510,6 +519,9 @@ esp_err_t audio_output_init(void) {
     ESP_LOGI(TAG, "Loaded channel mode: %d", saved_mode);
   }
 
+  if (audio_output_channel_mode_locked()) {
+    s_bridged_sum = false; // the amps' wiring fixes the routing
+  }
   if (channel_mode != AUDIO_CHANNEL_STEREO &&
       audio_output_channel_mode_locked()) {
     ESP_LOGI(TAG, "Dual DAC output: ignoring saved channel mode");

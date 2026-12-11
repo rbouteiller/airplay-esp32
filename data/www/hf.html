@@ -1160,7 +1160,8 @@ function designBq(b,fs){
   var A=Math.pow(10,gdb/40);
   /* A boosting bass shelf is entered at its half-power point, not its
      midpoint. Mirrors design() in tas57xx_cram.c. */
-  if(b.type===T_LOSHELF&&gdb>10*Math.log10(2)){
+  /* Only at PurePath's own Q (0.707 counts), the one it was captured at. */
+  if(b.type===T_LOSHELF&&gdb>10*Math.log10(2)&&Math.abs(q-Math.SQRT1_2)<0.01){
     var g2=Math.pow(10,gdb/10);
     f0=Math.min(f0*Math.pow((g2-2)/Math.sqrt(g2),0.25),fs*0.49);
     w=2*Math.PI*f0/fs;cw=Math.cos(w);sw=Math.sin(w);
