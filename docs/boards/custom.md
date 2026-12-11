@@ -67,7 +67,11 @@ A DAC with an I2C control port (`tas57xx`, `tas58xx`, `pcm51xx`, `es8311`, `es83
 the volume itself; with `type: none` the firmware scales the samples. `enable` on a plain
 DAC is driven high only while playing, as on the MAX98357A and TPA31xx boards. `fault` and
 `jack` are active-low inputs. With no `fault` pin a TAS58xx is polled instead. `pbtl` marks
-a TAS58xx bridged in copper as one mono output. `max_volume` (−100 to 0 dB, default −5) is
+the primary TAS57xx or TAS58xx bridged in copper as one mono output. A TAS57xx has no
+PBTL register, so the firmware feeds both of its bridges the left channel (P0-R42), gives
+them one volume and one analog gain, and runs it on the mono HybridFlow 4, which sums left
+and right in the DSP and leaves the I2S feed stereo for any other amplifier (see
+[HybridFlow](../features/hybridflow.md)). `max_volume` (−100 to 0 dB, default −5) is
 the level a TAS57xx plays AirPlay's full volume at; the volume curve hangs below it.
 
 With a plain I2S DAC other than a PCM5102A, set `dac.delay` to its filter's group delay

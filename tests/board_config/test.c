@@ -259,6 +259,13 @@ static void test_validate(void) {
   c = base_board();
   c.dac.pbtl = true;
   expect_invalid(&c, "pbtl");
+  /* Both TI amplifier families can be bridged in copper. */
+  c.i2c.sda = 8;
+  c.i2c.scl = 9;
+  c.dac.type = BOARD_DAC_TAS57XX;
+  CHECK(valid(&c, err, sizeof(err)));
+  c.dac.type = BOARD_DAC_TAS58XX;
+  CHECK(valid(&c, err, sizeof(err)));
 
   c = base_board();
   c.eth.type = BOARD_ETH_W5500;

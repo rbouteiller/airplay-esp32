@@ -6,6 +6,7 @@
 #include "dac.h"
 #include "tas57xx_hf1.h"
 #include "tas57xx_hf3.h"
+#include "tas57xx_hf4.h"
 
 /**
  * TAS57xx DAC driver ops — register with dac_register() before calling
@@ -62,6 +63,18 @@ bool dac_tas57xx_get_channel_mute(int ch);
  * it can run a HybridFlow, whether or not one is loaded right now.
  */
 bool dac_tas57xx_has_minidsp(void);
+
+/** True when the primary amp is bridged (PBTL, board config dac.pbtl): it
+ *  runs the ROM program with both bridges on one channel, takes no
+ *  HybridFlow, and ignores the per-channel trims and mutes. */
+bool dac_tas57xx_is_bridged(void);
+
+/**
+ * True while a bridged mains runs HybridFlow 4, which sums left and right in
+ * its own input mixer. The output then leaves the I2S feed stereo, for any
+ * other amplifier on it, and offers no channel choice.
+ */
+bool dac_tas57xx_mixes_to_mono(void);
 
 /** Which input channel a bi-amp hybrid flow's mixer feeds both ways from. */
 typedef enum {
@@ -132,23 +145,27 @@ esp_err_t dac_tas57xx_hf1_revert(void);
 /** The rate the base flows are chosen for. */
 uint32_t dac_tas57xx_flow_sample_rate(void);
 
-/** 1 or 3 for the flow currently loaded, 0 when there is none. */
+/** 1, 3 or 4 for the flow currently loaded, 0 when there is none. */
 int dac_tas57xx_active_flow(void);
 
-/** True when a base flow for this type exists in SPIFFS at the current rate. */
+/** True when a base flow for this type exists in SPIFFS at the current rate
+ *  and the mains amp may run it: HF1 or HF3 in stereo, HF4 when bridged. */
 bool dac_tas57xx_flow_base_available(int flow);
 
 /**
- * Install the base flow for `flow` (1 or 3) and re-download it, then re-apply
- * that flow's saved tuning if there is one. Bi-amp and stereo drive the two
- * amplifier outputs completely differently, so callers must confirm the
- * speaker is wired for it first.
+ * Install the base flow for `flow` (1 or 3, or 4 on a bridged amp) and
+ * re-download it, then re-apply that flow's saved tuning if there is one.
+ * Bi-amp and stereo drive the two amplifier outputs completely differently,
+ * so callers must confirm the speaker is wired for it first. A flow the amp
+ * may not run (see dac_tas57xx_flow_base_available) is ESP_ERR_NOT_SUPPORTED.
  *
  * Flow 0 removes the working flow instead, leaving the part on its ROM stereo
  * program. That is the only setting a TAS57xx without a usable HybridFlow can
  * run, and it discards nothing but the flow file - the saved tunings stay. A
  * marker file keeps it off across reboots; without a flow or that marker the
- * part boots on HF1.
+ * part boots on HF1. A bridged amp cannot be switched off
+ * (ESP_ERR_NOT_SUPPORTED): it always boots on HF4 where there is a base, since
+ * HF4's mix is what keeps the I2S feed stereo for every other amplifier.
  */
 esp_err_t dac_tas57xx_select_flow(int flow);
 
@@ -166,3 +183,18 @@ esp_err_t dac_tas57xx_hf3_commit(void);
 
 /** Reload the committed bi-amp flow, dropping any uncommitted tuning. */
 esp_err_t dac_tas57xx_hf3_revert(void);
+
+/** True when the mono flow (HF4) is loaded and its EQ can be edited. */
+bool dac_tas57xx_hf4_available(void);
+
+/** Read the current HF4 tuning: the pre- and post-DBE biquads. */
+esp_err_t dac_tas57xx_hf4_get(tas57xx_hf4_config_t *cfg);
+
+/** Audition an HF4 tuning on the running DSP without persisting it. */
+esp_err_t dac_tas57xx_hf4_set(const tas57xx_hf4_config_t *cfg);
+
+/** Bake the current HF4 tuning into the flow image and write it to SPIFFS. */
+esp_err_t dac_tas57xx_hf4_commit(void);
+
+/** Reload the committed mono flow, dropping any uncommitted tuning. */
+esp_err_t dac_tas57xx_hf4_revert(void);

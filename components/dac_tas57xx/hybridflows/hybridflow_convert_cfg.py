@@ -6,6 +6,12 @@ with no padding. The stream is terminated by 0xFF, 0xFF.
 Usage:
   python3 convert_cfg.py tt_hf1.cfg           # C header to stdout
   python3 convert_cfg.py --bin tt_hf1.cfg      # raw .bin file
+  python3 convert_cfg.py --bin --addr 9a --i2s-16bit hf4.cfg
+
+--addr picks the device the capture wrote to (8-bit, default 98). PurePath
+captures come from TI's EVM, whose I2S is 24-bit; --i2s-16bit rewrites every
+P0-R40 write to a 16-bit word, as this firmware's I2S is. The shipped
+data/hf/base-hf*.bin bases are built with it.
 """
 
 import sys
@@ -225,12 +231,18 @@ def convert(cfg_path, dev='98'):
     return '\n'.join(out)
 
 
-def convert_bin(cfg_path, dev='98'):
+# P0-R40 (I2S config) bits [1:0] are the word length: 00 is 16-bit.
+I2S_CONFIG_REG = 0x28
+I2S_WORD_LENGTH_MASK = 0x03
+
+
+def convert_bin(cfg_path, dev='98', i2s_16bit=False):
     """Convert a .cfg file to a raw binary packed byte stream."""
     with open(cfg_path) as f:
         lines = f.readlines()
 
     data = bytearray()
+    page = 0
     for line in lines:
         stripped = line.strip()
         if not stripped or stripped.startswith('#'):
@@ -241,6 +253,11 @@ def convert_bin(cfg_path, dev='98'):
                 continue
             reg = int(parts[2], 16)
             data_bytes = [int(b, 16) for b in parts[3:]]
+            if reg == 0x00 and len(data_bytes) == 1:
+                page = data_bytes[0]
+            elif (i2s_16bit and page == 0x00 and reg == I2S_CONFIG_REG
+                  and len(data_bytes) == 1):
+                data_bytes[0] &= ~I2S_WORD_LENGTH_MASK & 0xFF
             data.append(reg)
             data.append(len(data_bytes))
             data.extend(data_bytes)
@@ -257,16 +274,17 @@ if __name__ == '__main__':
 
     args = sys.argv[1:]
     bin_mode = '--bin' in args
+    i2s_16bit = '--i2s-16bit' in args
     dev = '98'
     if '--addr' in args:
         i = args.index('--addr')
         dev = args[i + 1].lower()
         del args[i:i + 2]
-    cfg_file = [a for a in args if a != '--bin'][0]
+    cfg_file = [a for a in args if a not in ('--bin', '--i2s-16bit')][0]
 
     if bin_mode:
         out_path = cfg_file.rsplit('.', 1)[0] + '.bin'
-        data = convert_bin(cfg_file, dev)
+        data = convert_bin(cfg_file, dev, i2s_16bit)
         with open(out_path, 'wb') as f:
             f.write(data)
         print(f"Wrote {len(data)} bytes to {out_path}", file=sys.stderr)

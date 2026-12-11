@@ -61,8 +61,9 @@ typedef enum {
  * of Q. Variable Q is zero so that a section built without naming a subtype
  * keeps using the Q it was given.
  *
- * Butterworth and Linkwitz-Riley are confirmed against PurePath Console
- * captures; Bessel and Chebyshev are the textbook values and are unverified.
+ * Butterworth, Bessel, Linkwitz-Riley and the Chebyshev high-pass are
+ * confirmed against PurePath Console captures; the Chebyshev low-pass is the
+ * same construction mirrored, and has not been captured.
  */
 typedef enum {
   TAS57XX_BQ_SUB_VARIABLE_Q_2 = 0,

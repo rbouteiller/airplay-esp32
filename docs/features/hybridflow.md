@@ -9,6 +9,28 @@ The tuning page is at `http://<device-ip>/hf`, or **HybridFlow Tuning** on the s
 page. It appears whenever the board config's DAC is a TAS57xx with a miniDSP, whether a
 flow is running or switched off.
 
+!!! note "A bridged (PBTL) amplifier always runs HybridFlow 4"
+
+    With `dac.pbtl` set in the board config, the primary TAS57xx is wired as one mono
+    output and always runs **HybridFlow 4**, TI's mono flow, shown on the tuning page as
+    **Mono (bridged) EQ**. HF1 and HF3 are stereo flows, and paralleled bridges fed two
+    different signals fight each other. HF4 sums left and right in its own input mixer, so
+    the I2S feed stays full stereo for any other amplifier on it, such as a stereo pair
+    alongside a bridged sub. At boot a bridged amp with no HF4 on flash (a fresh SPIFFS
+    image, or a stereo flow left from before it was bridged) gets a copy of
+    `base-hf4-<rate>.bin` with its saved tuning restored, and it cannot be switched off.
+    Only with no HF4 base at all does it fall back to the ROM program, which plays the
+    left channel on both bridges, so the output then sums the two in software. A stereo
+    amp is never offered HF4. The page edits its two biquad
+    chains: three sections ahead of the dynamic bass (the band limits) and five after it
+    (driver and room correction), with the same Apply, Commit and Revert as the other
+    flows. The bass enhancers, compander and smooth clipper are not mapped yet and keep
+    what the base carries. The shipped bases are set up for a subwoofer: a 20 Hz
+    Chebyshev high-pass and a 150 Hz Linkwitz-Riley low-pass ahead of the DBE.
+
+    Flows are recognised by their program, not their coefficients: the boot log names an
+    unrecognised one with its CRC.
+
 ## Hardware requirement
 
 !!! warning "You need a TAS57xx that has a miniDSP"
@@ -90,18 +112,25 @@ coefficient RAM differently.
 
 ## Base flows and sample rates
 
-The flow images live in SPIFFS under `/spiffs/hf/`. The repository tracks four pristine
+The flow images live in SPIFFS under `/spiffs/hf/`. The repository tracks six pristine
 base images:
 
 ```
 base-hf1-44100.bin   base-hf1-48000.bin
 base-hf3-44100.bin   base-hf3-48000.bin
+base-hf4-44100.bin   base-hf4-48000.bin
 ```
 
 Coefficients are designed for one sample rate, so each flow has a 44.1 kHz and a 48 kHz
 twin. The driver picks the one matching the running output rate and swaps to the other if
 the rate changes, replaying the saved tuning onto it. The bases are copied to the working
 flow rather than played from directly, so a commit can never scribble on them.
+
+They arrive with the SPIFFS image. A board whose SPIFFS predates a base (firmware updated
+over the air leaves SPIFFS alone) can take one from the tuning page instead: when a flow
+the amplifier may run has no base for the current rate, the **Speaker configuration**
+card offers an upload, saved under the right name. The flow's program is checked when you
+switch to it, so a file for the wrong flow is refused rather than run.
 
 Selecting a flow rewrites the working flow and re-downloads it:
 
@@ -139,6 +168,7 @@ is a gain inside the flow, so it belongs to the tuning and only Commit persists 
 | `/spiffs/hf/tas57xx_fw.off` | Present while the flow is switched off; stops the HF1 default |
 | `/spiffs/hf/hf1.cfg` | Committed HF1 tuning |
 | `/spiffs/hf/hf3.cfg` | Committed HF3 tuning |
+| `/spiffs/hf/hf4.cfg` | Committed HF4 (mono) EQ |
 
 A `.cfg` records the parameters the flow image cannot — filter shapes, band types — so the
 page can show a peaking filter as a peaking filter rather than as six raw coefficients. It

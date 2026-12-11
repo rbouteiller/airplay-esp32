@@ -156,6 +156,21 @@ static double subtype_freq_scale(tas57xx_bq_subtype_t subtype) {
 }
 
 /**
+ * Passband gain of an alignment. An even-order Chebyshev peaks at 0 dB and
+ * settles a ripple below it, so PurePath Console scales the numerator by
+ * -0.5 dB. Confirmed bit-exact against a 20 Hz high-pass captured from
+ * HybridFlow 4 at 44.1 and 48 kHz; the low-pass is the same construction.
+ */
+static double subtype_gain(tas57xx_bq_subtype_t subtype) {
+  switch (subtype) {
+  case TAS57XX_BQ_SUB_CHEBYSHEV_2:
+    return 0.9440609; // 10^(-0.5/20)
+  default:
+    return 1.0;
+  }
+}
+
+/**
  * Bandwidth parameter of a peaking section, in PurePath Console's convention.
  *
  * It measures Q between the points 3 dB back from the peak rather than at the
@@ -272,6 +287,30 @@ static void design(const tas57xx_bq_t *bq, double fs, double b[3],
   }
   double A = pow(10.0, gain_db / 40.0);
 
+  const double half_power_db = 10.0 * log10(2.0);
+  /* Only at PurePath's own shelf Q, which is what the rule was derived and
+   * captured at (0.707 counts). At any other Q it would put the corner
+   * somewhere nothing has measured, so those keep the midpoint. */
+  const bool purepath_q = fabs(q - M_SQRT1_2) < 0.01;
+  if (bq->type == TAS57XX_BQ_LOW_SHELF && gain_db > half_power_db &&
+      purepath_q) {
+    // A boosting bass shelf is entered at its half-power point, 3 dB under
+    // the shelf, not at its midpoint. For the RBJ shelf at Q 1/sqrt(2),
+    // |H(jx)|^2 = A^2 (A^2 + x^4) / (1 + A^2 x^4), so that point sits at
+    // x^4 = A^2 / (A^4 - 2) of the centre. Within 5 LSB of a +11.8 dB,
+    // 104.5 Hz capture at 44.1 and 48 kHz (PurePath solves for the point
+    // numerically). Cuts, and the treble shelf, have not been captured
+    // boosting, so they keep the midpoint.
+    const double g2 = pow(10.0, gain_db / 10.0); // A^4
+    f0 *= pow((g2 - 2.0) / sqrt(g2), 0.25);
+    if (f0 > fs * 0.49) {
+      f0 = fs * 0.49;
+    }
+    w = 2.0 * M_PI * f0 / fs;
+    cw = cos(w);
+    sw = sin(w);
+  }
+
   double alpha;
   switch (bq->type) {
   case TAS57XX_BQ_PEAKING:
@@ -369,6 +408,12 @@ static void design(const tas57xx_bq_t *bq, double fs, double b[3],
   case TAS57XX_BQ_BYPASS:
   default:
     break;
+  }
+  if (is_pass) {
+    const double g = subtype_gain(bq->subtype);
+    for (int i = 0; i < 3; i++) {
+      b[i] *= g;
+    }
   }
 }
 

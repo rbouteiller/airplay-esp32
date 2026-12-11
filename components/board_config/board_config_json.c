@@ -650,8 +650,9 @@ bool board_config_validate(const board_config_t *cfg, uint64_t usable,
             "i2c.sda and i2c.scl go together")) {
     return false;
   }
-  if (!want(!cfg->dac.pbtl || cfg->dac.type == BOARD_DAC_TAS58XX, err, err_len,
-            "dac.pbtl applies to a TAS58xx only")) {
+  if (!want(!cfg->dac.pbtl || cfg->dac.type == BOARD_DAC_TAS58XX ||
+                cfg->dac.type == BOARD_DAC_TAS57XX,
+            err, err_len, "dac.pbtl applies to a TAS57xx or TAS58xx only")) {
     return false;
   }
   if (cfg->eth.type == BOARD_ETH_W5500 &&
