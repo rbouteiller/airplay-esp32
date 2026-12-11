@@ -92,10 +92,11 @@ static TaskHandle_t playback_task_handle = NULL;
 static volatile int source_rate = 44100;
 static volatile bool resample_reinit_needed = false;
 static volatile audio_channel_mode_t channel_mode = AUDIO_CHANNEL_STEREO;
-/* A single bridged amplifier plays the left frame on both bridges, so stereo
- * would drop the right channel: on one, stereo is played as the L+R sum. A
- * saved or chosen stereo still reads back as stereo; left and right still
- * pick one side. */
+/* A bridged amplifier plays the left frame on both bridges, so stereo would
+ * drop the right channel: stereo is played as the L+R sum. A saved or chosen
+ * stereo still reads back as stereo; left and right still pick one side. Not
+ * while the DSP mixes (apply_channel_mode() stands aside then), which on a
+ * TAS57xx is HybridFlow 4: the fallback for a board with no HF4 base. */
 static bool s_bridged_sum = false;
 
 /* What is queued ahead of the next write, read from the driver's own buffer
@@ -152,8 +153,10 @@ static esp_err_t channel_enable(void) {
  * selection instead, and the software downmix has to stand aside. */
 bool audio_output_channel_mode_in_dsp(void) {
 #ifdef CONFIG_DAC_TAS57XX
+  /* A bridged amp on HybridFlow 4 sums the two in its own mixer, so the feed
+   * stays stereo for whatever else is on it. */
   if (dac_is(BOARD_DAC_TAS57XX)) {
-    return dac_tas57xx_has_input_mix();
+    return dac_tas57xx_has_input_mix() || dac_tas57xx_mixes_to_mono();
   }
 #endif
   return false;
@@ -519,8 +522,11 @@ esp_err_t audio_output_init(void) {
     ESP_LOGI(TAG, "Loaded channel mode: %d", saved_mode);
   }
 
-  if (audio_output_channel_mode_locked()) {
-    s_bridged_sum = false; // the amps' wiring fixes the routing
+  /* Two TAS58xx amps' wiring fixes the routing. A bridged TAS57xx that is
+   * not mixing in its DSP (no HybridFlow 4 base) still plays the left frame
+   * alone, second amp or not, so it keeps the sum: a sub is mono anyway. */
+  if (audio_output_channel_mode_locked() && !dac_is(BOARD_DAC_TAS57XX)) {
+    s_bridged_sum = false;
   }
   if (channel_mode != AUDIO_CHANNEL_STEREO &&
       audio_output_channel_mode_locked()) {
@@ -904,6 +910,10 @@ bool audio_output_channel_mode_locked(void) {
 #endif
 #ifdef CONFIG_DAC_TAS57XX
   if (dac_is(BOARD_DAC_TAS57XX) && dac_tas57xx_get_device_count() > 1) {
+    return true;
+  }
+  /* HybridFlow 4's mix is fixed at L+R: there is nothing left to choose. */
+  if (dac_is(BOARD_DAC_TAS57XX) && dac_tas57xx_mixes_to_mono()) {
     return true;
   }
 #endif

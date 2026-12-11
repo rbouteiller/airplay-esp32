@@ -9,15 +9,19 @@ The tuning page is at `http://<device-ip>/hf`, or **HybridFlow Tuning** on the s
 page. It appears whenever the board config's DAC is a TAS57xx with a miniDSP, whether a
 flow is running or switched off.
 
-!!! note "A bridged (PBTL) amplifier runs only HybridFlow 4"
+!!! note "A bridged (PBTL) amplifier always runs HybridFlow 4"
 
     With `dac.pbtl` set in the board config, the primary TAS57xx is wired as one mono
-    output. HF1 and HF3 are stereo flows, and paralleled bridges fed two different signals
-    fight each other, so a bridged amp is never seeded with HF1 and ignores any stereo
-    flow on flash. It runs either its built-in program (both bridges on the left channel,
-    with the output downmixed to (L+R)/2) or **HybridFlow 4**, TI's mono flow, which is
-    offered on the tuning page as **Mono (bridged) EQ** when `base-hf4-<rate>.bin` exists
-    for the output rate. A stereo amp is never offered HF4. The page edits its two biquad
+    output and always runs **HybridFlow 4**, TI's mono flow, shown on the tuning page as
+    **Mono (bridged) EQ**. HF1 and HF3 are stereo flows, and paralleled bridges fed two
+    different signals fight each other. HF4 sums left and right in its own input mixer, so
+    the I2S feed stays full stereo for any other amplifier on it, such as a stereo pair
+    alongside a bridged sub. At boot a bridged amp with no HF4 on flash (a fresh SPIFFS
+    image, or a stereo flow left from before it was bridged) gets a copy of
+    `base-hf4-<rate>.bin` with its saved tuning restored, and it cannot be switched off.
+    Only with no HF4 base at all does it fall back to the ROM program, which plays the
+    left channel on both bridges, so the output then sums the two in software. A stereo
+    amp is never offered HF4. The page edits its two biquad
     chains: three sections ahead of the dynamic bass (the band limits) and five after it
     (driver and room correction), with the same Apply, Commit and Revert as the other
     flows. The bass enhancers, compander and smooth clipper are not mapped yet and keep

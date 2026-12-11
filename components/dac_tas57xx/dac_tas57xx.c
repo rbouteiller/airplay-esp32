@@ -793,7 +793,7 @@ static void tas57xx_program_device(tas57xx_dev_t *d) {
   tas57xx_write_data_path(d, true);
 }
 
-static void tas57xx_seed_default_flow(void);
+static bool tas57xx_install_default_flow(tas57xx_dev_t *d, const char *path);
 
 // Load a hybrid-flow for device index i and program it.
 //   single device   -> /spiffs/hf/tas57xx_fw.bin   (legacy name)
@@ -807,11 +807,6 @@ static void tas57xx_load_hf(int i, bool multi) {
   if (d->addr == TAS578x) {
     return;
   }
-  // HF1 is a stereo flow, so a bridged amp is never seeded with it.
-  if (i == 0 && !tas57xx_is_bridged(d)) {
-    tas57xx_seed_default_flow();
-  }
-
   char path[48];
   if (multi) {
     snprintf(path, sizeof(path), "/spiffs/hf/tas57xx_fw%d.bin", i);
@@ -868,6 +863,12 @@ static void tas57xx_load_hf(int i, bool multi) {
     }
   }
 
+  // The mains with no flow it can run gets this wiring's default, written
+  // over whatever file it would have loaded.
+  if (i == 0 && tas57xx_install_default_flow(d, path)) {
+    return;
+  }
+
   // No hybrid-flow present. The device runs in its normal (safe) BTL stereo
   // configuration. A sub with no HF has no low-pass/mono routing, so it plays
   // full-range — provide a mono low-pass flow as tas57xx_fw<i>.bin.
@@ -884,8 +885,10 @@ static void tas57xx_load_hf(int i, bool multi) {
              "a sub is fitted",
              path, d->addr);
   } else if (tas57xx_is_bridged(d)) {
-    ESP_LOGI(TAG, "No mono HF at %s — bridged @0x%02X runs the ROM program",
-             path, d->addr);
+    ESP_LOGW(TAG,
+             "No HybridFlow 4 base — bridged @0x%02X runs the ROM program on "
+             "the left channel, so the output sums the two in software",
+             d->addr);
   } else {
     ESP_LOGI(TAG, "No HF at %s — @0x%02X runs the built-in stereo flow", path,
              d->addr);
@@ -1618,31 +1621,53 @@ static bool tas57xx_file_exists(const char *path) {
   return true;
 }
 
-/* A part with a miniDSP starts on HybridFlow 1. With no working flow on flash
- * (a fresh SPIFFS image) and the flow not switched off, the mains amp gets a
- * copy of the HF1 base for the rate the output starts at; a later rate change
- * swaps it for its twin as for any selected flow. Runs before the flow is
- * loaded, so the normal load path picks the copy up. */
-static void tas57xx_seed_default_flow(void) {
-  if (tas57xx_file_exists(HF_WORK_PATH) ||
-      tas57xx_file_exists("/spiffs/hf/tas57xx_fw0.bin") ||
-      tas57xx_file_exists(HF_OFF_PATH)) {
-    return;
+static esp_err_t tas57xx_select_flow_locked(int flow, const uint8_t *base,
+                                            size_t size, bool keep_tuning);
+
+/* The mains always runs a flow its wiring allows, where there is a base for
+ * one. Bridged, that is HybridFlow 4, without exception: its input mixer sums
+ * left and right, which is what lets the I2S feed stay stereo for any other
+ * amplifier on it, and the ROM program would play the left channel alone.
+ * Stereo, it is HybridFlow 1 unless the flow was switched off. Called at boot
+ * once the load has settled that nothing usable is on flash: a fresh SPIFFS
+ * image, or a board rebridged (or unbridged) since the flow was chosen. The
+ * base goes over `path`, the file the load reads, and the flow's saved tuning
+ * is restored onto it as a selection would. */
+static bool tas57xx_install_default_flow(tas57xx_dev_t *d, const char *path) {
+  const bool bridged = tas57xx_is_bridged(d);
+  if (d->hf_buf != NULL || (!bridged && tas57xx_file_exists(HF_OFF_PATH))) {
+    return false;
   }
-  char path[64];
-  tas57xx_base_path(1, path, sizeof(path));
+  const int flow = bridged ? 4 : 1;
+  char base_path[64];
+  tas57xx_base_path(flow, base_path, sizeof(base_path));
   long size = 0;
-  uint8_t *base = tas57xx_read_file(path, &size);
+  uint8_t *base = tas57xx_read_file(base_path, &size);
   if (base == NULL) {
-    ESP_LOGW(TAG, "No HybridFlow 1 base at %s", path);
-    return;
+    ESP_LOGW(TAG, "No HybridFlow %d base at %s", flow, base_path);
+    return false;
   }
-  if (tas57xx_flow_kind(base) != 1) {
-    ESP_LOGE(TAG, "%s is not a HybridFlow 1 image", path);
-  } else if (tas57xx_write_atomic(HF_WORK_PATH, base, (size_t)size) == ESP_OK) {
-    ESP_LOGI(TAG, "No flow on flash - starting on HybridFlow 1 from %s", path);
+  esp_err_t err = ESP_ERR_INVALID_VERSION;
+  if (tas57xx_flow_kind(base) != flow) {
+    ESP_LOGE(TAG, "%s is not a HybridFlow %d image", base_path, flow);
+  } else {
+    snprintf(d->hf_path, sizeof(d->hf_path), "%s", path);
+    err = tas57xx_select_flow_locked(flow, base, (size_t)size, false);
   }
   free(base);
+  if (err != ESP_OK) {
+    d->hf_path[0] = '\0';
+    return false;
+  }
+  ESP_LOGI(TAG, "%s amp starts on HybridFlow %d from %s",
+           bridged ? "Bridged" : "Stereo", flow, base_path);
+  return true;
+}
+
+bool dac_tas57xx_mixes_to_mono(void) {
+  // Settled at init and on a flow change; read unlocked like has_input_mix.
+  return s_dev_count > 0 && tas57xx_is_bridged(&s_devs[0]) &&
+         s_devs[0].hf_buf != NULL && s_devs[0].flow == 4;
 }
 
 bool dac_tas57xx_flow_base_available(int flow) {
@@ -1870,6 +1895,11 @@ esp_err_t dac_tas57xx_select_flow(int flow) {
   }
 
   if (flow == 0) {
+    // A bridged amp keeps HybridFlow 4: its mix is what the stereo feed
+    // relies on, and the ROM program would drop the right channel.
+    if (dac_tas57xx_is_bridged()) {
+      return ESP_ERR_NOT_SUPPORTED;
+    }
     xSemaphoreTake(s_dac_mutex, portMAX_DELAY);
     esp_err_t err = tas57xx_clear_flow_locked();
     xSemaphoreGive(s_dac_mutex);

@@ -2800,13 +2800,6 @@ var FLOW_WARN={
    'The tuning you have saved is kept and comes back if you switch a '+
    'configuration on again. Volume will be turned down to minimum.'};
 var FLOW_ACTIVE=0,BRIDGED=false;
-/* Off means something else on a bridged amp: no stereo, just the left
-   channel on both bridges with nothing in front of it. */
-var FLOW_WARN_OFF_BRIDGED='Turn the processing off?\n\n'+
-  'The amplifier goes back to its built-in program: the mono sum at full '+
-  'range, with nothing but digital volume. No EQ, no high-pass, no '+
-  'limiting, so a small driver is no longer protected from deep bass.\n\n'+
-  'Volume will be turned down to minimum.';
 function flowName(n){
   return n===4?'Mono (bridged) EQ':n===3?'Bi-amp speaker':
          n===1?'Full-range stereo EQ':'No HybridFlow';
@@ -2815,9 +2808,11 @@ function flowName(n){
 function applyFlowChoice(j){
   FLOW_ACTIVE=j.active||0;
   BRIDGED=!!j.bridged;
-  /* Off is always reachable: it needs no base file, and it is the only thing
-     a part without a usable flow can run. */
-  var opts=[0].concat(j.available||[]);
+  /* Off is always reachable in stereo: it needs no base file, and it is the
+     only thing a part without a usable flow can run. A bridged amp is held on
+     HybridFlow 4, whose mix is what keeps the feed stereo for any other amp,
+     so it is only shown there while the part has no HF4 to run. */
+  var opts=(BRIDGED&&FLOW_ACTIVE?[]:[0]).concat(j.available||[]);
   /* A flow whose base is missing is still what the amplifier is running,
      so it has to appear or the control would misreport the device. */
   if(FLOW_ACTIVE&&opts.indexOf(FLOW_ACTIVE)<0)opts.push(FLOW_ACTIVE);
@@ -2894,8 +2889,7 @@ function onFlowChange(){
   if(want===FLOW_ACTIVE||FLOW_WARN[want]===undefined){
     sel.value=String(FLOW_ACTIVE);return;
   }
-  var warn=BRIDGED&&want===0?FLOW_WARN_OFF_BRIDGED:FLOW_WARN[want];
-  if(!confirm(warn)){sel.value=String(FLOW_ACTIVE);return;}
+  if(!confirm(FLOW_WARN[want])){sel.value=String(FLOW_ACTIVE);return;}
   sel.disabled=true;
   show($('flow-msg'),'Reprogramming the DSP\u2026','');
   fetch('/api/hf/flow',{method:'POST',

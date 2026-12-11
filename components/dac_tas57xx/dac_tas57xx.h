@@ -69,6 +69,13 @@ bool dac_tas57xx_has_minidsp(void);
  *  HybridFlow, and ignores the per-channel trims and mutes. */
 bool dac_tas57xx_is_bridged(void);
 
+/**
+ * True while a bridged mains runs HybridFlow 4, which sums left and right in
+ * its own input mixer. The output then leaves the I2S feed stereo, for any
+ * other amplifier on it, and offers no channel choice.
+ */
+bool dac_tas57xx_mixes_to_mono(void);
+
 /** Which input channel a bi-amp hybrid flow's mixer feeds both ways from. */
 typedef enum {
   TAS57XX_INPUT_MIX = 0, /**< (L+R)/2 */
@@ -156,7 +163,9 @@ bool dac_tas57xx_flow_base_available(int flow);
  * program. That is the only setting a TAS57xx without a usable HybridFlow can
  * run, and it discards nothing but the flow file - the saved tunings stay. A
  * marker file keeps it off across reboots; without a flow or that marker the
- * part boots on HF1, unless it is bridged.
+ * part boots on HF1. A bridged amp cannot be switched off
+ * (ESP_ERR_NOT_SUPPORTED): it always boots on HF4 where there is a base, since
+ * HF4's mix is what keeps the I2S feed stereo for every other amplifier.
  */
 esp_err_t dac_tas57xx_select_flow(int flow);
 
