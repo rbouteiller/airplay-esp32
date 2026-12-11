@@ -954,6 +954,8 @@ static void ch_trim_add_state(cJSON *json) {
   }
   cJSON_AddNumberToObject(json, "min", DAC_CH_TRIM_MIN_DB);
   cJSON_AddNumberToObject(json, "max", DAC_CH_TRIM_MAX_DB);
+  /* A bridged amp plays both channels as one; the trims are kept but unused. */
+  cJSON_AddBoolToObject(json, "bridged", dac_tas57xx_is_bridged());
 }
 
 static esp_err_t ch_trim_get_handler(httpd_req_t *req) {
@@ -1613,17 +1615,23 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
 #ifdef CONFIG_DAC_TAS57XX
   const bool tas57xx = board_dac_is(BOARD_DAC_TAS57XX);
   /* The /hf page is reachable whenever the part can run a flow, including
-   * while it is switched off, or there would be no way to switch it back on. */
+   * while it is switched off, or there would be no way to switch it back on.
+   * A bridged (PBTL) amp can only run the mono HF4, so it needs that base. */
+  /* Any part with a miniDSP gets the page, flow or not: it is where a flow is
+   * switched on, and where a missing base is uploaded. */
   cJSON_AddBoolToObject(info, "hf_supported",
                         tas57xx && dac_tas57xx_has_minidsp());
   cJSON_AddBoolToObject(info, "hf1_supported",
                         tas57xx && dac_tas57xx_hf1_available());
   cJSON_AddBoolToObject(info, "hf3_supported",
                         tas57xx && dac_tas57xx_hf3_available());
+  cJSON_AddBoolToObject(info, "hf4_supported",
+                        tas57xx && dac_tas57xx_hf4_available());
 #else
   cJSON_AddBoolToObject(info, "hf_supported", false);
   cJSON_AddBoolToObject(info, "hf1_supported", false);
   cJSON_AddBoolToObject(info, "hf3_supported", false);
+  cJSON_AddBoolToObject(info, "hf4_supported", false);
 #endif
 #ifdef CONFIG_BT_A2DP_ENABLE
   cJSON_AddBoolToObject(info, "bt_supported", true);
@@ -2229,6 +2237,26 @@ static bool is_path_allowed(const char *path) {
   return false;
 }
 
+/* httpd_query_key_value() hands back the value as sent, so a browser's
+ * encodeURIComponent() leaves "%2Fspiffs%2F..." where curl sends "/spiffs/".
+ * Decoded in place, before the prefix and ".." checks see it. */
+static void url_decode(char *s) {
+  char *out = s;
+  for (const char *in = s; *in != '\0'; in++) {
+    if (in[0] == '%' && isxdigit((unsigned char)in[1]) &&
+        isxdigit((unsigned char)in[2])) {
+      char hex[3] = {in[1], in[2], '\0'};
+      *out++ = (char)strtol(hex, NULL, 16);
+      in += 2;
+    } else if (*in == '+') {
+      *out++ = ' ';
+    } else {
+      *out++ = *in;
+    }
+  }
+  *out = '\0';
+}
+
 static esp_err_t fs_upload_handler(httpd_req_t *req) {
   // Get target path from query string
   char query[128] = {0};
@@ -2240,6 +2268,7 @@ static esp_err_t fs_upload_handler(httpd_req_t *req) {
                         "Missing 'path' query parameter");
     return ESP_FAIL;
   }
+  url_decode(path);
 
   if (!is_path_allowed(path)) {
     httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Path not allowed");
@@ -2305,6 +2334,7 @@ static esp_err_t fs_delete_handler(httpd_req_t *req) {
                         "Missing 'path' query parameter");
     return ESP_FAIL;
   }
+  url_decode(path);
 
   if (!is_path_allowed(path)) {
     httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Path not allowed");
@@ -2339,6 +2369,7 @@ static esp_err_t fs_download_handler(httpd_req_t *req) {
                         "Missing 'path' query parameter");
     return ESP_FAIL;
   }
+  url_decode(path);
 
   if (!is_path_allowed(path)) {
     httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Path not allowed");
@@ -2931,14 +2962,96 @@ static esp_err_t hf3_revert_handler(httpd_req_t *req) {
   return hf1_send_result(req, dac_tas57xx_hf3_revert());
 }
 
+/* ---- HybridFlow 4 (mono) tuning ---------------------------------------- */
+
+static cJSON *hf4_config_to_json(const tas57xx_hf4_config_t *cfg) {
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddBoolToObject(root, "available", dac_tas57xx_hf4_available());
+  cJSON_AddNumberToObject(root, "sample_rate", (double)cfg->sample_rate_hz);
+  cJSON *pre = cJSON_AddArrayToObject(root, "pre");
+  for (int i = 0; i < TAS57XX_HF4_PRE_BANDS; i++) {
+    cJSON_AddItemToArray(pre, hf1_bq_to_json(&cfg->pre[i]));
+  }
+  cJSON *post = cJSON_AddArrayToObject(root, "post");
+  for (int i = 0; i < TAS57XX_HF4_POST_BANDS; i++) {
+    cJSON_AddItemToArray(post, hf1_bq_to_json(&cfg->post[i]));
+  }
+  return root;
+}
+
+static void hf4_config_from_json(const cJSON *root, tas57xx_hf4_config_t *cfg) {
+  const cJSON *pre = cJSON_GetObjectItem(root, "pre");
+  if (cJSON_IsArray(pre)) {
+    int n = cJSON_GetArraySize(pre);
+    for (int i = 0; i < n && i < TAS57XX_HF4_PRE_BANDS; i++) {
+      hf1_bq_from_json(cJSON_GetArrayItem(pre, i), &cfg->pre[i]);
+    }
+  }
+  const cJSON *post = cJSON_GetObjectItem(root, "post");
+  if (cJSON_IsArray(post)) {
+    int n = cJSON_GetArraySize(post);
+    for (int i = 0; i < n && i < TAS57XX_HF4_POST_BANDS; i++) {
+      hf1_bq_from_json(cJSON_GetArrayItem(post, i), &cfg->post[i]);
+    }
+  }
+}
+
+static esp_err_t hf4_get_handler(httpd_req_t *req) {
+  tas57xx_hf4_config_t cfg;
+  if (dac_tas57xx_hf4_get(&cfg) != ESP_OK) {
+    return hf1_send_result(req, ESP_ERR_INVALID_STATE);
+  }
+  cJSON *root = hf4_config_to_json(&cfg);
+  char *s = cJSON_PrintUnformatted(root);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, s, HTTPD_RESP_USE_STRLEN);
+  free(s);
+  cJSON_Delete(root);
+  return ESP_OK;
+}
+
+static esp_err_t hf4_post_handler(httpd_req_t *req) {
+  char *content = recv_body(req, 4096);
+  if (!content) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Body required (max 4KB)");
+    return ESP_FAIL;
+  }
+  cJSON *root = cJSON_Parse(content);
+  free(content);
+  if (!root) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  tas57xx_hf4_config_t cfg;
+  esp_err_t err = dac_tas57xx_hf4_get(&cfg);
+  if (err == ESP_OK) {
+    hf4_config_from_json(root, &cfg);
+    err = dac_tas57xx_hf4_set(&cfg);
+  }
+  cJSON_Delete(root);
+  return hf1_send_result(req, err);
+}
+
+static esp_err_t hf4_commit_handler(httpd_req_t *req) {
+  return hf1_send_result(req, dac_tas57xx_hf4_commit());
+}
+
+static esp_err_t hf4_revert_handler(httpd_req_t *req) {
+  return hf1_send_result(req, dac_tas57xx_hf4_revert());
+}
+
 /* ---- Flow selection --------------------------------------------------- */
 
 static esp_err_t hf_flow_get_handler(httpd_req_t *req) {
   cJSON *root = cJSON_CreateObject();
   cJSON_AddNumberToObject(root, "active", dac_tas57xx_active_flow());
   cJSON_AddNumberToObject(root, "sample_rate", dac_tas57xx_flow_sample_rate());
+  cJSON_AddBoolToObject(root, "bridged", dac_tas57xx_is_bridged());
   cJSON *avail = cJSON_AddArrayToObject(root, "available");
-  for (int flow = 1; flow <= 3; flow += 2) {
+  static const int flows[] = {1, 3, 4};
+  for (size_t i = 0; i < sizeof(flows) / sizeof(flows[0]); i++) {
+    const int flow = flows[i];
     if (dac_tas57xx_flow_base_available(flow)) {
       cJSON_AddItemToArray(avail, cJSON_CreateNumber(flow));
     }
@@ -2963,8 +3076,9 @@ static esp_err_t hf_flow_post_handler(httpd_req_t *req) {
   cJSON *flow = root ? cJSON_GetObjectItem(root, "flow") : NULL;
   int want = (flow != NULL && cJSON_IsNumber(flow)) ? flow->valueint : -1;
   cJSON_Delete(root);
-  if (want != 0 && want != 1 && want != 3) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Expected flow 0, 1 or 3");
+  if (want != 0 && want != 1 && want != 3 && want != 4) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                        "Expected flow 0, 1, 3 or 4");
     return ESP_FAIL;
   }
 
@@ -3859,7 +3973,8 @@ esp_err_t web_server_start(uint16_t port) {
   config.max_uri_handlers += 2; // USB-PD supply get/post
 #endif
 #ifdef CONFIG_DAC_TAS57XX
-  config.max_uri_handlers += 11; // tuning page + HF1/HF3 get/post/commit/revert
+  // tuning page, flow get/post, HF1/HF3/HF4 get/post/commit/revert
+  config.max_uri_handlers += 15;
 #endif
   config.max_resp_headers = 8;
 #ifdef CONFIG_SENDSPIN_OPUS
@@ -4258,6 +4373,24 @@ esp_err_t web_server_start(uint16_t port) {
                                   .method = HTTP_POST,
                                   .handler = hf3_revert_handler};
     register_uri(&hf3_revert_uri);
+
+    httpd_uri_t hf4_get_uri = {
+        .uri = "/api/hf4", .method = HTTP_GET, .handler = hf4_get_handler};
+    register_uri(&hf4_get_uri);
+
+    httpd_uri_t hf4_post_uri = {
+        .uri = "/api/hf4", .method = HTTP_POST, .handler = hf4_post_handler};
+    register_uri(&hf4_post_uri);
+
+    httpd_uri_t hf4_commit_uri = {.uri = "/api/hf4/commit",
+                                  .method = HTTP_POST,
+                                  .handler = hf4_commit_handler};
+    register_uri(&hf4_commit_uri);
+
+    httpd_uri_t hf4_revert_uri = {.uri = "/api/hf4/revert",
+                                  .method = HTTP_POST,
+                                  .handler = hf4_revert_handler};
+    register_uri(&hf4_revert_uri);
 
     httpd_uri_t hf_flow_get_uri = {.uri = "/api/hf/flow",
                                    .method = HTTP_GET,

@@ -110,6 +110,19 @@ input:disabled{opacity:0.3}
 <select id='flowsel' onchange='onFlowChange()'></select></div>
 <p class='hint' id='flow-hint'></p>
 <div id='flow-msg'></div>
+<div id='base-up' style='display:none'>
+<h3>Install a base flow</h3>
+<div class='grid'>
+<div class='fld'><label>Flow</label><select id='base-flow'></select></div>
+<div class='fld'><label>Base file (.bin)</label>
+<input type='file' id='base-file' accept='.bin' onchange='baseUpReady()'></div>
+</div>
+<div class='actions' style='margin-top:10px'>
+<button class='btn btn-secondary' id='base-btn' onclick='baseUpload()' disabled>Upload</button>
+<span id='base-msg' class='hint' style='margin:0'></span>
+</div>
+<p class='hint' id='base-hint'></p>
+</div>
 </div>
 
 <div id='unavail' class='card' style='display:none'>
@@ -195,6 +208,37 @@ Each way has five biquads &mdash; the first is its crossover leg &mdash; and
 only the low way gets the bass enhancers. The high way's delay aligns its
 acoustic centre with the low way's. Tune the crossover first, then each way's
 EQ, then the compander and smooth clipper, and the bass enhancers last.</p>
+</div>
+
+<div class='chainwrap' id='chain4' style='display:none'>
+<svg class='chain' viewBox='0 0 812 56' preserveAspectRatio='xMidYMid meet'>
+<defs><marker id='arc4' viewBox='0 0 8 8' refX='7' refY='4' markerWidth='5'
+ markerHeight='5' orient='auto'><path d='M0 0 L8 4 L0 8 z' fill='#5a6478'/></marker></defs>
+<g fill='none' stroke='#5a6478' stroke-width='1.5' marker-end='url(#arc4)'>
+<path d='M30 28 H42'/><path d='M100 28 H112'/><path d='M200 28 H212'/>
+<path d='M262 28 H274'/><path d='M324 28 H336'/><path d='M424 28 H436'/>
+<path d='M532 28 H544'/><path d='M640 28 H652'/><path d='M730 28 H744'/>
+</g>
+<g font-size='12' text-anchor='middle'>
+<text x='16' y='32' fill='#5f6875'>In</text>
+<g class='chip off'><rect x='44' y='8' width='56' height='40' rx='8'/><text x='72' y='32'>L+R</text></g>
+<g class='chip hit' data-sect='eq4' onclick='pick("eq4")'>
+<rect x='114' y='8' width='86' height='40' rx='8'/><text x='157' y='32'>Pre EQ</text></g>
+<g class='chip off'><rect x='214' y='8' width='48' height='40' rx='8'/><text x='238' y='32'>PBE</text></g>
+<g class='chip off'><rect x='276' y='8' width='48' height='40' rx='8'/><text x='300' y='32'>DBE</text></g>
+<g class='chip hit' data-sect='eq4' onclick='pick("eq4")'>
+<rect x='338' y='8' width='86' height='40' rx='8'/><text x='381' y='32'>Post EQ</text></g>
+<g class='chip off'><rect x='438' y='8' width='94' height='40' rx='8'/><text x='485' y='32'>Compander</text></g>
+<g class='chip off'><rect x='546' y='8' width='94' height='40' rx='8'/><text x='593' y='32'>Smooth clip</text></g>
+<g class='chip hit' data-sect='vol' onclick='pick("vol")'>
+<rect x='654' y='8' width='76' height='40' rx='8'/><text x='692' y='32'>Volume</text></g>
+<text x='780' y='32' fill='#5f6875'>Out</text>
+</g>
+</svg>
+<p class='hint' style='margin:6px 0 0'>The two channels are summed to one and
+run through three biquads, the bass enhancers, five more biquads, the
+compander and the smooth clipper. Only the biquads are editable here; the
+dashed stages keep whatever the base flow carries.</p>
 </div>
 
 <div class='card sect' id='sect-ways' style='display:none'><h2>Crossover &amp; way EQ</h2>
@@ -299,6 +343,30 @@ that two peaking bands close together simply add. Aim for the fewest bands that
 get the finished response inside &plusmn;3 to &plusmn;5 dB. A deep, narrow null
 that refuses to fill in when you boost it is a room reflection rather than the
 speaker &mdash; leave it alone.</p>
+</div>
+
+<div class='card sect' id='sect-eq4' style='display:none'><h2>Mono EQ</h2>
+<div class='plotlab'>Magnitude &mdash; <span class='k1'>pre-DBE</span> vs
+<span class='k2'>total</span></div>
+<canvas id='eq4-plot' class='plot' width='1640' height='460'></canvas>
+<div class='plotlab'>Phase</div>
+<canvas id='eq4-phase' class='plot sm' width='1640' height='340'></canvas>
+<h3>Before the bass enhancers</h3>
+<div class='bqhead'><span></span><span>Type</span><span>Alignment</span><span>Freq Hz</span><span>Q / BW / Hz</span><span>Gain dB</span></div>
+<div id='hpre-rows'></div>
+<h3>After the bass enhancers</h3>
+<div class='bqhead'><span></span><span>Type</span><span>Alignment</span><span>Freq Hz</span><span>Q / BW / Hz</span><span>Gain dB</span></div>
+<div id='hpost-rows'></div>
+<div class='aeq-host'></div>
+<p class='hint'>The first three sections act before the dynamic bass, so they
+decide what it sees: that is where a subwoofer's band limits belong &mdash; a
+high-pass below the driver's useful range to keep excursion in check, and the
+low-pass that hands the upper range to the mains. The five after it correct
+the driver and the room. The fitter writes only those five.</p>
+<p class='hint'>As on the other flows, cuts go early and boosts late, and two
+boosts in the same place add. A high-pass on a small sealed sub is protection,
+not taste: take it out and a bass-heavy track can bottom the cone at a volume
+the limiter would otherwise have allowed.</p>
 </div>
 
 <div class='card sect' id='sect-pbe'><h2>Psychoacoustic Bass (PBE)</h2>
@@ -625,6 +693,9 @@ var GAIN_MIN=-15,GAIN_MAX=12,SHELF_Q_MAX=1;
 var SUBQ=[null,null,0.707,0.58,0.8637210,0.5];
 /* Pole radius relative to the passband edge; only Chebyshev differs. */
 var SUBFS=[1,1,1,1,1.2313418,1];
+/* Passband gain; Chebyshev settles 0.5 dB under its peak. Mirrors
+   subtype_gain(). */
+var SUBG=[1,1,1,1,0.9440609,1];
 var HAS_SUB  =[0,0,0,0,0,1,1,0,0,0,0,0];
 var HAS_FREQ =[0,1,1,1,1,1,1,1,1,1,1,0];
 var HAS_Q    =[0,1,1,1,1,0,0,1,1,0,1,0];
@@ -632,12 +703,13 @@ var HAS_GAIN =[0,1,1,1,1,0,0,0,0,0,0,0];
 /* What the Q column means per type: a Q, a bandwidth in octaves, or one in Hz. */
 var QUNIT    =['','Q','oct','Q','Q','Q','Q','Q','Hz','','oct',''];
 var BANDS=['Low','Mid','High'];
-/* Which flow the part is running, 1 or 3. They are mutually exclusive on a
+/* Which flow the part is running: 1, 3 or 4. They are mutually exclusive on a
    given board, so this is settled once at load and every branch below reads it
    rather than sniffing the config again. */
 var FLOW=1,API='/api/hf1',SECTS=[],DBE_LO_N=2;
 var SECTS1=[['eq','EQ'],['pbe','PBE'],['dbe','DBE'],['drc','Compressor'],
             ['vol','Volume'],['out','Output']];
+var SECTS4=[['eq4','EQ'],['vol','Volume']];
 var SECTS3=[['ways','Ways'],['pbe','PBE'],['dbe','DBE'],['drc','Compressor'],
             ['vol','Volume'],['out','Output']];
 var cfg=null,dirty=false;
@@ -662,9 +734,12 @@ function qRange(t){
   if(QUNIT[t]==='oct')return {lo:0.05,hi:5,step:0.05,dflt:1,label:'Bandwidth in octaves'};
   /* Shelves take no Q; above 1 they grow a peak. */
   if(t===T_LOSHELF||t===T_HISHELF)
-    return {lo:0.1,hi:SHELF_Q_MAX,step:0.01,dflt:0.707,label:'Q'};
+    /* PurePath's shelves have no Q: theirs is 1/sqrt(2), RBJ's S = 1. */
+    return {lo:0.1,hi:SHELF_Q_MAX,step:0.01,dflt:Math.SQRT1_2,label:'Q'};
+  /* PurePath takes a notch-like cut well past 10 (a sub tuning here carries
+     11.7), and the designer itself has no ceiling. */
   if(t===T_PEAK)
-    return {lo:0.1,hi:10,step:0.01,dflt:0.707,
+    return {lo:0.1,hi:20,step:0.01,dflt:0.707,
             label:'Q, measured 3 dB back from the peak the way PurePath'+
                   ' Console does - not the number REW would give'};
   return {lo:0.1,hi:10,step:0.01,dflt:0.707,label:'Q'};
@@ -855,6 +930,72 @@ function betterFit(r,best){
     return best.bq.sub===0;
   return r.err<best.err;
 }
+/* A shelf's pole pair says little about its corner or its gain, so a descent
+   from the readback's guesses lands in the wrong basin. PurePath's shelves
+   have a fixed Q, which leaves two unknowns: a coarse look over both finds
+   the basin, and the descent then only has to polish. */
+function shelfSeed(t,ty,fs){
+  var best=null,fi,gi,f,g,e;
+  for(fi=0;fi<=60;fi++){
+    f=10*Math.pow(Math.min(20000,fs*0.45)/10,fi/60);
+    for(gi=0;gi<=27;gi++){
+      g=GAIN_MIN+gi;
+      if(!g)continue;
+      e=coefErr(t,packedBq({type:ty,sub:0,freq:f,q:Math.SQRT1_2,gain:g},fs));
+      if(!best||e<best.e)best={f:f,g:g,e:e};
+    }
+  }
+  return best;
+}
+/* Polish a shelf from shelfSeed() with its Q held where PurePath holds it.
+   Left free, Q trades against the corner along a ridge of near-identical
+   shelves, and the descent wanders off along it to one that rounds badly. The
+   error here is a sum of squares rather than coefErr()'s worst coefficient:
+   that one is not smooth, and a coordinate descent stalls on its corners. */
+function fitShelf(t,ty,fs,f0,g0){
+  function sse(b){
+    var c=packedBq(b,fs);
+    return Math.pow(t.b0-c.b0,2)+Math.pow(t.b1-c.b1,2)+Math.pow(t.b2-c.b2,2)+
+           Math.pow(t.a1-c.a1,2)+Math.pow(t.a2-c.a2,2);
+  }
+  var b={type:ty,sub:0,freq:f0,q:Math.SQRT1_2,gain:g0,coeff:[]};
+  var lf=Math.log(f0),st=[0.25,1],lo=[Math.log(10),GAIN_MIN],
+      hi=[Math.log(Math.min(20000,fs*0.49)),GAIN_MAX];
+  var x=[lf,g0],best=sse(b),it,k,sg,nv,e;
+  for(it=0;it<2000&&(st[0]>1e-9||st[1]>1e-7);it++){
+    var moved=false;
+    for(k=0;k<2;k++)
+      for(sg=-1;sg<=1;sg+=2){
+        nv=x[k]+sg*st[k];
+        if(nv<lo[k]||nv>hi[k])continue;
+        var old=x[k];x[k]=nv;
+        b.freq=Math.exp(x[0]);b.gain=x[1];
+        e=sse(b);
+        if(e<best){best=e;moved=true;}
+        else x[k]=old;
+      }
+    if(!moved){st[0]*=0.5;st[1]*=0.5;}
+  }
+  b.freq=Math.exp(x[0]);b.gain=x[1];
+  return {bq:b,err:coefErr(t,packedBq(b,fs))};
+}
+/* What the part would actually hold: 1.23 words, with the two middle
+   coefficients stored halved. Comparing a design against a readback without
+   this blames the design for the readback's own rounding, and a narrow,
+   low section turns 1e-7 of that into tenths of a decibel. */
+function quantised(c){
+  function q(v,sc){return Math.round(v/sc*8388608)/8388608*sc;}
+  return {b0:q(c.b0,1),b1:q(c.b1,2),b2:q(c.b2,1),a1:q(c.a1,2),a2:q(c.a2,1)};
+}
+/* Within a couple of steps of the part's own resolution on every word: as
+   near the readback as anything the part can hold, whatever the response
+   says. PurePath rounds a hair differently from us now and then, and for a
+   narrow section near DC one step is several hundredths of a decibel. */
+function lsbClose(t,c){
+  var d=[Math.abs(t.b0-c.b0),Math.abs(t.b1-c.b1)/2,Math.abs(t.b2-c.b2),
+         Math.abs(t.a1-c.a1)/2,Math.abs(t.a2-c.a2)];
+  return Math.max.apply(null,d)*8388608<=2.5;
+}
 function unCustom(prefix,i,quiet){
   var b=bqGet(prefix,i),fs=(cfg&&cfg.sample_rate)||44100,k;
   if(b.type!==T_CUSTOM)return false;
@@ -883,6 +1024,13 @@ function unCustom(prefix,i,quiet){
        the readback solved is only a starting point for one. */
     var fseed=(ty===T_LOSHELF||ty===T_HISHELF)?[f0,f0*0.5,f0*2]:[f0];
     var gseed=HAS_GAIN[ty]?GSEED:[0];
+    if(ty===T_LOSHELF||ty===T_HISHELF){
+      var sh=shelfSeed(t,ty,fs);
+      if(sh){
+        var rs=fitShelf(t,ty,fs,sh.f,sh.g);
+        if(betterFit(rs,best))best=rs;
+      }
+    }
     for(var s=0;s<subs.length;s++)
       for(var fi=0;fi<fseed.length;fi++)
         for(var gi=0;gi<gseed.length;gi++){
@@ -917,11 +1065,15 @@ function unCustom(prefix,i,quiet){
   /* Rounded to the steps the row offers, so what is shown is what will be
      encoded, and re-checked afterwards in case rounding moved it too far. */
   best.bq.freq=Math.round(best.bq.freq*100)/100;
-  best.bq.q=Math.round(best.bq.q*1000)/1000;
+  /* A shelf at PurePath's 1/sqrt(2) keeps it exactly: 0.707 is a different,
+     audibly so at a large gain, shelf. */
+  if(Math.abs(best.bq.q-Math.SQRT1_2)>1e-6)
+    best.bq.q=Math.round(best.bq.q*1000)/1000;
   best.bq.gain=Math.round(best.bq.gain*100)/100;
   var final=coefErr(t,packedBq(best.bq,fs));
-  var drift=respErr(t,packedBq(best.bq,fs),fs);
-  if(final>SHAPE_TOL||drift>RESP_TOL){
+  var drift=respErr(t,quantised(packedBq(best.bq,fs)),fs);
+  if(final>SHAPE_TOL||
+     (drift>RESP_TOL&&!lsbClose(t,quantised(packedBq(best.bq,fs))))){
     if(!quiet)
       show($('msg'),'The closest shape is '+drift.toFixed(2)+' dB out'+
            ' - leaving it Custom, which is exact as it stands.','info');
@@ -1006,6 +1158,13 @@ function designBq(b,fs){
   else if(b.type===T_NOTCH)q=f0/q;
   var gdb=Math.max(GAIN_MIN,Math.min(GAIN_MAX,b.gain));
   var A=Math.pow(10,gdb/40);
+  /* A boosting bass shelf is entered at its half-power point, not its
+     midpoint. Mirrors design() in tas57xx_cram.c. */
+  if(b.type===T_LOSHELF&&gdb>10*Math.log10(2)){
+    var g2=Math.pow(10,gdb/10);
+    f0=Math.min(f0*Math.pow((g2-2)/Math.sqrt(g2),0.25),fs*0.49);
+    w=2*Math.PI*f0/fs;cw=Math.cos(w);sw=Math.sin(w);
+  }
   var alpha;
   if(b.type===T_PEAK)alpha=A*peakBeta(w,q,gdb);
   else if(QUNIT[b.type]==='oct')alpha=sw*Math.sinh(Math.LN2/2*q*w/sw);
@@ -1042,19 +1201,26 @@ function designBq(b,fs){
     a0=1+alpha;o.b0=(1-alpha)/a0;o.b1=-2*cw/a0;o.b2=1;
     o.a1=-2*cw/a0;o.a2=(1-alpha)/a0;break;
   }
+  if(isPass){var g=SUBG[b.sub];o.b0*=g;o.b1*=g;o.b2*=g;}
   return o;
 }
 /* What the part ends up holding, which is not what designBq produced: a
    boosting numerator will not fit 1.23, so tas57xx_bq_pack divides it down and
    makes the shortfall up in the digital volume. Shapes are fitted against this
-   or every boost read back looks like a filter nothing reproduces. */
+   or every boost read back looks like a filter nothing reproduces.
+   
+   Coefficients are converted to TI's denominator-first format:
+   [a1/2, a2, b0/2, b1/4, b2/2] with pre-negated feedback coefficients.
+   This matches tas57xx_bq_pack() in tas57xx_cram.c. */
 function packedBq(b,fs){
   var o=designBq(b,fs);
   var peak=Math.max(Math.abs(o.b0),Math.abs(o.b1)/2,Math.abs(o.b2));
   if(peak>1){o.b0/=peak;o.b1/=peak;o.b2/=peak;}
   return o;
 }
-/* Numerator and denominator of H(e^jw), shared by the two response curves. */
+/* Numerator and denominator of H(e^jw), shared by the two response curves.
+   Plain coefficients, {b0, b1, b2, a1, a2} with a0 = 1: the same form the
+   firmware's readback carries, so a fit compares like with like. */
 function response(c,w){
   var c1=Math.cos(w),s1=Math.sin(w),c2=Math.cos(2*w),s2=Math.sin(2*w);
   return {nr:c.b0+c.b1*c1+c.b2*c2, ni:-(c.b1*s1+c.b2*s2),
@@ -1506,8 +1672,15 @@ function waySections(w,fs){
   return sections('w'+w+'x',1,fs).concat(sections('w'+w+'e',4,fs));
 }
 function plot(){
-  if(!$('r0-m')||!$('dl1-t'))return;
   var fs=(cfg&&cfg.sample_rate)||44100;
+  if(FLOW===4){
+    if(!$('hpost0-t'))return;
+    var pre=sections('hpre',3,fs);
+    drawPair('eq4-plot','eq4-phase',[pre,pre.concat(sections('hpost',5,fs))],fs,
+             measCurves(fs),['Pre-DBE','Total']);
+    return;
+  }
+  if(!$('r0-m')||!$('dl1-t'))return;
   if(FLOW===3){
     if(!$('w0x0-t'))return;
     drawPair('w-plot','w-phase',[waySections(0,fs),waySections(1,fs)],fs,
@@ -1542,6 +1715,7 @@ var AEQ_N=360,AEQ_QMIN=0.3,AEQ_QMAX=8,meas=null;
    chain per way, and only the four free sections of it are the fitter's to
    touch &mdash; the crossover leg is the tuner's. */
 function aeqTarget(){
+  if(FLOW===4)return {pfx:'hpost',n:5};
   if(FLOW!==3)return {pfx:'eq',n:10};
   return {pfx:'w'+(parseInt($('aeq-way').value,10)||0)+'e',n:4};
 }
@@ -2101,6 +2275,12 @@ function buildDrcRows(){
 /* ---- transfer ---- */
 function populate(c){
   var i,w;
+  if(FLOW===4){
+    for(i=0;i<c.pre.length;i++)bqSet('hpre',i,c.pre[i]);
+    for(i=0;i<c.post.length;i++)bqSet('hpost',i,c.post[i]);
+    plot();
+    return;
+  }
   if(FLOW===3){
     for(w=0;w<2;w++){
       bqSet('w'+w+'x',0,c.ways[w].crossover);
@@ -2150,7 +2330,14 @@ function populate(c){
   plot();
 }
 function collect(){
-  var i,w,c={sample_rate:cfg.sample_rate,
+  var i,w,c;
+  if(FLOW===4){
+    c={sample_rate:cfg.sample_rate,pre:[],post:[]};
+    for(i=0;i<3;i++)c.pre.push(bqGet('hpre',i));
+    for(i=0;i<5;i++)c.post.push(bqGet('hpost',i));
+    return c;
+  }
+  c={sample_rate:cfg.sample_rate,
            pbe:{hpf:num('pbe-hpf'),harmonic:parseInt($('pbe-harm').value,10),
                 effect:parseInt($('pbe-eff').value,10)},
            dbe:{high:[],low:[],lower_db:num('dbe-lower'),upper_db:num('dbe-upper'),
@@ -2223,6 +2410,15 @@ function minUpper(lower){
 }
 function validate(c){
   var i,w,e;
+  if(FLOW===4){
+    for(i=0;i<c.pre.length;i++){
+      e=checkBq(c.pre[i],'Pre-DBE band '+(i+1));if(e)return e;
+    }
+    for(i=0;i<c.post.length;i++){
+      e=checkBq(c.post[i],'Post-DBE band '+(i+1));if(e)return e;
+    }
+    return null;
+  }
   if(FLOW===3){
     var WNAME=['Low way','High way'];
     for(w=0;w<c.ways.length;w++){
@@ -2362,7 +2558,9 @@ function loadLevels(){
         LV[i]=j.channels[i].trim;LV_MUTE[i]=!!j.channels[i].mute;
         s.value=LV[i];
       }
-      $('levels').style.display='flex';
+      /* A bridged amp plays both channels at one level: nothing to trim. */
+      $('levels').style.display=j.bridged?'none':'flex';
+      $('lv-hint').style.display=j.bridged?'none':'';
       drawLevels();
     }).catch(function(){});
 }
@@ -2489,6 +2687,7 @@ function setFlow(n){
      together is the one thing you never want to do to a crossover. */
   $('lv-gang').checked=n!==3;
   drawLevels();
+  $('chain4').style.display='none';
   if(!n){
     /* Master volume and the channel trims are the part's own registers, so
        they work with no flow loaded; nothing else on the page does. */
@@ -2503,6 +2702,28 @@ function setFlow(n){
     $('vol-first').style.display='none';
     pick('vol');
     loadVol();
+    return;
+  }
+  if(n===4){
+    /* Only the two biquad chains are mapped; the bass enhancers, compander
+       and clipper keep what the base flow carries. */
+    API='/api/hf4';
+    SECTS=SECTS4;
+    $('sub').textContent='TAS57xx on-chip DSP \u2014 HybridFlow 4, mono';
+    $('applybar').style.display='block';
+    $('vol-first').style.display='none';
+    $('chain1').style.display='none';
+    $('chain3').style.display='none';
+    $('chain4').style.display='block';
+    $('fvol-fld').style.display='none';
+    $('fvol-note').style.display='none';
+    $('aeq-way-fld').style.display='none';
+    $('aeq-n').max=5;
+    $('aeq-n').value=5;
+    fillBq('hpre-rows','hpre',3);
+    fillBq('hpost-rows','hpost',5);
+    pick('eq4');
+    load();
     return;
   }
   API=n===3?'/api/hf3':'/api/hf1';
@@ -2562,6 +2783,13 @@ var FLOW_WARN={
    'Disconnect the tweeter, or restore the passive crossover, before playing '+
    'anything.\n\n'+
    'Volume will be turned down to minimum before the change is applied.',
+ 4:'Switch to the mono HybridFlow 4?\n\n'+
+   'The flow mixes the incoming stereo to one channel and runs it through '+
+   'its own EQ, bass enhancement and limiter, starting from the tuning the '+
+   'base file carries; the EQ is then yours to edit here. '+
+   'This amplifier is bridged, so both of its outputs carry that one '+
+   'signal.\n\n'+
+   'Volume will be turned down to minimum before the change is applied.',
  0:'Turn the processing off?\n\n'+
    'The amplifier goes back to its built-in stereo program \u2014 full-range '+
    'left and right, with nothing but digital volume. No crossover, no EQ, no '+
@@ -2570,13 +2798,22 @@ var FLOW_WARN={
    'full power and will be destroyed. Disconnect it first.\n\n'+
    'The tuning you have saved is kept and comes back if you switch a '+
    'configuration on again. Volume will be turned down to minimum.'};
-var FLOW_ACTIVE=0;
+var FLOW_ACTIVE=0,BRIDGED=false;
+/* Off means something else on a bridged amp: no stereo, just the left
+   channel on both bridges with nothing in front of it. */
+var FLOW_WARN_OFF_BRIDGED='Turn the processing off?\n\n'+
+  'The amplifier goes back to its built-in program: the mono sum at full '+
+  'range, with nothing but digital volume. No EQ, no high-pass, no '+
+  'limiting, so a small driver is no longer protected from deep bass.\n\n'+
+  'Volume will be turned down to minimum.';
 function flowName(n){
-  return n===3?'Bi-amp speaker':n===1?'Full-range stereo EQ':'No HybridFlow';
+  return n===4?'Mono (bridged) EQ':n===3?'Bi-amp speaker':
+         n===1?'Full-range stereo EQ':'No HybridFlow';
 }
 
 function applyFlowChoice(j){
   FLOW_ACTIVE=j.active||0;
+  BRIDGED=!!j.bridged;
   /* Off is always reachable: it needs no base file, and it is the only thing
      a part without a usable flow can run. */
   var opts=[0].concat(j.available||[]);
@@ -2594,9 +2831,56 @@ function applyFlowChoice(j){
     (j.available||[]).length?
      'Each configuration keeps its own tuning, so switching back restores '+
      'what was last saved for it.':
-     'No base flows are installed under /spiffs/hf, so there is nothing to '+
-     'switch to. Upload one as base-hf1-'+j.sample_rate+'.bin.';
+     'No base flow for '+j.sample_rate+' Hz is installed under /spiffs/hf, '+
+     'so there is nothing to switch to yet. Install one below, or reflash '+
+     'the SPIFFS image, which carries them.';
+  baseUpShow(j);
   $('flowcard').style.display='block';
+}
+/* A base is a converted PurePath dump, named by flow and rate. Offered for
+   whichever flows this amplifier may run and has no base for; the firmware
+   checks the program inside when the flow is switched on, so a file for the
+   wrong flow or a stereo flow on a bridged amp is refused there. */
+var BASE_RATE=44100;
+function baseUpShow(j){
+  BASE_RATE=j.sample_rate||44100;
+  var allowed=j.bridged?[4]:[1,3],have=j.available||[];
+  var miss=allowed.filter(function(n){return have.indexOf(n)<0;});
+  $('base-up').style.display=miss.length?'block':'none';
+  if(!miss.length)return;
+  $('base-flow').innerHTML=miss.map(function(n){
+    return "<option value='"+n+"'>"+flowName(n)+' (HF'+n+')</option>';}).join('');
+  $('base-hint').textContent='Saved as /spiffs/hf/base-hf<n>-'+BASE_RATE+
+    '.bin for the '+BASE_RATE+' Hz output. Make one from a PurePath dump with '+
+    'hybridflow_convert_cfg.py --bin --i2s-16bit; the repository ships them '+
+    'under data/hf.';
+}
+function baseUpReady(){
+  $('base-btn').disabled=!$('base-file').files.length;
+  $('base-msg').textContent='';
+}
+function baseUpload(){
+  var f=$('base-file').files[0],n=parseInt($('base-flow').value,10);
+  if(!f||!n)return;
+  var path='/spiffs/hf/base-hf'+n+'-'+BASE_RATE+'.bin';
+  $('base-btn').disabled=true;
+  $('base-msg').textContent='Uploading\u2026';
+  /* Fixed characters only, so sent as is, the way curl sends it. */
+  fetch('/api/fs/upload?path='+path,
+        {method:'POST',body:f})
+    .then(function(r){
+      return r.ok?r.json():r.text().then(function(t){throw new Error(t);});
+    })
+    .then(function(j){
+      if(!j.success)throw new Error(j.error||'rejected');
+      $('base-file').value='';
+      $('base-msg').textContent='Installed. Pick it under Processing above.';
+      loadFlowChoice();
+    })
+    .catch(function(e){
+      $('base-btn').disabled=false;
+      $('base-msg').textContent='Upload failed: '+e.message;
+    });
 }
 
 function loadFlowChoice(){
@@ -2609,7 +2893,8 @@ function onFlowChange(){
   if(want===FLOW_ACTIVE||FLOW_WARN[want]===undefined){
     sel.value=String(FLOW_ACTIVE);return;
   }
-  if(!confirm(FLOW_WARN[want])){sel.value=String(FLOW_ACTIVE);return;}
+  var warn=BRIDGED&&want===0?FLOW_WARN_OFF_BRIDGED:FLOW_WARN[want];
+  if(!confirm(warn)){sel.value=String(FLOW_ACTIVE);return;}
   sel.disabled=true;
   show($('flow-msg'),'Reprogramming the DSP\u2026','');
   fetch('/api/hf/flow',{method:'POST',

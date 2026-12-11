@@ -34,6 +34,7 @@
 #define TAS57XX_REG_RESET        0x01 // module/register reset, standby only
 #define TAS57XX_REG_GPIO_OE      0x08 // per-GPIO output enable
 #define TAS57XX_REG_IGNORE_ERR   0x25 // clock error masks
+#define TAS57XX_REG_DATA_PATH    0x2A // channel A/B DAC data path
 #define TAS57XX_REG_DSP_PROGRAM  0x2B // DSP program selection
 #define TAS57XX_REG_ANALOG_MUTE  0x6C
 #define TAS57XX_REG_DSP_OVERFLOW 0x5A // ch A/B analogue mute monitor
@@ -62,6 +63,27 @@
 #define TAS57XX_REG_CRAM_MODE  0x01
 #define TAS57XX_CRAM_ADAPTIVE  0x04
 #define TAS57XX_CRAM_SWITCH    0x01
+
+// P0-R42 picks each bridge's data: bits [5:4] channel B, [1:0] channel A,
+// 01 = its own channel, 10 = the other one (datasheet §8.4.2.29). The I2S left
+// frame lands on channel B (§8.3.9.4.1), so 0x12 feeds the left frame to both
+// bridges, the channel the output's mono downmix writes in step with the right.
+#define TAS57XX_DATA_PATH_STEREO 0x11
+#define TAS57XX_DATA_PATH_BRIDGE 0x12
+
+// P0-R60 bits [1:0]: 00 independent volumes, 01 channel A follows channel B
+// (§8.4.2.33). Linked, one write to R61 moves both bridges in the same ramp;
+// two separate writes leave them at different levels for an I2C transaction,
+// and paralleled bridges playing at different levels short into each other.
+#define TAS57XX_REG_VOL_CTRL       0x3C
+#define TAS57XX_VOL_CTRL_SEPARATE  0x00
+#define TAS57XX_VOL_CTRL_A_FOLLOWS 0x01
+
+// P1-R2 analog gain: bit 4 channel B, bit 0 channel A, set = -6 dB.
+#define TAS57XX_PAGE_ANALOG      0x01
+#define TAS57XX_REG_ANALOG_GAIN  0x02
+#define TAS57XX_ANALOG_GAIN_A_M6 0x01
+#define TAS57XX_ANALOG_GAIN_B_M6 0x10
 
 // P0-R37 error masks. Bit 3 ignores an MCLK halt; bit 2 ignores LRCK/SCLK
 // missing, which otherwise forces powerdown and wipes the miniDSP RAM.
@@ -177,7 +199,7 @@ typedef struct {
   long hf_size;
   char hf_path[48];   // where hf_buf was loaded from, for writing it back
   bool is_sub;        // true for index > 0 (sub / .1 channel)
-  bool is_biamp;      // loaded flow is bi-amp, whatever the power state
+  int flow;           // loaded flow: 1, 3 or 4 (0 none), whatever the power
   bool has_input_mix; // its input mixer is live in the DSP right now
 } tas57xx_dev_t;
 
@@ -201,6 +223,16 @@ static bool s_ch_muted[TAS57XX_CHANNELS] = {false, false};
 // Which input channel a bi-amp flow's mixer takes. Cached so it can be set
 // before dac_init() and re-applied after every flow download.
 static tas57xx_input_src_t s_input_src = TAS57XX_INPUT_MIX;
+
+/* A TAS5754M has no PBTL register: mono mode is the two full bridges wired in
+ * parallel and driven with an identical signal (datasheet §8.3.9.4.2,
+ * §9.2.2). Paralleled bridges fed different signals fight each other, so the
+ * bridged amp runs the ROM program with one data path, one volume and one
+ * analog gain, and never a stereo flow. The board config's dac.pbtl names
+ * the primary amp, as for a TAS58xx. */
+static bool tas57xx_is_bridged(const tas57xx_dev_t *d) {
+  return d == &s_devs[0] && dac_hw()->force_pbtl;
+}
 
 // Candidate TAS575x addresses (ADR strap 0x98/0x9A/0x9C/0x9E >> 1).
 // 0x4C is always treated as the mains (L/R) device at index 0.
@@ -402,6 +434,80 @@ static bool tas57xx_flow_has_input_mix(const uint8_t *stream) {
   return true;
 }
 
+/* What makes a flow HF1, HF3 or HF4 is its program: coefficients change with
+ * the tuning and the sample rate, the instruction RAM never does (the 44.1 and
+ * 48 kHz bases carry identical program bytes). So a flow is recognised by a
+ * CRC-32 (zlib's) over its writes to the instruction pages: page, register and
+ * data bytes of each, page selects left out. */
+static const struct {
+  uint32_t crc;
+  int flow;
+} tas57xx_known_programs[] = {
+    {0x79678d17, 1}, // HybridFlow 1, full-range stereo
+    {0x66c18c5f, 3}, // HybridFlow 3, bi-amp 1.1
+    {0x3f60e3d8, 4}, // HybridFlow 4, mono
+};
+
+static uint32_t tas57xx_crc32(uint32_t crc, const uint8_t *p, size_t n) {
+  crc = ~crc;
+  while (n--) {
+    crc ^= *p++;
+    for (int k = 0; k < 8; k++) {
+      crc = (crc >> 1) ^ (0xEDB88320U & (0U - (crc & 1U)));
+    }
+  }
+  return ~crc;
+}
+
+static uint32_t tas57xx_program_crc(const uint8_t *stream) {
+  uint32_t crc = 0;
+  uint8_t page = 0;
+  for (int pos = 0; !(stream[pos] == 0xFF && stream[pos + 1] == 0xFF);) {
+    const uint8_t reg = stream[pos];
+    const uint8_t len = stream[pos + 1];
+    const uint8_t *data = &stream[pos + 2];
+    if (reg == TAS57XX_REG_PAGE && len == 1) {
+      page = data[0];
+    } else if (page >= TAS57XX_PAGE_PROGRAM_FIRST) {
+      const uint8_t head[2] = {page, reg};
+      crc = tas57xx_crc32(crc, head, sizeof(head));
+      crc = tas57xx_crc32(crc, data, len);
+    }
+    pos += 2 + len;
+  }
+  return crc;
+}
+
+/* Which flow a stream holds. A program this table does not know, such as one
+ * from another PurePath version, falls back to the input-mixer test that
+ * told HF1 and HF3 apart before; a mono flow is only ever recognised by its
+ * program, so an unknown one is never treated as safe for a bridged amp. */
+static int tas57xx_flow_kind(const uint8_t *stream) {
+  const uint32_t crc = tas57xx_program_crc(stream);
+  for (size_t i = 0;
+       i < sizeof(tas57xx_known_programs) / sizeof(tas57xx_known_programs[0]);
+       i++) {
+    if (tas57xx_known_programs[i].crc == crc) {
+      return tas57xx_known_programs[i].flow;
+    }
+  }
+  const int guess = tas57xx_flow_has_input_mix(stream) ? 3 : 1;
+  ESP_LOGW(TAG, "Unrecognised flow program (crc %08" PRIx32 "), taken as HF%d",
+           crc, guess);
+  return guess;
+}
+
+/* HF1 and HF3 are stereo flows: on paralleled bridges two different outputs
+ * fight. HF4 is mono only (SLAU577A §8), so it is the one flow a bridged
+ * primary may run and the one a stereo primary may not. A sub's flow is the
+ * user's own (tas57xx_fw<i>.bin), whatever it is. */
+static bool tas57xx_flow_allowed(const tas57xx_dev_t *d, int flow) {
+  if (d != &s_devs[0]) {
+    return true;
+  }
+  return tas57xx_is_bridged(d) ? flow == 4 : (flow == 1 || flow == 3);
+}
+
 /**
  * Point a bi-amp flow's input mixer at the left channel, the right channel or
  * their average. Coefficient RAM is double buffered, so each slot is written
@@ -529,6 +635,51 @@ static esp_err_t tas57xx_write_seq(tas57xx_dev_t *d,
 }
 
 /**
+ * Feed both bridges of a bridged amp from one channel, at one volume and one
+ * analog gain (matched to the quieter of the two). Called on every programming
+ * pass: before any flow download with `after_flow` false, and once more at the
+ * end with it true.
+ *
+ * A stereo amp gets the reset defaults back before its flow goes down, so a
+ * board switched out of PBTL without a power cycle does not keep playing one
+ * channel; the flow may then route R42 as it likes. A bridged amp takes no
+ * flow, and gets its settings after everything else, since they are what
+ * stand between a stereo signal and two paralleled bridges.
+ */
+static void tas57xx_write_data_path(tas57xx_dev_t *d, bool after_flow) {
+  const bool bridged = tas57xx_is_bridged(d);
+  if (bridged != after_flow) {
+    return;
+  }
+  const uint8_t page0 = 0x00;
+  const uint8_t path =
+      bridged ? TAS57XX_DATA_PATH_BRIDGE : TAS57XX_DATA_PATH_STEREO;
+  const uint8_t vol_ctrl =
+      bridged ? TAS57XX_VOL_CTRL_A_FOLLOWS : TAS57XX_VOL_CTRL_SEPARATE;
+  board_i2c_write(d->handle, TAS57XX_REG_PAGE, &page0, sizeof(page0));
+  board_i2c_write(d->handle, TAS57XX_REG_DATA_PATH, &path, sizeof(path));
+  board_i2c_write(d->handle, TAS57XX_REG_VOL_CTRL, &vol_ctrl, sizeof(vol_ctrl));
+  if (!bridged) {
+    return;
+  }
+
+  const uint8_t page_analog = TAS57XX_PAGE_ANALOG;
+  uint8_t gain = 0;
+  board_i2c_write(d->handle, TAS57XX_REG_PAGE, &page_analog,
+                  sizeof(page_analog));
+  if (board_i2c_read(d->handle, TAS57XX_REG_ANALOG_GAIN, &gain, 1) == ESP_OK &&
+      (gain & (TAS57XX_ANALOG_GAIN_A_M6 | TAS57XX_ANALOG_GAIN_B_M6)) != 0) {
+    gain |= TAS57XX_ANALOG_GAIN_A_M6 | TAS57XX_ANALOG_GAIN_B_M6;
+    board_i2c_write(d->handle, TAS57XX_REG_ANALOG_GAIN, &gain, sizeof(gain));
+  }
+  board_i2c_write(d->handle, TAS57XX_REG_PAGE, &page0, sizeof(page0));
+  ESP_LOGI(TAG,
+           "@0x%02X bridged (PBTL): both bridges play the left channel, "
+           "volume linked",
+           d->addr);
+}
+
+/**
  * Program a device. A hybrid flow owns the audio configuration — routing,
  * crossover, EQ, dynamics — but not the board's clock source or mute pin, so
  * the init sequence is replayed after the download to take those back.
@@ -537,6 +688,7 @@ static void tas57xx_program_device(tas57xx_dev_t *d) {
   write_cmd(d->handle, TAS57XX_MUTE, NULL);
   write_cmd(d->handle, TAS57XX_STANDBY, NULL);
   tas57xx_write_seq(d, tas57xx_init_seq);
+  tas57xx_write_data_path(d, false);
 
   // The ROM program runs happily on a BCK-derived PLL, but the miniDSP needs a
   // real MCLK. Whether the pin is wired is a board fact the build cannot know,
@@ -631,12 +783,14 @@ static void tas57xx_program_device(tas57xx_dev_t *d) {
   if (download) {
     s_flow_resident = true;
     tas57xx_verify_hf(d);
-    d->has_input_mix = tas57xx_flow_has_input_mix(d->hf_buf);
+    // Only HF3 has the mixer; written blind, its slots must not land on HF4.
+    d->has_input_mix = d->flow == 3 && tas57xx_flow_has_input_mix(d->hf_buf);
     ESP_LOGI(TAG, "@0x%02X flow input mixer: %s", d->addr,
              d->has_input_mix ? "present, channel selectable" : "not present");
     // A flow carries whichever input channel it was authored with.
     tas57xx_write_input_mix(d);
   }
+  tas57xx_write_data_path(d, true);
 }
 
 static void tas57xx_seed_default_flow(void);
@@ -653,7 +807,8 @@ static void tas57xx_load_hf(int i, bool multi) {
   if (d->addr == TAS578x) {
     return;
   }
-  if (i == 0) {
+  // HF1 is a stereo flow, so a bridged amp is never seeded with it.
+  if (i == 0 && !tas57xx_is_bridged(d)) {
     tas57xx_seed_default_flow();
   }
 
@@ -696,8 +851,20 @@ static void tas57xx_load_hf(int i, bool multi) {
       snprintf(d->hf_path, sizeof(d->hf_path), "%s", path);
       // Which tuning map applies is a property of the file, so settle it here
       // rather than at download — the amp may never have been powered up.
-      d->is_biamp = tas57xx_flow_has_input_mix(d->hf_buf);
-      return;
+      d->flow = tas57xx_flow_kind(d->hf_buf);
+      if (tas57xx_flow_allowed(d, d->flow)) {
+        return;
+      }
+      // Left on flash: wiring is a board fact, and the board may change back.
+      ESP_LOGW(TAG,
+               "%s is HybridFlow %d, which @0x%02X cannot run %s - ignoring it",
+               path, d->flow, d->addr,
+               tas57xx_is_bridged(d) ? "bridged (PBTL)" : "in stereo");
+      free(d->hf_buf);
+      d->hf_buf = NULL;
+      d->hf_size = 0;
+      d->hf_path[0] = '\0';
+      d->flow = 0;
     }
   }
 
@@ -715,6 +882,9 @@ static void tas57xx_load_hf(int i, bool multi) {
     ESP_LOGW(TAG,
              "No HF at %s — mains @0x%02X runs the built-in stereo flow while "
              "a sub is fitted",
+             path, d->addr);
+  } else if (tas57xx_is_bridged(d)) {
+    ESP_LOGI(TAG, "No mono HF at %s — bridged @0x%02X runs the ROM program",
              path, d->addr);
   } else {
     ESP_LOGI(TAG, "No HF at %s — @0x%02X runs the built-in stereo flow", path,
@@ -742,20 +912,23 @@ static bool s_hf1_dirty = false;
  * differently, so the bi-amp input mixer decides which map applies — tuning a
  * flow with the wrong one would scribble over unrelated coefficients.
  */
-static tas57xx_dev_t *tas57xx_flow_dev(bool want_biamp) {
-  if (s_dev_count == 0 || s_devs[0].hf_buf == NULL ||
-      s_devs[0].is_biamp != want_biamp) {
+static tas57xx_dev_t *tas57xx_flow_dev(int flow) {
+  if (s_dev_count == 0 || s_devs[0].hf_buf == NULL || s_devs[0].flow != flow) {
     return NULL;
   }
   return &s_devs[0];
 }
 
 static tas57xx_dev_t *tas57xx_hf1_dev(void) {
-  return tas57xx_flow_dev(false);
+  return tas57xx_flow_dev(1);
 }
 
 static tas57xx_dev_t *tas57xx_hf3_dev(void) {
-  return tas57xx_flow_dev(true);
+  return tas57xx_flow_dev(3);
+}
+
+static tas57xx_dev_t *tas57xx_hf4_dev(void) {
+  return tas57xx_flow_dev(4);
 }
 
 // Caller must hold s_dac_mutex.
@@ -817,6 +990,10 @@ static void tas57xx_hf1_load_config_locked(void) {
 bool dac_tas57xx_has_minidsp(void) {
   // Set by init and never changed after, so no lock is needed to read it.
   return s_dev_count > 0 && s_devs[0].addr != TAS578x;
+}
+
+bool dac_tas57xx_is_bridged(void) {
+  return s_dev_count > 0 && tas57xx_is_bridged(&s_devs[0]);
 }
 
 bool dac_tas57xx_hf1_available(void) {
@@ -951,7 +1128,7 @@ static esp_err_t tas57xx_reload_flow_locked(tas57xx_dev_t *d) {
     free(d->hf_buf);
     d->hf_buf = buf;
     d->hf_size = size;
-    d->is_biamp = tas57xx_flow_has_input_mix(d->hf_buf);
+    d->flow = tas57xx_flow_kind(d->hf_buf);
   } else {
     free(buf);
     err = ESP_FAIL;
@@ -1178,6 +1355,173 @@ esp_err_t dac_tas57xx_hf3_revert(void) {
   return err;
 }
 
+/* ---- HybridFlow 4 (mono) tuning --------------------------------------- */
+
+#define HF4_CONFIG_PATH "/spiffs/hf/hf4.cfg"
+
+static tas57xx_hf4_config_t s_hf4;
+static bool s_hf4_ready = false;
+static bool s_hf4_dirty = false;
+
+// Caller must hold s_dac_mutex.
+static void tas57xx_hf4_load_config_locked(void) {
+  if (s_hf4_ready) {
+    return;
+  }
+  tas57xx_hf4_defaults(&s_hf4);
+  s_hf4.sample_rate_hz = s_i2s_rate_hz;
+
+  tas57xx_dev_t *d = tas57xx_hf4_dev();
+  if (d == NULL) {
+    return; // no flow loaded yet, so try again once there is one
+  }
+  s_hf4_ready = true;
+  tas57xx_hf4_read(d->hf_buf, (size_t)d->hf_size, s_hf4.sample_rate_hz, &s_hf4);
+
+  FILE *f = fopen(HF4_CONFIG_PATH, "rb");
+  if (!f) {
+    return;
+  }
+  tas57xx_hf4_config_t saved;
+  size_t n = fread(&saved, 1, sizeof(saved), f);
+  fclose(f);
+  if (n != sizeof(saved) || saved.magic != TAS57XX_HF4_CONFIG_MAGIC ||
+      saved.version != TAS57XX_HF4_CONFIG_VERSION) {
+    ESP_LOGW(TAG, "Ignoring unusable HF4 tuning at %s", HF4_CONFIG_PATH);
+    return;
+  }
+  saved.sample_rate_hz = s_i2s_rate_hz;
+
+  /* Prefer the saved shapes only while they still reproduce the flow, as for
+   * HF1 and HF3. */
+  uint8_t *scratch = malloc((size_t)d->hf_size);
+  if (scratch == NULL) {
+    return;
+  }
+  memcpy(scratch, d->hf_buf, (size_t)d->hf_size);
+  tas57xx_cram_sink_t sink = {.image = scratch,
+                              .image_size = (size_t)d->hf_size};
+  bool same = tas57xx_hf4_apply(&sink, &saved) == ESP_OK &&
+              memcmp(scratch, d->hf_buf, (size_t)d->hf_size) == 0;
+  free(scratch);
+
+  if (same) {
+    s_hf4 = saved;
+    ESP_LOGI(TAG, "Loaded HF4 tuning from %s", HF4_CONFIG_PATH);
+  } else {
+    ESP_LOGW(TAG,
+             "HF4 tuning at %s no longer matches the flow — showing the "
+             "flow's own tuning",
+             HF4_CONFIG_PATH);
+  }
+}
+
+bool dac_tas57xx_hf4_available(void) {
+  return tas57xx_hf4_dev() != NULL;
+}
+
+esp_err_t dac_tas57xx_hf4_get(tas57xx_hf4_config_t *cfg) {
+  if (!cfg || s_dac_mutex == NULL) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  xSemaphoreTake(s_dac_mutex, portMAX_DELAY);
+  tas57xx_hf4_load_config_locked();
+  *cfg = s_hf4;
+  xSemaphoreGive(s_dac_mutex);
+  return ESP_OK;
+}
+
+esp_err_t dac_tas57xx_hf4_set(const tas57xx_hf4_config_t *cfg) {
+  if (!cfg || s_dac_mutex == NULL) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  esp_err_t err = tas57xx_hf4_validate(cfg);
+  if (err != ESP_OK) {
+    return err;
+  }
+  xSemaphoreTake(s_dac_mutex, portMAX_DELAY);
+  tas57xx_hf4_load_config_locked();
+
+  tas57xx_dev_t *d = tas57xx_hf4_dev();
+  if (d == NULL) {
+    err = ESP_ERR_NOT_SUPPORTED;
+  } else if (!s_flow_resident) {
+    s_hf4 = *cfg;
+    s_hf4_dirty = true;
+  } else {
+    tas57xx_cram_sink_t sink = {.handle = d->handle};
+    err = tas57xx_hf4_apply(&sink, cfg);
+    if (err == ESP_OK) {
+      s_hf4 = *cfg;
+      s_hf4_dirty = true;
+    }
+  }
+  xSemaphoreGive(s_dac_mutex);
+  return err;
+}
+
+esp_err_t dac_tas57xx_hf4_commit(void) {
+  if (s_dac_mutex == NULL) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  xSemaphoreTake(s_dac_mutex, portMAX_DELAY);
+  tas57xx_hf4_load_config_locked();
+
+  tas57xx_dev_t *d = tas57xx_hf4_dev();
+  if (d == NULL || d->hf_path[0] == '\0') {
+    xSemaphoreGive(s_dac_mutex);
+    return ESP_ERR_NOT_SUPPORTED;
+  }
+
+  uint8_t *img = malloc((size_t)d->hf_size);
+  if (img == NULL) {
+    xSemaphoreGive(s_dac_mutex);
+    return ESP_ERR_NO_MEM;
+  }
+  memcpy(img, d->hf_buf, (size_t)d->hf_size);
+
+  tas57xx_cram_sink_t sink = {.image = img, .image_size = (size_t)d->hf_size};
+  esp_err_t err = tas57xx_hf4_apply(&sink, &s_hf4);
+  if (err == ESP_OK) {
+    err = tas57xx_write_atomic(d->hf_path, img, (size_t)d->hf_size);
+  }
+  if (err == ESP_OK) {
+    err = tas57xx_write_atomic(HF4_CONFIG_PATH, &s_hf4, sizeof(s_hf4));
+  }
+  if (err == ESP_OK) {
+    free(d->hf_buf);
+    d->hf_buf = img;
+    s_hf4_dirty = false;
+    ESP_LOGI(TAG, "Committed HF4 tuning to %s", d->hf_path);
+  } else {
+    free(img);
+  }
+  xSemaphoreGive(s_dac_mutex);
+  return err;
+}
+
+esp_err_t dac_tas57xx_hf4_revert(void) {
+  if (s_dac_mutex == NULL) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  xSemaphoreTake(s_dac_mutex, portMAX_DELAY);
+  tas57xx_dev_t *d = tas57xx_hf4_dev();
+  if (d == NULL || d->hf_path[0] == '\0') {
+    xSemaphoreGive(s_dac_mutex);
+    return ESP_ERR_NOT_SUPPORTED;
+  }
+
+  esp_err_t err = tas57xx_reload_flow_locked(d);
+  if (err == ESP_OK) {
+    s_hf4_ready = false;
+    s_hf4_dirty = false;
+    tas57xx_hf4_load_config_locked();
+    tas57xx_redownload_locked();
+  }
+  xSemaphoreGive(s_dac_mutex);
+  return err;
+}
+
 /**
  * Write an uncommitted audition back over a freshly downloaded flow. The
  * download restores the committed image, so without this the part would revert
@@ -1203,6 +1547,15 @@ static void tas57xx_replay_working_tuning_locked(void) {
       ESP_LOGI(TAG, "Replayed the uncommitted HF3 tuning");
     } else {
       ESP_LOGW(TAG, "Could not replay the uncommitted HF3 tuning");
+    }
+  }
+  d = s_hf4_dirty ? tas57xx_hf4_dev() : NULL;
+  if (d != NULL) {
+    tas57xx_cram_sink_t sink = {.handle = d->handle};
+    if (tas57xx_hf4_apply(&sink, &s_hf4) == ESP_OK) {
+      ESP_LOGI(TAG, "Replayed the uncommitted HF4 tuning");
+    } else {
+      ESP_LOGW(TAG, "Could not replay the uncommitted HF4 tuning");
     }
   }
 }
@@ -1275,7 +1628,7 @@ static void tas57xx_seed_default_flow(void) {
     ESP_LOGW(TAG, "No HybridFlow 1 base at %s", path);
     return;
   }
-  if (tas57xx_flow_has_input_mix(base)) {
+  if (tas57xx_flow_kind(base) != 1) {
     ESP_LOGE(TAG, "%s is not a HybridFlow 1 image", path);
   } else if (tas57xx_write_atomic(HF_WORK_PATH, base, (size_t)size) == ESP_OK) {
     ESP_LOGI(TAG, "No flow on flash - starting on HybridFlow 1 from %s", path);
@@ -1284,7 +1637,7 @@ static void tas57xx_seed_default_flow(void) {
 }
 
 bool dac_tas57xx_flow_base_available(int flow) {
-  if (flow != 1 && flow != 3) {
+  if (s_dev_count == 0 || !tas57xx_flow_allowed(&s_devs[0], flow)) {
     return false;
   }
   char path[64];
@@ -1304,7 +1657,7 @@ int dac_tas57xx_active_flow(void) {
   xSemaphoreTake(s_dac_mutex, portMAX_DELAY);
   int flow = 0;
   if (s_dev_count > 0 && s_devs[0].hf_buf != NULL) {
-    flow = s_devs[0].is_biamp ? 3 : 1;
+    flow = s_devs[0].flow;
   }
   xSemaphoreGive(s_dac_mutex);
   return flow;
@@ -1317,9 +1670,26 @@ static void tas57xx_reapply_saved_tuning_locked(tas57xx_dev_t *d, int flow) {
   union {
     tas57xx_hf1_config_t hf1;
     tas57xx_hf3_config_t hf3;
+    tas57xx_hf4_config_t hf4;
   } saved;
-  const char *path = flow == 3 ? HF3_CONFIG_PATH : HF1_CONFIG_PATH;
-  const size_t want = flow == 3 ? sizeof(saved.hf3) : sizeof(saved.hf1);
+  const char *path;
+  size_t want;
+  switch (flow) {
+  case 1:
+    path = HF1_CONFIG_PATH;
+    want = sizeof(saved.hf1);
+    break;
+  case 3:
+    path = HF3_CONFIG_PATH;
+    want = sizeof(saved.hf3);
+    break;
+  case 4:
+    path = HF4_CONFIG_PATH;
+    want = sizeof(saved.hf4);
+    break;
+  default:
+    return; // no tuning map for any other flow
+  }
 
   FILE *f = fopen(path, "rb");
   if (f == NULL) {
@@ -1330,21 +1700,30 @@ static void tas57xx_reapply_saved_tuning_locked(tas57xx_dev_t *d, int flow) {
   if (flow == 3 && n == want) {
     tas57xx_hf3_config_migrate(&saved.hf3);
   }
-  const bool usable =
-      n == want &&
-      (flow == 3 ? saved.hf3.magic == TAS57XX_HF3_CONFIG_MAGIC &&
-                       saved.hf3.version == TAS57XX_HF3_CONFIG_VERSION
-                 : saved.hf1.magic == TAS57XX_HF1_CONFIG_MAGIC &&
-                       saved.hf1.version == TAS57XX_HF1_CONFIG_VERSION);
+  bool usable = n == want;
+  if (usable) {
+    switch (flow) {
+    case 1:
+      usable = saved.hf1.magic == TAS57XX_HF1_CONFIG_MAGIC &&
+               saved.hf1.version == TAS57XX_HF1_CONFIG_VERSION;
+      saved.hf1.sample_rate_hz = s_i2s_rate_hz;
+      break;
+    case 3:
+      usable = saved.hf3.magic == TAS57XX_HF3_CONFIG_MAGIC &&
+               saved.hf3.version == TAS57XX_HF3_CONFIG_VERSION;
+      saved.hf3.sample_rate_hz = s_i2s_rate_hz;
+      break;
+    default:
+      usable = saved.hf4.magic == TAS57XX_HF4_CONFIG_MAGIC &&
+               saved.hf4.version == TAS57XX_HF4_CONFIG_VERSION;
+      saved.hf4.sample_rate_hz = s_i2s_rate_hz;
+      break;
+    }
+  }
+  // The base is rate-stamped, so the tuning is designed for that rate (above).
   if (!usable) {
     ESP_LOGW(TAG, "Ignoring unusable HF%d tuning at %s", flow, path);
     return;
-  }
-  // The base is rate-stamped, so the tuning has to be designed for that rate.
-  if (flow == 3) {
-    saved.hf3.sample_rate_hz = s_i2s_rate_hz;
-  } else {
-    saved.hf1.sample_rate_hz = s_i2s_rate_hz;
   }
 
   // A file size; an oversized file already failed to load.
@@ -1355,8 +1734,9 @@ static void tas57xx_reapply_saved_tuning_locked(tas57xx_dev_t *d, int flow) {
   }
   memcpy(img, d->hf_buf, (size_t)d->hf_size);
   tas57xx_cram_sink_t sink = {.image = img, .image_size = (size_t)d->hf_size};
-  esp_err_t err = flow == 3 ? tas57xx_hf3_apply(&sink, &saved.hf3)
-                            : tas57xx_hf1_apply(&sink, &saved.hf1);
+  esp_err_t err = flow == 1   ? tas57xx_hf1_apply(&sink, &saved.hf1)
+                  : flow == 3 ? tas57xx_hf3_apply(&sink, &saved.hf3)
+                              : tas57xx_hf4_apply(&sink, &saved.hf4);
   if (err == ESP_OK) {
     err = tas57xx_write_atomic(d->hf_path, img, (size_t)d->hf_size);
   }
@@ -1379,6 +1759,9 @@ static esp_err_t tas57xx_select_flow_locked(int flow, const uint8_t *base,
   if (d == NULL) {
     return ESP_ERR_INVALID_STATE;
   }
+  if (!tas57xx_flow_allowed(d, flow)) {
+    return ESP_ERR_NOT_SUPPORTED;
+  }
   if (d->hf_path[0] == '\0') {
     snprintf(d->hf_path, sizeof(d->hf_path), "%s", HF_WORK_PATH);
   }
@@ -1390,21 +1773,27 @@ static esp_err_t tas57xx_select_flow_locked(int flow, const uint8_t *base,
   }
   if (err == ESP_OK) {
     tas57xx_reapply_saved_tuning_locked(d, flow);
-    /* A different flow invalidates an audition outright — HF1 and HF3 share no
+    /* A different flow invalidates an audition outright — no two flows share a
      * coefficient map. A rate change only re-designs it, and the redownload
      * below replays it onto the new base. */
     const bool keep_hf1 = keep_tuning && s_hf1_dirty;
     const bool keep_hf3 = keep_tuning && s_hf3_dirty;
+    const bool keep_hf4 = keep_tuning && s_hf4_dirty;
     if (keep_hf1) {
       s_hf1.sample_rate_hz = s_i2s_rate_hz;
     }
     if (keep_hf3) {
       s_hf3.sample_rate_hz = s_i2s_rate_hz;
     }
+    if (keep_hf4) {
+      s_hf4.sample_rate_hz = s_i2s_rate_hz;
+    }
     s_hf1_ready = keep_hf1;
     s_hf1_dirty = keep_hf1;
     s_hf3_ready = keep_hf3;
     s_hf3_dirty = keep_hf3;
+    s_hf4_ready = keep_hf4;
+    s_hf4_dirty = keep_hf4;
     tas57xx_redownload_locked();
   }
   return err;
@@ -1450,19 +1839,21 @@ static esp_err_t tas57xx_clear_flow_locked(void) {
   free(d->hf_buf);
   d->hf_buf = NULL;
   d->hf_size = 0;
-  d->is_biamp = false;
+  d->flow = 0;
   d->has_input_mix = false;
   s_hf1_ready = false;
   s_hf3_ready = false;
   s_hf1_dirty = false;
   s_hf3_dirty = false;
+  s_hf4_ready = false;
+  s_hf4_dirty = false;
   tas57xx_redownload_locked();
   s_flow_resident = false;
   return ESP_OK;
 }
 
 esp_err_t dac_tas57xx_select_flow(int flow) {
-  if (flow != 0 && flow != 1 && flow != 3) {
+  if (flow != 0 && flow != 1 && flow != 3 && flow != 4) {
     return ESP_ERR_INVALID_ARG;
   }
   if (s_dac_mutex == NULL) {
@@ -1489,7 +1880,7 @@ esp_err_t dac_tas57xx_select_flow(int flow) {
   }
   // A mislabelled base would leave the editor tuning it through the wrong
   // coefficient map, so settle it before anything is overwritten.
-  if ((tas57xx_flow_has_input_mix(base) ? 3 : 1) != flow) {
+  if (tas57xx_flow_kind(base) != flow) {
     ESP_LOGE(TAG, "%s is not a HybridFlow %d image", path, flow);
     free(base);
     return ESP_ERR_INVALID_VERSION;
@@ -1916,7 +2307,7 @@ static void tas57xx_on_i2s_started(uint32_t sample_rate_hz) {
   }
   // Base paths are rate-stamped, so this reloads the matching twin and replays
   // the saved tuning onto it.
-  const int flow = s_devs[0].hf_buf != NULL ? (s_devs[0].is_biamp ? 3 : 1) : 0;
+  const int flow = s_devs[0].hf_buf != NULL ? s_devs[0].flow : 0;
   if (rate_changed && flow != 0) {
     tas57xx_install_base_locked(flow);
   }
@@ -1992,6 +2383,14 @@ static void tas57xx_apply_volume_locked(void) {
 
   for (int i = 0; i < s_dev_count; i++) {
     float dev_db = base_db + (s_devs[i].is_sub ? s_sub_offset_db : 0.0f);
+    // Paralleled bridges must play at one level, and with one speaker there
+    // is no channel to trim or mute.
+    // A bridged amp has R60 linking A to B, so B's register alone sets both.
+    if (tas57xx_is_bridged(&s_devs[i])) {
+      uint8_t reg_val = tas57xx_db_to_reg(dev_db);
+      write_cmd(s_devs[i].handle, TAS57XX_SET_VOLUME_B, &reg_val);
+      continue;
+    }
     for (int ch = 0; ch < TAS57XX_CHANNELS; ch++) {
       uint8_t reg_val = tas57xx_db_to_reg(
           s_ch_muted[ch] ? TAS57XX_VOL_MIN_DB : dev_db + s_ch_trim_db[ch]);
