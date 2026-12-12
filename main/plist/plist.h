@@ -335,13 +335,17 @@ size_t bplist_build_feedback_response(uint8_t *out, size_t capacity,
  * @param status_flags AirPlay status flags ("statusFlags")
  * @param pi Pairing UUID string
  * @param psi Public system identifier UUID string
+ * @param initial_volume_db Current volume in dB ("initialVolume", -30..0)
  * @return Length of generated bplist, or 0 on error
  */
-size_t bplist_build_info_response(
-    uint8_t *out, size_t capacity, const char *device_id,
-    const char *device_name, const char *model, const uint8_t *public_key,
-    size_t public_key_len, uint64_t features, int64_t protocol_version,
-    uint32_t status_flags, const char *pi, const char *psi);
+size_t bplist_build_info_response(uint8_t *out, size_t capacity,
+                                  const char *device_id,
+                                  const char *device_name, const char *model,
+                                  const uint8_t *public_key,
+                                  size_t public_key_len, uint64_t features,
+                                  int64_t protocol_version,
+                                  uint32_t status_flags, const char *pi,
+                                  const char *psi, double initial_volume_db);
 
 /**
  * Build the POST /configure response: the accessory's Identifier (its pi),

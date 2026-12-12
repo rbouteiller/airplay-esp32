@@ -78,9 +78,11 @@ static void configure_codec(audio_format_t *fmt, const char *name, int64_t sr,
 }
 
 // Codec registry - add new codecs here
-// ct values: 2=ALAC, 4=AAC, 8=AAC-ELD, 64=OPUS (based on AirPlay 2 protocol)
-static const rtsp_codec_t codec_registry[] = {
-    {"ALAC", 2}, {"AAC", 4}, {"AAC-ELD", 8}, {"OPUS", 64}, {NULL, 0}};
+// ct values: 1=PCM (L16 big-endian, e.g. AirFlash), 2=ALAC, 4=AAC, 8=AAC-ELD,
+// 64=OPUS (based on AirPlay 2 protocol)
+static const rtsp_codec_t codec_registry[] = {{"PCM", 1},   {"ALAC", 2},
+                                              {"AAC", 4},   {"AAC-ELD", 8},
+                                              {"OPUS", 64}, {NULL, 0}};
 
 bool rtsp_codec_configure(int64_t type_id, audio_format_t *fmt,
                           int64_t sample_rate, int64_t samples_per_frame) {
@@ -662,7 +664,7 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
       size_t body_len = bplist_build_info_response(
           body, sizeof(body), device_id, device_name, AIRPLAY_MODEL, pk, 32,
           features, protocol_version, airplay_status_flags(), hap_get_pi(),
-          hap_get_psi());
+          hap_get_psi(), (double)conn->volume_db);
       if (body_len == 0) {
         ESP_LOGE(TAG, "Failed to build binary /info response");
         rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
@@ -2135,6 +2137,7 @@ static void handle_teardown(int socket, rtsp_conn_t *conn,
   // tears down and sets up again within half a second while its SYNCs keep
   // arriving; clearing then cost a ~0.75 s re-lock that the start skipped.
   ptp_clock_end_session();
+  ptp_clock_set_delay_req_enabled(false);
   conn->stream_active = false;
   conn->stream_paused =
       has_streams; // Keep session ready if only streams torn down
@@ -2253,6 +2256,7 @@ static void handle_setpeers(int socket, rtsp_conn_t *conn,
   // with no valid anchor, causing consecutive-early detection to
   // invalidate the anchor and break playback.
   ESP_LOGI(TAG, "SETPEERS: PTP peers changed, clock will re-lock");
+  ptp_clock_set_delay_req_enabled(true);
 
   rtsp_send_ok(socket, conn, req->cseq);
 }
