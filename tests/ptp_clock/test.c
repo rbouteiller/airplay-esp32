@@ -542,7 +542,31 @@ static void test_session_handover(void) {
   CHECK(ptp_clock_is_locked(), "other master between sessions: lock dropped");
 }
 
+static void test_delay_req_packet(void) {
+  const uint8_t id[8] = {0x44, 0xBD, 0x8D, 0xFF, 0xFE, 0xF2, 0x1A, 0x4C};
+  uint8_t sync[PTP_HEADER_SIZE] = {0};
+  sync[0] = 0x10; // transportSpecific 1, messageType SYNC
+  sync[1] = 0x12; // versionPTP copied as-is
+  sync[4] = 7;    // domainNumber
+  uint8_t pkt[PTP_DELAY_REQ_LEN];
+  memset(pkt, 0xAA, sizeof(pkt));
+  build_delay_req(pkt, sync, 0x1234, id);
+  CHECK(pkt[0] == (0x10 | PTP_MSG_DELAY_REQ), "messageType %02x", pkt[0]);
+  CHECK(pkt[1] == 0x12, "versionPTP %02x", pkt[1]);
+  CHECK(pkt[2] == 0 && pkt[3] == 44, "messageLength %u",
+        (pkt[2] << 8) | pkt[3]);
+  CHECK(pkt[4] == 7, "domainNumber %u", pkt[4]);
+  CHECK(memcmp(pkt + 20, id, 8) == 0, "clockIdentity not copied");
+  CHECK(pkt[30] == 0x12 && pkt[31] == 0x34, "sequenceId");
+  CHECK(pkt[32] == 0x01, "controlField %02x", pkt[32]);
+  CHECK(pkt[33] == 0x7F, "logMessageInterval %02x", pkt[33]);
+  for (int i = 34; i < PTP_DELAY_REQ_LEN; i++) {
+    CHECK(pkt[i] == 0, "originTimestamp byte %d not zero", i);
+  }
+}
+
 int main(void) {
+  test_delay_req_packet();
   test_delayed_first_sample();
   test_delay_burst_ignored();
   test_backward_step_followed();

@@ -9,6 +9,9 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#ifdef ESP_PLATFORM
+#include "esp_mac.h"
+#endif
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -30,6 +33,13 @@ static const char *TAG = "ptp_clock";
 #define PTP_MSG_FOLLOW_UP  0x8
 #define PTP_MSG_DELAY_RESP 0x9
 #define PTP_MSG_ANNOUNCE   0xB
+
+// Delay_Req: common header + originTimestamp.  Senders such as AirFlash (the
+// Windows AirPlay 2 sender) act as PTP grandmaster and refuse to start the
+// stream until the receiver has opened a delay exchange; iPhones and Macs
+// don't need it, which is why a purely passive listener went unnoticed.
+#define PTP_DELAY_REQ_LEN         44
+#define PTP_DELAY_REQ_INTERVAL_MS 1000
 
 // PTP header size and timestamp offset
 #define PTP_HEADER_SIZE      34
@@ -143,6 +153,14 @@ static struct {
   // master is checked against the samples again.
   bool session_ended;
   uint8_t last_sync_source_port_identity[10];
+
+  // Delay_Req state (only touched from ptp_task, except delay_req_enabled)
+  volatile bool delay_req_enabled; // set while an AirPlay session is active
+  uint16_t delay_req_seq;
+  uint32_t last_delay_req_ms;
+  uint32_t delay_req_sent;
+  uint32_t delay_resp_received;
+  uint8_t clock_identity[8];
 } ptp = {0};
 
 // PTP packets and RTSP session changes run on different tasks (and cores).
@@ -475,6 +493,102 @@ static void process_ptp_message(const uint8_t *data, size_t len,
   log_offset_update(&log);
 }
 
+// Build an IEEE 1588 Delay_Req (44 bytes) answering the given SYNC header.
+// The profile fields (transportSpecific, versionPTP) and the domain are copied
+// from the master's SYNC: AirFlash rejects a Delay_Req whose profile or
+// version differs from its own ("profile_or_version").
+static void build_delay_req(uint8_t *pkt, const uint8_t *sync, uint16_t seq,
+                            const uint8_t clock_identity[8]) {
+  memset(pkt, 0, PTP_DELAY_REQ_LEN);
+  pkt[0] = (uint8_t)((sync[0] & 0xF0) | PTP_MSG_DELAY_REQ); // transportSpecific
+  pkt[1] = sync[1]; // versionPTP (and minorVersionPTP) as the master
+  pkt[2] = 0;
+  pkt[3] = PTP_DELAY_REQ_LEN; // messageLength
+  pkt[4] = sync[4];           // domainNumber
+  memcpy(pkt + 20, clock_identity, 8);
+  pkt[28] = 0;
+  pkt[29] = 1; // portNumber
+  pkt[30] = (uint8_t)(seq >> 8);
+  pkt[31] = (uint8_t)seq;
+  pkt[32] = 0x01; // controlField: Delay_Req
+  pkt[33] = 0x7F; // logMessageInterval: not applicable
+}
+
+static void init_clock_identity(void) {
+  uint8_t mac[6] = {0x02, 0, 0, 0, 0, 0x01};
+#ifdef ESP_PLATFORM
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+#endif
+  // EUI-64 from the MAC (IEEE 1588 Annex 7.5.2.2.2): insert FF FE in the
+  // middle.
+  ptp.clock_identity[0] = mac[0];
+  ptp.clock_identity[1] = mac[1];
+  ptp.clock_identity[2] = mac[2];
+  ptp.clock_identity[3] = 0xFF;
+  ptp.clock_identity[4] = 0xFE;
+  ptp.clock_identity[5] = mac[3];
+  ptp.clock_identity[6] = mac[4];
+  ptp.clock_identity[7] = mac[5];
+}
+
+// After a SYNC from the master, open the delay exchange the master is waiting
+// for: send a Delay_Req back to the SYNC's source on the event port.  Rate
+// limited, and only while a session is active so the receiver stays silent
+// towards other PTP masters on the network when idle.
+static void maybe_send_delay_req(const uint8_t *data, size_t len,
+                                 const struct sockaddr_in *src) {
+  if (!ptp.delay_req_enabled || len < PTP_HEADER_SIZE ||
+      (data[0] & 0x0F) != PTP_MSG_SYNC || ptp.event_socket < 0) {
+    return;
+  }
+  uint64_t expected = ptp_clock_get_master_clock_id();
+  if (expected != 0 && parse_ptp_clock_id(data) != expected) {
+    return;
+  }
+  uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+  if (ptp.delay_req_sent != 0 &&
+      (now_ms - ptp.last_delay_req_ms) < PTP_DELAY_REQ_INTERVAL_MS) {
+    return;
+  }
+
+  uint8_t pkt[PTP_DELAY_REQ_LEN];
+  build_delay_req(pkt, data, ++ptp.delay_req_seq, ptp.clock_identity);
+
+  struct sockaddr_in dst = *src;
+  dst.sin_port = htons(PTP_EVENT_PORT);
+  ssize_t sent = sendto(ptp.event_socket, pkt, sizeof(pkt), 0,
+                        (const struct sockaddr *)&dst, sizeof(dst));
+  ptp.last_delay_req_ms = now_ms;
+  if (sent == (ssize_t)sizeof(pkt)) {
+    if (ptp.delay_req_sent++ == 0) {
+      char ip[16];
+      inet_ntop(AF_INET, &dst.sin_addr, ip, sizeof(ip));
+      ESP_LOGI(TAG, "Delay_Req -> %s (domain %u): opening delay exchange", ip,
+               (unsigned)data[4]);
+      ESP_LOGI(
+          TAG,
+          "master SYNC header: %02x %02x len=%02x%02x dom=%02x flags=%02x%02x "
+          "clk=%02x%02x%02x%02x%02x%02x%02x%02x port=%02x%02x ctl=%02x "
+          "logint=%02x",
+          data[0], data[1], data[2], data[3], data[4], data[6], data[7],
+          data[20], data[21], data[22], data[23], data[24], data[25], data[26],
+          data[27], data[28], data[29], data[32], data[33]);
+      ESP_LOGI(TAG, "our Delay_Req header:  %02x %02x len=%02x%02x dom=%02x",
+               pkt[0], pkt[1], pkt[2], pkt[3], pkt[4]);
+    }
+  } else {
+    ESP_LOGW(TAG, "Delay_Req send failed: %d", errno);
+  }
+}
+
+void ptp_clock_set_delay_req_enabled(bool enabled) {
+  if (enabled && !ptp.delay_req_enabled) {
+    ptp.delay_req_sent = 0;
+    ptp.delay_resp_received = 0;
+  }
+  ptp.delay_req_enabled = enabled;
+}
+
 // Create and bind multicast socket
 static int create_ptp_socket(uint16_t port) {
   int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -563,9 +677,13 @@ static void ptp_task(void *pvParameters) {
     } else {
       // Check event port (SYNC messages)
       if (ptp.event_socket >= 0 && FD_ISSET(ptp.event_socket, &read_fds)) {
-        ssize_t len = recv(ptp.event_socket, buffer, sizeof(buffer), 0);
+        struct sockaddr_in src = {0};
+        socklen_t src_len = sizeof(src);
+        ssize_t len = recvfrom(ptp.event_socket, buffer, sizeof(buffer), 0,
+                               (struct sockaddr *)&src, &src_len);
         if (len > 0) {
           process_ptp_message(buffer, (size_t)len, true);
+          maybe_send_delay_req(buffer, (size_t)len, &src);
         }
       }
 
@@ -573,6 +691,11 @@ static void ptp_task(void *pvParameters) {
       if (ptp.general_socket >= 0 && FD_ISSET(ptp.general_socket, &read_fds)) {
         ssize_t len = recv(ptp.general_socket, buffer, sizeof(buffer), 0);
         if (len > 0) {
+          if (ptp.delay_req_enabled && (size_t)len >= PTP_HEADER_SIZE &&
+              (buffer[0] & 0x0F) == PTP_MSG_DELAY_RESP &&
+              ptp.delay_resp_received++ == 0) {
+            ESP_LOGI(TAG, "Delay_Resp received: delay exchange is working");
+          }
           process_ptp_message(buffer, (size_t)len, false);
         }
       }
@@ -603,6 +726,7 @@ esp_err_t ptp_clock_init(void) {
   portEXIT_CRITICAL(&ptp_state_mux);
   ptp.event_socket = -1;
   ptp.general_socket = -1;
+  init_clock_identity();
 
   // Create sockets
   ptp.event_socket = create_ptp_socket(PTP_EVENT_PORT);
