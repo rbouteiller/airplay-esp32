@@ -90,6 +90,41 @@ static const char *TAG = "ptp_clock";
 // sample_clock_id when samples from more than one master have been mixed.
 #define PTP_CLOCK_ID_MIXED UINT64_MAX
 
+// Master changes.  A PTP master's time is always its own device clock, so a
+// change of master is always a jump in the timeline -- by the difference
+// between the two devices' clocks (31 minutes and 26.7 days on the board) --
+// and following the new master means adjusting the offset by that much.  The
+// anchor, though, is in the old master's timeline, and adding a HomePod to a
+// playing group moves the grandmaster to it with only SETPEERS: no new anchor
+// comes until the next pause/play.  Followed as is, the jump put the playing
+// anchor that far out; ignored, the lock timed out.  So the jump is measured
+// and kept in rebase_ns: offsets stay in the anchor's timeline, and a later
+// anchor in the new master's timeline is moved into it.
+//
+// The new master shows up in one of two ways.  Its SYNCs can carry the clock
+// identity the anchor named (seen on the board) -- caught as a jump below.
+// Or the named clock goes silent while another group peer sends SYNCs: that
+// peer is followed once the named one has been silent this long (it sends at
+// 8 Hz)...
+#define HANDOVER_SILENT_MS 1000
+// ...and its offset measured over this many SYNCs, the least delayed of which
+// fixes how far its timeline sits from the anchor's (rebase_ns).
+#define HANDOVER_SAMPLES 8
+#define PTP_MAX_PEERS    8
+// A jump this large under the named clock identity is a change of master, not
+// queuing delay -- congestion held SYNCs up to ~700 ms -- so it is measured the
+// same way and absorbed into rebase_ns instead of the offset...
+#define TIMELINE_STEP_NS 1000000000LL // 1 s
+// ...provided enough of the measured SYNCs agree: at least half within this
+// of the least delayed.  On the board, two whole 8-SYNC measurements of a real
+// jump were thrown out by one or two samples 50+ ms off during the change, so
+// a few late ones may be ignored; a lone stray sample cannot gather the rest.
+#define TIMELINE_SPREAD_NS OUTLIER_THRESHOLD_NS
+#define TIMELINE_AGREE     (HANDOVER_SAMPLES / 2)
+// A measurement that has seen this many SYNCs without collecting
+// HANDOVER_SAMPLES off the anchor's timeline is judged on what it has.
+#define MEASURE_MAX_SEEN (HANDOVER_SAMPLES * 2)
+
 // PTP state, grouped by alignment to avoid padding on 32-bit targets.
 static struct {
   int64_t filtered_offset_ns; // PTP_time = local_time + offset
@@ -107,6 +142,16 @@ static struct {
 
   // Master clock filter (0 = accept any master)
   uint64_t expected_clock_id;
+  // A master followed by handover has its own timeline; its offsets are
+  // reported less this, in the timeline of the master the anchor named.
+  int64_t rebase_ns;
+  int64_t measured_ns[HANDOVER_SAMPLES]; // samples off the anchor's timeline
+  uint64_t handover_clock_id;   // nonzero while the new master is measured
+  uint32_t expected_last_rx_ms; // last SYNC/FOLLOW_UP from expected_clock_id
+  uint32_t peer_ips[PTP_MAX_PEERS]; // IPv4, network order, from SETPEERS
+  uint8_t peer_count;
+  uint8_t handover_samples; // entries in measured_ns
+  uint8_t measure_seen;     // SYNCs seen while measuring
   // Master behind the samples since the last reset (0 = none yet,
   // PTP_CLOCK_ID_MIXED = more than one).
   uint64_t sample_clock_id;
@@ -154,6 +199,13 @@ static portMUX_TYPE ptp_state_mux = portMUX_INITIALIZER_UNLOCKED;
 typedef struct {
   bool stepped;
   bool locked;
+  bool handover_measured;
+  bool step_started;
+  bool step_dropped;
+  int64_t step_ns;
+  uint64_t handover_from;
+  uint64_t handover_to;
+  int64_t rebase_ns;
   int64_t fall_ns;
   int64_t offset_ns;
   int64_t deviation_ns;
@@ -163,6 +215,24 @@ typedef struct {
 } ptp_update_log_t;
 
 static void log_offset_update(const ptp_update_log_t *log) {
+  if (log->handover_to != 0) {
+    ESP_LOGI(TAG,
+             "master %016llx silent, following group peer %016llx "
+             "(grandmaster moved)",
+             (unsigned long long)log->handover_from,
+             (unsigned long long)log->handover_to);
+  }
+  if (log->step_started) {
+    ESP_LOGI(TAG, "master's timeline jumped %+lld ms, measuring it",
+             (long long)(log->step_ns / 1000000));
+  }
+  if (log->step_dropped) {
+    ESP_LOGI(TAG, "timeline jump not confirmed, ignored");
+  }
+  if (log->handover_measured) {
+    ESP_LOGI(TAG, "master's timeline is %+lld ns from the anchor's, rebased",
+             (long long)log->rebase_ns);
+  }
   if (log->stepped) {
     ESP_LOGI(TAG, "offset fell by %lld ms and stayed there, following it",
              (long long)(log->fall_ns / 1000000));
@@ -345,6 +415,96 @@ static void update_offset(int64_t new_offset_ns, uint64_t src_clock_id,
   }
 }
 
+// Caller holds ptp_state_mux.  Judge a finished measurement: the least
+// delayed sample sets the rebase if at least TIMELINE_AGREE samples sit within
+// TIMELINE_SPREAD_NS of it.
+static void finish_measurement(uint64_t src_clock_id, ptp_update_log_t *log) {
+  int64_t best = 0;
+  for (uint8_t i = 0; i < ptp.handover_samples; i++) {
+    if (i == 0 || ptp.measured_ns[i] > best) {
+      best = ptp.measured_ns[i];
+    }
+  }
+  uint8_t agree = 0;
+  for (uint8_t i = 0; i < ptp.handover_samples; i++) {
+    if (best - ptp.measured_ns[i] <= TIMELINE_SPREAD_NS) {
+      agree++;
+    }
+  }
+  ptp.handover_clock_id = 0;
+  if (agree < TIMELINE_AGREE) {
+    log->step_dropped = true;
+    return;
+  }
+  ptp.rebase_ns = best - ptp.filtered_offset_ns;
+  ptp.sample_clock_id = src_clock_id;
+  log->handover_measured = true;
+  log->rebase_ns = ptp.rebase_ns;
+}
+
+// Caller holds ptp_state_mux.  Every measured offset passes through here.
+// A sample more than TIMELINE_STEP_NS off the anchor's timeline starts (or
+// joins) a measurement of where the master's timeline now sits; afterwards its
+// offsets carry on in the anchor's timeline, so a playing stream sees no step.
+// Samples still on the anchor's timeline keep feeding the filter meanwhile.
+// Measured samples do not refresh the lock: with nothing else arriving it runs
+// out after LOCK_TIMEOUT_MS, and an unlocked clock follows a jump the old way.
+static void accept_sample(int64_t offset_ns, uint64_t src_clock_id,
+                          uint32_t sync_received_ms, ptp_update_log_t *log) {
+  int64_t jump = offset_ns - ptp.rebase_ns - ptp.filtered_offset_ns;
+  bool off_timeline = ptp.sample_count > 0 &&
+                      ptp.previous_offset_time_ms != 0 &&
+                      (jump > TIMELINE_STEP_NS || jump < -TIMELINE_STEP_NS);
+  if (ptp.handover_clock_id == 0 && off_timeline && ptp.locked) {
+    ptp.handover_clock_id = src_clock_id;
+    ptp.handover_samples = 0;
+    ptp.measure_seen = 0;
+    log->step_started = true;
+    log->step_ns = jump;
+  }
+  if (ptp.handover_clock_id == 0) {
+    update_offset(offset_ns - ptp.rebase_ns, src_clock_id, sync_received_ms,
+                  log);
+    return;
+  }
+
+  ptp.measure_seen++;
+  if (!off_timeline) {
+    if (src_clock_id != ptp.sample_clock_id) {
+      // A new master already on the anchor's timeline (not expected, as each
+      // master runs on its own clock, but then there is nothing to measure).
+      ptp.handover_clock_id = 0;
+      ptp.sample_clock_id = src_clock_id;
+    }
+    update_offset(offset_ns - ptp.rebase_ns, src_clock_id, sync_received_ms,
+                  log);
+  } else if (ptp.handover_samples < HANDOVER_SAMPLES) {
+    ptp.measured_ns[ptp.handover_samples++] = offset_ns;
+  }
+  if (ptp.handover_clock_id != 0 && (ptp.handover_samples >= HANDOVER_SAMPLES ||
+                                     ptp.measure_seen >= MEASURE_MAX_SEEN)) {
+    finish_measurement(src_clock_id, log);
+  }
+}
+
+// Caller holds ptp_state_mux.  Whether a SYNC from src_ip, a clock other than
+// the expected one, is the group's new grandmaster.  Only a group peer named
+// by SETPEERS qualifies, so an Apple TV or HomePod playing elsewhere on the
+// network never does, and only once the expected master has gone quiet.
+static bool may_follow(uint32_t src_ip, uint32_t now_ms) {
+  if (ptp.handover_clock_id != 0 || ptp.session_ended ||
+      ptp.sample_count == 0 || src_ip == 0 ||
+      (now_ms - ptp.expected_last_rx_ms) < HANDOVER_SILENT_MS) {
+    return false;
+  }
+  for (uint8_t i = 0; i < ptp.peer_count; i++) {
+    if (ptp.peer_ips[i] == src_ip) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Process SYNC message (records receive time)
 static void process_sync(const uint8_t *data, size_t len, uint16_t seq,
                          ptp_update_log_t *log) {
@@ -375,7 +535,7 @@ static void process_sync(const uint8_t *data, size_t len, uint16_t seq,
       ptp_time_ns = (uint64_t)((int64_t)ptp_time_ns + correction_field);
     }
     int64_t offset = (int64_t)ptp_time_ns - ptp.last_sync_local_ns;
-    update_offset(offset, parse_ptp_clock_id(data), ptp.last_sync_received_ms,
+    accept_sample(offset, parse_ptp_clock_id(data), ptp.last_sync_received_ms,
                   log);
     ptp.awaiting_followup = false;
   }
@@ -420,14 +580,15 @@ static void process_followup(const uint8_t *data, size_t len, uint16_t seq,
 
     // offset = PTP_time - local_time_at_sync_receipt
     int64_t offset = (int64_t)ptp_time_ns - ptp.last_sync_local_ns;
-    update_offset(offset, parse_ptp_clock_id(data), ptp.last_sync_received_ms,
+    accept_sample(offset, parse_ptp_clock_id(data), ptp.last_sync_received_ms,
                   log);
   }
 }
 
-// Process received PTP message
-static void process_ptp_message(const uint8_t *data, size_t len,
-                                bool is_event_port) {
+// Process received PTP message.  src_ip (IPv4, network order, 0 = unknown) is
+// only needed for a SYNC, the one message a handover starts on.
+static void process_ptp_packet(const uint8_t *data, size_t len,
+                               bool is_event_port, uint32_t src_ip) {
   if (len < PTP_HEADER_SIZE) {
     return;
   }
@@ -443,7 +604,20 @@ static void process_ptp_message(const uint8_t *data, size_t len,
   if (ptp.expected_clock_id != 0 &&
       (msg_type == PTP_MSG_SYNC || msg_type == PTP_MSG_FOLLOW_UP)) {
     uint64_t src_clock_id = parse_ptp_clock_id(data);
-    if (src_clock_id != ptp.expected_clock_id) {
+    uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    if (src_clock_id == ptp.expected_clock_id) {
+      ptp.expected_last_rx_ms = now_ms;
+    } else if (msg_type == PTP_MSG_SYNC && is_event_port &&
+               may_follow(src_ip, now_ms)) {
+      log.handover_from = ptp.expected_clock_id;
+      log.handover_to = src_clock_id;
+      ptp.expected_clock_id = src_clock_id;
+      ptp.expected_last_rx_ms = now_ms;
+      ptp.handover_clock_id = src_clock_id;
+      ptp.handover_samples = 0;
+      ptp.measure_seen = 0;
+      ptp.awaiting_followup = false;
+    } else {
       ptp.rejected_master_count++;
       portEXIT_CRITICAL(&ptp_state_mux);
       return;
@@ -473,6 +647,11 @@ static void process_ptp_message(const uint8_t *data, size_t len,
   }
   portEXIT_CRITICAL(&ptp_state_mux);
   log_offset_update(&log);
+}
+
+static void process_ptp_message(const uint8_t *data, size_t len,
+                                bool is_event_port) {
+  process_ptp_packet(data, len, is_event_port, 0);
 }
 
 // Create and bind multicast socket
@@ -563,9 +742,14 @@ static void ptp_task(void *pvParameters) {
     } else {
       // Check event port (SYNC messages)
       if (ptp.event_socket >= 0 && FD_ISSET(ptp.event_socket, &read_fds)) {
-        ssize_t len = recv(ptp.event_socket, buffer, sizeof(buffer), 0);
+        struct sockaddr_in src = {0};
+        socklen_t src_len = sizeof(src);
+        ssize_t len = recvfrom(ptp.event_socket, buffer, sizeof(buffer), 0,
+                               (struct sockaddr *)&src, &src_len);
         if (len > 0) {
-          process_ptp_message(buffer, (size_t)len, true);
+          process_ptp_packet(buffer, (size_t)len, true,
+                             src.sin_family == AF_INET ? src.sin_addr.s_addr
+                                                       : 0);
         }
       }
 
@@ -687,12 +871,41 @@ static void clear_clock_state(void) {
   ptp.session_ended = false;
   ptp.sample_clock_id = 0;
   ptp.consecutive_outliers = 0;
+  ptp.rebase_ns = 0;
+  ptp.handover_clock_id = 0;
+  ptp.handover_samples = 0;
+  ptp.expected_last_rx_ms = 0;
 }
 
 void ptp_clock_clear(void) {
   portENTER_CRITICAL(&ptp_state_mux);
   clear_clock_state();
+  // The group belongs to the connection; a paused stream keeps it, as the
+  // phone need not send SETPEERS again on resume.
+  ptp.peer_count = 0;
   portEXIT_CRITICAL(&ptp_state_mux);
+}
+
+void ptp_clock_set_peers(const uint32_t *ipv4, size_t count) {
+  if (count > PTP_MAX_PEERS) {
+    count = PTP_MAX_PEERS;
+  }
+  portENTER_CRITICAL(&ptp_state_mux);
+  if (count > 0) {
+    memcpy(ptp.peer_ips, ipv4, count * sizeof(ptp.peer_ips[0]));
+  }
+  ptp.peer_count = (uint8_t)count;
+  portEXIT_CRITICAL(&ptp_state_mux);
+}
+
+int64_t ptp_clock_anchor_rebase_ns(uint64_t clock_id) {
+  portENTER_CRITICAL(&ptp_state_mux);
+  int64_t rebase = (clock_id != 0 && clock_id == ptp.expected_clock_id &&
+                    ptp.handover_clock_id == 0)
+                       ? ptp.rebase_ns
+                       : 0;
+  portEXIT_CRITICAL(&ptp_state_mux);
+  return rebase;
 }
 
 // Caller holds ptp_state_mux.
@@ -778,17 +991,22 @@ int64_t ptp_clock_get_offset_ns(void) {
 
 void ptp_clock_set_master_clock_id(uint64_t clock_id) {
   portENTER_CRITICAL(&ptp_state_mux);
-  if (clock_id == ptp.expected_clock_id && !ptp.session_ended) {
+  // An anchor naming a master still being measured after a handover is in
+  // that master's own timeline, which the rebase has not yet been found for:
+  // start over on it.
+  if (clock_id == ptp.expected_clock_id && !ptp.session_ended &&
+      ptp.handover_clock_id == 0) {
     portEXIT_CRITICAL(&ptp_state_mux);
     return;
   }
   ptp.session_ended = false;
+  ptp.expected_last_rx_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
 
   // A session naming the master every current sample came from -- the next
   // track from the same phone -- keeps the lock. Re-acquiring it takes
   // ~0.75 s, and a start waiting on it joins the track that far in.
-  bool keep =
-      clock_id != 0 && ptp.sample_clock_id == clock_id && samples_current();
+  bool keep = clock_id != 0 && ptp.handover_clock_id == 0 &&
+              ptp.sample_clock_id == clock_id && samples_current();
   ptp.expected_clock_id = clock_id;
   if (!keep) {
     // Drop accumulated samples / lock state: they may describe another master.
@@ -802,6 +1020,9 @@ void ptp_clock_set_master_clock_id(uint64_t clock_id) {
     ptp.awaiting_followup = false;
     ptp.sample_clock_id = 0;
     ptp.consecutive_outliers = 0;
+    ptp.rebase_ns = 0;
+    ptp.handover_clock_id = 0;
+    ptp.handover_samples = 0;
   }
   portEXIT_CRITICAL(&ptp_state_mux);
 
