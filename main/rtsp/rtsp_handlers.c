@@ -2231,6 +2231,26 @@ static void handle_setrateanchortime(int socket, rtsp_conn_t *conn,
   rtsp_send_ok(socket, conn, req->cseq);
 }
 
+typedef struct {
+  uint32_t ips[8];
+  size_t count;
+} peer_list_t;
+
+static void collect_peer(const char *str, void *ctx) {
+  peer_list_t *peers = ctx;
+  struct in_addr addr;
+  if (peers->count >= sizeof(peers->ips) / sizeof(peers->ips[0]) ||
+      inet_pton(AF_INET, str, &addr) != 1) {
+    return;
+  }
+  for (size_t i = 0; i < peers->count; i++) {
+    if (peers->ips[i] == addr.s_addr) {
+      return;
+    }
+  }
+  peers->ips[peers->count++] = addr.s_addr;
+}
+
 static void handle_setpeers(int socket, rtsp_conn_t *conn,
                             const rtsp_request_t *req, const uint8_t *raw,
                             size_t raw_len) {
@@ -2242,15 +2262,22 @@ static void handle_setpeers(int socket, rtsp_conn_t *conn,
 
   ESP_LOGI(TAG, "%s: body_len=%zu", req->method, body_len);
   if (body && body_len >= 8 && memcmp(body, "bplist00", 8) == 0) {
-    ESP_LOGI(TAG, "SETPEERS: got bplist");
+    // The group's IPv4 addresses, wherever they sit: SETPEERS is an array of
+    // address strings, SETPEERSX an array of dictionaries whose Addresses
+    // arrays hold them.  Anything else (IPv6, keys, IDs) does not parse.
+    peer_list_t peers = {0};
+    bplist_for_each_string(body, body_len, collect_peer, &peers);
+    ptp_clock_set_peers(peers.ips, peers.count);
+    ESP_LOGI(TAG, "%s: %u IPv4 peer(s)", req->method, (unsigned)peers.count);
   }
 
-  // PTP peers changed — the PTP clock will re-lock to the new master on
-  // its own.  Do NOT reset the audio timing anchor here: the anchor's
-  // network_time_ns is in absolute PTP time, and compute_early_us
-  // auto-corrects via ptp_clock_get_offset_ns() as PTP re-locks.
-  // Resetting mid-stream orphans the pre-buffer (up to ~23 s of audio)
-  // with no valid anchor, causing consecutive-early detection to
+  // PTP peers changed.  If the grandmaster moves to one of them (a HomePod
+  // joining takes it from the phone), ptp_clock follows it once the anchor's
+  // master goes quiet, in the anchor's timeline.  Do NOT reset the audio timing
+  // anchor here: the anchor's network_time_ns is in absolute PTP time, and
+  // compute_early_us auto-corrects via ptp_clock_get_offset_ns() as PTP
+  // re-locks. Resetting mid-stream orphans the pre-buffer (up to ~23 s of
+  // audio) with no valid anchor, causing consecutive-early detection to
   // invalidate the anchor and break playback.
   ESP_LOGI(TAG, "SETPEERS: PTP peers changed, clock will re-lock");
 

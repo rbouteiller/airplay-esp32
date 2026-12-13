@@ -1429,3 +1429,33 @@ bool bplist_find_nested_string(const uint8_t *plist, size_t plist_len,
   return bplist_find_nested(plist, plist_len, dict_key, key, &doc, &offset) &&
          bplist_read_string(plist, plist_len, offset, out_str, out_capacity);
 }
+
+size_t bplist_for_each_string(const uint8_t *plist, size_t plist_len,
+                              void (*fn)(const char *str, void *ctx),
+                              void *ctx) {
+  if (!plist || !fn || plist_len < 40 || memcmp(plist, "bplist00", 8) != 0) {
+    return 0;
+  }
+  bplist_doc_t doc = {.plist = plist, .len = plist_len};
+  uint64_t top = 0;
+  if (!bplist_parse_trailer(plist, plist_len, &doc.offset_size, &doc.ref_size,
+                            &doc.num_objects, &top, &doc.offset_table) ||
+      doc.num_objects > plist_len) {
+    return 0;
+  }
+  size_t calls = 0;
+  for (uint64_t i = 0; i < doc.num_objects; i++) {
+    uint64_t offset = 0;
+    char str[64];
+    if (!bplist_doc_object(&doc, i, &offset)) {
+      break;
+    }
+    const uint8_t type = plist[offset] & 0xF0;
+    if ((type == BPLIST_STRING || type == BPLIST_UNICODE) &&
+        bplist_read_string(plist, plist_len, offset, str, sizeof(str))) {
+      fn(str, ctx);
+      calls++;
+    }
+  }
+  return calls;
+}

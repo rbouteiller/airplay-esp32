@@ -542,6 +542,227 @@ static void test_session_handover(void) {
   CHECK(ptp_clock_is_locked(), "other master between sessions: lock dropped");
 }
 
+/* A HomePod joining a playing group takes the grandmaster role: the phone the
+ * anchor named stops sending SYNCs and no new anchor comes.  A group peer is
+ * followed, with no step in the offset, once the anchor's master is silent. */
+#define PEER_IP    0x0b01a8c0u              /* 192.168.1.11, network order */
+#define STRANGER   0x0c01a8c0u              /* 192.168.1.12 */
+#define B_TIMELINE (12345LL * 1000000000LL) /* B's clock vs A's */
+
+static uint16_t packet_seq;
+
+static void sync_packet(uint64_t master, uint32_t ip, int64_t offset_ns,
+                        int delay_ms) {
+  mock_now_ms += SYNC_INTERVAL;
+  uint8_t pkt[PTP_HEADER_SIZE + PTP_TIMESTAMP_SIZE];
+  make_packet(pkt, PTP_MSG_SYNC, master, 1, ++packet_seq,
+              (uint64_t)(get_local_time_ns() + offset_ns - delay_ms * MS));
+  pkt[6] = 0; // one-step
+  process_ptp_packet(pkt, sizeof(pkt), true, ip);
+}
+
+static void playing_from_a(void) {
+  reset();
+  uint32_t peers[] = {0x0a01a8c0u, PEER_IP};
+  ptp_clock_set_peers(peers, 2);
+  ptp_clock_set_master_clock_id(MASTER_A);
+  for (int i = 0; i < 40; i++) {
+    sync_packet(MASTER_A, 0x0a01a8c0u, TRUE_OFFSET, jitter_ms(i));
+  }
+}
+
+static void test_grandmaster_handover(void) {
+  printf("grandmaster handover\n");
+
+  playing_from_a();
+  CHECK(ptp_clock_is_locked(), "never locked to A");
+  /* Both send for a moment: A is still the master. */
+  sync_packet(MASTER_B, PEER_IP, TRUE_OFFSET + B_TIMELINE, 0);
+  CHECK(ptp_clock_get_master_clock_id() == MASTER_A,
+        "followed a peer while the anchor's master was sending");
+
+  /* A falls silent; B carries on. */
+  mock_now_ms += HANDOVER_SILENT_MS;
+  bool held = true;
+  int64_t worst = 0;
+  for (int i = 0; i < 80; i++) {
+    sync_packet(MASTER_B, PEER_IP, TRUE_OFFSET + B_TIMELINE, jitter_ms(i));
+    held = held && ptp_clock_is_locked();
+    int64_t err = llabs(error_ms(TRUE_OFFSET));
+    if (err > worst) {
+      worst = err;
+    }
+  }
+  CHECK(ptp_clock_get_master_clock_id() == MASTER_B, "did not follow B");
+  CHECK(held, "lock dropped during the handover");
+  CHECK(worst <= 3, "offset moved %lld ms across the handover",
+        (long long)worst);
+  int64_t rebase = ptp_clock_anchor_rebase_ns(MASTER_B);
+  CHECK(llabs(rebase - B_TIMELINE) < 3 * MS,
+        "anchor naming B not moved into A's timeline: %lld ns off",
+        (long long)(rebase - B_TIMELINE));
+  CHECK(ptp_clock_anchor_rebase_ns(MASTER_A) == 0, "rebase for another clock");
+
+  /* The next anchor names B: the lock and the timeline both stay. */
+  ptp_clock_set_master_clock_id(MASTER_B);
+  CHECK(ptp_clock_is_locked() && ptp_clock_anchor_rebase_ns(MASTER_B) == rebase,
+        "anchor naming the followed master dropped its state");
+  ptp_clock_end_session();
+  mock_now_ms += 400;
+  ptp_clock_set_master_clock_id(MASTER_B);
+  CHECK(ptp_clock_is_locked() && ptp_clock_anchor_rebase_ns(MASTER_B) == rebase,
+        "next track from the group dropped the handover");
+
+  /* A new master already on the anchor's timeline needs no rebase. */
+  playing_from_a();
+  mock_now_ms += HANDOVER_SILENT_MS;
+  for (int i = 0; i < 20; i++) {
+    sync_packet(MASTER_B, PEER_IP, TRUE_OFFSET, jitter_ms(i));
+  }
+  CHECK(ptp_clock_get_master_clock_id() == MASTER_B && ptp_clock_is_locked() &&
+            ptp_clock_anchor_rebase_ns(MASTER_B) == 0 &&
+            ptp.sample_clock_id == MASTER_B &&
+            llabs(error_ms(TRUE_OFFSET)) <= 3,
+        "same-timeline handover: master/lock/rebase/samples wrong");
+
+  /* A clock outside the group is never followed. */
+  playing_from_a();
+  mock_now_ms += HANDOVER_SILENT_MS;
+  for (int i = 0; i < 60; i++) {
+    sync_packet(MASTER_B, STRANGER, TRUE_OFFSET + B_TIMELINE, 0);
+  }
+  CHECK(ptp_clock_get_master_clock_id() == MASTER_A && !ptp_clock_is_locked(),
+        "followed a clock that is not a group peer");
+
+  /* Nor without a peer list. */
+  playing_from_a();
+  ptp_clock_set_peers(NULL, 0);
+  mock_now_ms += HANDOVER_SILENT_MS;
+  for (int i = 0; i < 20; i++) {
+    sync_packet(MASTER_B, PEER_IP, TRUE_OFFSET + B_TIMELINE, 0);
+  }
+  CHECK(ptp_clock_get_master_clock_id() == MASTER_A,
+        "followed a peer with no SETPEERS");
+
+  /* An anchor in B's own timeline arriving mid-measurement starts over. */
+  playing_from_a();
+  mock_now_ms += HANDOVER_SILENT_MS;
+  for (int i = 0; i < 3; i++) {
+    sync_packet(MASTER_B, PEER_IP, TRUE_OFFSET + B_TIMELINE, 0);
+  }
+  ptp_clock_set_master_clock_id(MASTER_B);
+  CHECK(!ptp_clock_is_locked() && ptp_clock_anchor_rebase_ns(MASTER_B) == 0,
+        "anchor in B's timeline kept a half-measured handover");
+  for (int i = 0; i < 20; i++) {
+    sync_packet(MASTER_B, PEER_IP, TRUE_OFFSET + B_TIMELINE, jitter_ms(i));
+  }
+  CHECK(ptp_clock_is_locked() &&
+            llabs(error_ms(TRUE_OFFSET + B_TIMELINE)) <= 30,
+        "did not lock to B directly after starting over");
+
+  /* The connection's end forgets the group. */
+  ptp_clock_clear();
+  CHECK(ptp.peer_count == 0, "peers kept past ptp_clock_clear()");
+}
+
+/* Seen on a SqueezeAmp: 0.44 s after SETPEERS (a HomePod joining), the
+ * SYNCs under the anchor's clock identity jumped 1847 s forward -- the new
+ * master's own clock -- and no new anchor came.
+ * The offset must carry on in the anchor's timeline, and the next anchor (in
+ * the new one) be moved into it. */
+static void test_timeline_jump(void) {
+  printf("same master's timeline jump\n");
+  const int64_t jump = 1847202LL * MS;
+
+  playing_from_a();
+  bool held = true;
+  int64_t worst = 0;
+  for (int i = 0; i < 40; i++) {
+    sync_packet(MASTER_A, 0x0a01a8c0u, TRUE_OFFSET + jump, jitter_ms(i));
+    held = held && ptp_clock_is_locked();
+    int64_t err = llabs(error_ms(TRUE_OFFSET));
+    if (err > worst) {
+      worst = err;
+    }
+  }
+  CHECK(held, "lock dropped across the jump");
+  CHECK(worst <= 3, "offset moved %lld ms with the master's timeline",
+        (long long)worst);
+  int64_t rebase = ptp_clock_anchor_rebase_ns(MASTER_A);
+  CHECK(llabs(rebase - jump) < 3 * MS, "anchor not moved: %lld ns off",
+        (long long)(rebase - jump));
+
+  /* The next anchor names the same clock: lock and rebase stay. */
+  ptp_clock_end_session();
+  mock_now_ms += 400;
+  ptp_clock_set_master_clock_id(MASTER_A);
+  CHECK(ptp_clock_is_locked() && ptp_clock_anchor_rebase_ns(MASTER_A) == rebase,
+        "next anchor dropped the rebase");
+
+  /* One stray sample far out is not a jump. */
+  playing_from_a();
+  sync_packet(MASTER_A, 0x0a01a8c0u, TRUE_OFFSET + jump, 0);
+  for (int i = 0; i < 20; i++) {
+    sync_packet(MASTER_A, 0x0a01a8c0u, TRUE_OFFSET, jitter_ms(i));
+  }
+  CHECK(ptp_clock_anchor_rebase_ns(MASTER_A) == 0 &&
+            llabs(error_ms(TRUE_OFFSET)) <= 3 && ptp_clock_is_locked(),
+        "a single stray sample rebased the clock");
+
+  /* Old and new timelines interleaved during the change: the old samples
+   * feed the filter, the new ones are measured, and the measurement holds. */
+  playing_from_a();
+  held = true;
+  worst = 0;
+  for (int i = 0; i < 40; i++) {
+    int64_t timeline = (i < 12 && i % 2) ? 0 : jump;
+    sync_packet(MASTER_A, 0x0a01a8c0u, TRUE_OFFSET + timeline, jitter_ms(i));
+    held = held && ptp_clock_is_locked();
+    int64_t err = llabs(error_ms(TRUE_OFFSET));
+    if (err > worst) {
+      worst = err;
+    }
+  }
+  CHECK(held && worst <= 3 &&
+            llabs(ptp_clock_anchor_rebase_ns(MASTER_A) - jump) < 3 * MS,
+        "interleaved timelines: held=%d worst=%lld ms rebase off %lld ns", held,
+        (long long)worst,
+        (long long)(ptp_clock_anchor_rebase_ns(MASTER_A) - jump));
+
+  /* A few SYNCs held up 60-200 ms while the HomePod joins (the board threw
+   * out two whole measurements over one or two of these). */
+  playing_from_a();
+  static const int late[] = {2, 180, 5, 0, 9, 120, 3, 1};
+  for (int i = 0; i < 8; i++) {
+    sync_packet(MASTER_A, 0x0a01a8c0u, TRUE_OFFSET + jump, late[i]);
+  }
+  CHECK(llabs(ptp_clock_anchor_rebase_ns(MASTER_A) - jump) < 3 * MS,
+        "two late SYNCs dropped the first measurement");
+
+  /* A jump that never settles is not held forever: the lock runs out as if
+   * the master had gone quiet, and the clock then follows the old way. */
+  playing_from_a();
+  bool dropped = false;
+  uint32_t start = mock_now_ms;
+  for (int i = 0; i < 60 && !dropped; i++) {
+    sync_packet(MASTER_A, 0x0a01a8c0u, TRUE_OFFSET + jump, (i % 8) * 100);
+    dropped = !ptp_clock_is_locked();
+  }
+  CHECK(ptp_clock_anchor_rebase_ns(MASTER_A) == 0,
+        "rebased on samples that never agreed");
+  CHECK(dropped && mock_now_ms - start <= LOCK_TIMEOUT_MS + 2 * SYNC_INTERVAL,
+        "unsettled jump held the lock for %u ms",
+        (unsigned)(mock_now_ms - start));
+
+  /* Nor are delays under a second: those still go to the filter. */
+  playing_from_a();
+  for (int i = 0; i < 20; i++) {
+    sync_packet(MASTER_A, 0x0a01a8c0u, TRUE_OFFSET, congested_ms(i));
+  }
+  CHECK(ptp_clock_anchor_rebase_ns(MASTER_A) == 0,
+        "congestion taken for a timeline jump");
+}
+
 int main(void) {
   test_delayed_first_sample();
   test_delay_burst_ignored();
@@ -557,6 +778,8 @@ int main(void) {
   test_master_selection_log_yield();
   test_concurrent_packets_and_sessions();
   test_session_handover();
+  test_grandmaster_handover();
+  test_timeline_jump();
   if (failures) {
     printf("%d check(s) failed\n", failures);
     return 1;
