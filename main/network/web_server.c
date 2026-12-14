@@ -1168,6 +1168,16 @@ static esp_err_t send_digital_gain(httpd_req_t *req) {
   cJSON_AddBoolToObject(json, "success", true);
   cJSON_AddNumberToObject(json, "db", dac_tas58xx_get_full_volume_db());
   cJSON_AddNumberToObject(json, "min_db", TAS58XX_FULL_VOLUME_MIN_DB);
+  cJSON_AddStringToObject(
+      json, "curve",
+      dac_tas58xx_volume_curve_name(dac_tas58xx_get_volume_curve()));
+  cJSON *curves = cJSON_AddArrayToObject(json, "curves");
+  for (int c = 0; c < TAS58XX_VOLUME_CURVE_COUNT; c++) {
+    cJSON_AddItemToArray(curves,
+                         cJSON_CreateString(dac_tas58xx_volume_curve_name(c)));
+  }
+  cJSON_AddNumberToObject(json, "trim_db", dac_tas58xx_get_volume_trim_db());
+  cJSON_AddNumberToObject(json, "trim_max_db", TAS58XX_VOLUME_TRIM_MAX_DB);
   cJSON_AddNumberToObject(json, "analog_db", dac_tas58xx_get_analog_gain_db());
   cJSON_AddNumberToObject(json, "analog_min_db", TAS58XX_ANALOG_GAIN_MIN_DB);
   cJSON_AddBoolToObject(json, "analog_auto", dac_tas58xx_get_analog_auto());
@@ -1198,7 +1208,7 @@ static esp_err_t digital_gain_get_handler(httpd_req_t *req) {
  * by hand; {"analog_auto": true} has it match the supply, and
  * {"analog_auto": false} keeps the one it has reached. */
 static esp_err_t digital_gain_post_handler(httpd_req_t *req) {
-  char *content = recv_body(req, 64);
+  char *content = recv_body(req, 128);
   if (!content) {
     httpd_resp_send_500(req);
     return ESP_FAIL;
@@ -1209,6 +1219,43 @@ static esp_err_t digital_gain_post_handler(httpd_req_t *req) {
   const cJSON *analog = json ? cJSON_GetObjectItem(json, "analog_db") : NULL;
   const cJSON *automatic =
       json ? cJSON_GetObjectItem(json, "analog_auto") : NULL;
+  const cJSON *curve = json ? cJSON_GetObjectItem(json, "curve") : NULL;
+  const cJSON *trim = json ? cJSON_GetObjectItem(json, "trim_db") : NULL;
+  if (cJSON_IsString(curve) || cJSON_IsNumber(trim)) {
+    // {"curve": "homepod"} picks the volume curve, {"trim_db": 3} trims it.
+    const tas58xx_volume_curve_t picked =
+        cJSON_IsString(curve)
+            ? dac_tas58xx_volume_curve_from_name(curve->valuestring)
+            : dac_tas58xx_get_volume_curve();
+    const double trim_db = cJSON_IsNumber(trim) ? trim->valuedouble : 0.0;
+    const bool has_trim = cJSON_IsNumber(trim);
+    cJSON_Delete(json);
+    if (picked >= TAS58XX_VOLUME_CURVE_COUNT ||
+        fabs(trim_db) > TAS58XX_VOLUME_TRIM_MAX_DB) {
+      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                          "Expected {\"curve\": \"standard\"|\"homepod\"} "
+                          "or {\"trim_db\": -20..20}");
+      return ESP_FAIL;
+    }
+    esp_err_t saved = ESP_OK;
+    if (picked != dac_tas58xx_get_volume_curve()) {
+      dac_tas58xx_set_volume_curve(picked);
+      saved = settings_set_volume_curve(dac_tas58xx_volume_curve_name(picked));
+    }
+    if (has_trim) {
+      dac_tas58xx_set_volume_trim_db((float)trim_db);
+      const esp_err_t err =
+          settings_set_volume_trim_db(dac_tas58xx_get_volume_trim_db());
+      saved = saved == ESP_OK ? err : saved;
+    }
+    if (saved != ESP_OK) {
+      // In force until the next restart, but not kept: say so.
+      httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                          "Applied, but could not be saved");
+      return ESP_FAIL;
+    }
+    return send_digital_gain(req);
+  }
   if (cJSON_IsBool(automatic)) {
     const bool on = cJSON_IsTrue(automatic);
     cJSON_Delete(json);

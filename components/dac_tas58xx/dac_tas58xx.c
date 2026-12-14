@@ -328,6 +328,17 @@ static float s_last_airplay_db = -15.0f;
  * (dac_tas58xx_set_full_volume_db). The analog gain matches the supply. */
 static float s_max_volume_db = 0.0f;
 
+/* The volume curve (see tas58xx_volume_curve_t) and its trim. */
+static tas58xx_volume_curve_t s_volume_curve = TAS58XX_VOLUME_CURVE_STANDARD;
+static float s_volume_trim_db;
+/* HOMEPOD: the output level (digital plus analog gain, dB) at AirPlay's full
+ * volume before the ceiling, tuned by ear against a HomePod on a
+ * two-channel TAS5805M speaker at 20 V; the AirPlay volume of the HomePod's
+ * fifth bar; and the dB per AirPlay step below it. */
+#define HOMEPOD_OUTPUT_DB 5.5f
+#define HOMEPOD_KNEE_DB   (-20.625f)
+#define HOMEPOD_LOW_SLOPE 3.2f
+
 /* The amplifier's supply, 0 while unknown. */
 static int s_supply_mv;
 
@@ -1820,7 +1831,20 @@ static float tas58xx_map_volume_db(float volume_airplay_db) {
   float max_db = s_max_volume_db + s_makeup_db;
   float db_level;
 
-  if (volume_airplay_db >= -25.0f) {
+  if (s_volume_curve == TAS58XX_VOLUME_CURVE_HOMEPOD) {
+    if (volume_airplay_db <= -30.0f) {
+      return -103.0f;
+    }
+    // Set at the output, so the analog gain comes off again; the digital
+    // gain is only the ceiling. The make-up restores a cut made upstream,
+    // so it lifts both.
+    db_level = HOMEPOD_OUTPUT_DB + s_volume_trim_db - analog_gain_target() +
+               2.0f * fmaxf(volume_airplay_db, HOMEPOD_KNEE_DB);
+    if (volume_airplay_db < HOMEPOD_KNEE_DB) {
+      db_level += HOMEPOD_LOW_SLOPE * (volume_airplay_db - HOMEPOD_KNEE_DB);
+    }
+    db_level = fminf(db_level, s_max_volume_db) + s_makeup_db;
+  } else if (volume_airplay_db >= -25.0f) {
     // 2:1 linear scaling: 25 dB AirPlay range -> 50 dB DAC range
     db_level = max_db + (volume_airplay_db * 2.0f);
   } else {
@@ -1914,6 +1938,69 @@ static bool full_volume_store_locked(float db) {
     tas58xx_apply_volume_locked();
   }
   return true;
+}
+
+const char *dac_tas58xx_volume_curve_name(tas58xx_volume_curve_t curve) {
+  static const char *const names[TAS58XX_VOLUME_CURVE_COUNT] = {"standard",
+                                                                "homepod"};
+  return (unsigned)curve < TAS58XX_VOLUME_CURVE_COUNT ? names[curve] : NULL;
+}
+
+tas58xx_volume_curve_t dac_tas58xx_volume_curve_from_name(const char *name) {
+  int c = 0;
+  while (
+      c < TAS58XX_VOLUME_CURVE_COUNT &&
+      (name == NULL || strcmp(name, dac_tas58xx_volume_curve_name(c)) != 0)) {
+    c++;
+  }
+  return (tas58xx_volume_curve_t)c;
+}
+
+void dac_tas58xx_set_volume_curve(tas58xx_volume_curve_t curve) {
+  if ((unsigned)curve >= TAS58XX_VOLUME_CURVE_COUNT) {
+    return;
+  }
+  if (s_reg_mutex != NULL) {
+    REG_LOCK();
+  }
+  if (curve != s_volume_curve) {
+    s_volume_curve = curve;
+    ESP_LOGI(TAG, "Volume curve: %s", dac_tas58xx_volume_curve_name(curve));
+    if (s_reg_mutex != NULL) {
+      tas58xx_apply_volume_locked();
+    }
+  }
+  if (s_reg_mutex != NULL) {
+    REG_UNLOCK();
+  }
+}
+
+tas58xx_volume_curve_t dac_tas58xx_get_volume_curve(void) {
+  return s_volume_curve;
+}
+
+void dac_tas58xx_set_volume_trim_db(float db) {
+  db = roundf(fminf(fmaxf(db, -TAS58XX_VOLUME_TRIM_MAX_DB),
+                    TAS58XX_VOLUME_TRIM_MAX_DB) *
+              2.0f) /
+       2.0f;
+  if (s_reg_mutex != NULL) {
+    REG_LOCK();
+  }
+  if (db != s_volume_trim_db) {
+    s_volume_trim_db = db;
+    ESP_LOGI(TAG, "Volume curve trim: %+.1f dB", db);
+    if (s_reg_mutex != NULL) {
+      tas58xx_apply_volume_locked();
+    }
+  }
+  if (s_reg_mutex != NULL) {
+    REG_UNLOCK();
+  }
+}
+
+float dac_tas58xx_get_volume_trim_db(void) {
+  return s_volume_trim_db;
 }
 
 void dac_tas58xx_set_full_volume_db(float db) {
@@ -3615,8 +3702,20 @@ static void analog_gain_update(void) {
   REG_LOCK();
   const float db = analog_gain_target();
   if (db != s_analog_db) {
+    /* The HomePod curve sets its level at the output, so the volume moves
+     * the other way. Whichever of the two turns the level down goes first:
+     * the analog gain steps at once, and a rise ahead of the volume would
+     * play a burst louder than asked for. */
+    const bool volume_too = s_volume_curve == TAS58XX_VOLUME_CURVE_HOMEPOD;
+    const bool rising = db > s_analog_db; // false while it is unset (NAN)
     s_analog_db = db;
+    if (volume_too && rising) {
+      tas58xx_apply_volume_locked();
+    }
     tas58xx_apply_again_locked();
+    if (volume_too && !rising) {
+      tas58xx_apply_volume_locked();
+    }
     if (!s_analog_auto) {
       ESP_LOGI(TAG, "Analog gain: %.1f dB, set by hand", db);
     } else if (s_supply_mv > 0) {
