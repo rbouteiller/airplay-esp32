@@ -46,8 +46,17 @@ int xSemaphoreGive(SemaphoreHandle_t mutex) {
 void vTaskDelay(uint32_t ticks) {
   (void)ticks;
 }
-void esp_rom_delay_us(uint32_t us) {
-  (void)us;
+/* The glide task is never run either: the test takes its steps. */
+static unsigned s_glide_wakes;
+uint32_t ulTaskNotifyTake(int clear, uint32_t timeout) {
+  (void)clear;
+  (void)timeout;
+  return 0;
+}
+int xTaskNotifyGive(TaskHandle_t task) {
+  (void)task;
+  s_glide_wakes++;
+  return pdPASS;
 }
 /* The fault poll task is never run: the mock board has a fault line. */
 int xTaskCreate(void (*fn)(void *), const char *name, uint32_t stack,
@@ -270,6 +279,67 @@ static void verify_ui_roundtrip(void) {
   }
 }
 
+/* A volume change while playing: the caller writes one small step and hands
+ * the rest to the glide task; idle, parked or into mute it is one write. */
+static void test_volume_glide(void) {
+  setup(48000, TAS58XX_MODEL_TAS5805M, TAS58XX_MODEL_TAS5805M);
+  s_vol_glide_task = (void *)1;
+  s_requested_mode = DAC_POWER_OFF;
+  tas58xx_set_volume(-20.0f);
+  const uint8_t low = chips[0].regs[REG_DIG_VOL];
+  assert(low == tas58xx_db_to_reg(tas58xx_map_volume_db(-20.0f)));
+  assert(low != DIG_VOL_MUTE && chips[1].regs[REG_DIG_VOL] == low);
+
+  s_requested_mode = DAC_POWER_ON;
+  s_glide_wakes = 0;
+  tas58xx_set_volume(-5.0f);
+  const uint8_t high = tas58xx_db_to_reg(tas58xx_map_volume_db(-5.0f));
+  const int span = abs((int)high - (int)low);
+  assert(span > VOL_GLIDE_STEPS && s_glide_wakes == 1);
+  int steps = 1;
+  uint8_t last = low;
+  bool more = true;
+  while (more) {
+    const uint8_t now = chips[0].regs[REG_DIG_VOL];
+    assert(chips[1].regs[REG_DIG_VOL] == now);
+    assert(now != last && abs((int)now - (int)last) <= s_vol_glide_step);
+    assert(abs((int)high - (int)now) < abs((int)high - (int)last));
+    last = now;
+    more = vol_glide_step_locked();
+    steps += more || chips[0].regs[REG_DIG_VOL] != now;
+  }
+  assert(chips[0].regs[REG_DIG_VOL] == high && steps <= VOL_GLIDE_STEPS);
+  assert(!vol_glide_step_locked());
+
+  /* A new level part way through carries on from where the glide is. */
+  tas58xx_set_volume(-20.0f);
+  assert(chips[0].regs[REG_DIG_VOL] != low);
+  tas58xx_set_volume(-10.0f);
+  while (vol_glide_step_locked()) {
+  }
+  assert(chips[0].regs[REG_DIG_VOL] ==
+         tas58xx_db_to_reg(tas58xx_map_volume_db(-10.0f)));
+
+  /* Parked for a retune, or no longer playing: the rest goes in one write. */
+  tas58xx_set_volume(-20.0f);
+  s_parked_for_retune[1] = true;
+  assert(!vol_glide_step_locked() && chips[0].regs[REG_DIG_VOL] == low);
+  tas58xx_set_volume(-5.0f);
+  assert(chips[0].regs[REG_DIG_VOL] == high);
+  s_parked_for_retune[1] = false;
+  tas58xx_set_volume(-20.0f);
+  s_requested_mode = DAC_POWER_STANDBY;
+  assert(!vol_glide_step_locked() && chips[0].regs[REG_DIG_VOL] == low);
+
+  /* Into and out of mute is the chip's own ramp. */
+  s_requested_mode = DAC_POWER_ON;
+  tas58xx_set_volume(-30.0f);
+  assert(chips[0].regs[REG_DIG_VOL] == DIG_VOL_MUTE);
+  tas58xx_set_volume(-5.0f);
+  assert(chips[0].regs[REG_DIG_VOL] == high);
+  s_vol_glide_task = NULL;
+}
+
 int main(int argc, char **argv) {
   if (argc == 3) {
     const uint32_t rate = (uint32_t)strtoul(argv[2], NULL, 10);
@@ -283,6 +353,7 @@ int main(int argc, char **argv) {
     return EXIT_SUCCESS;
   }
   test_models_and_rate_changes();
+  test_volume_glide();
   puts("all TAS58xx driver rate tests passed");
   return EXIT_SUCCESS;
 }

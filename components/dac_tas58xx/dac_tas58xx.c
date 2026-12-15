@@ -20,7 +20,6 @@
 #include "driver/i2c_master.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -412,6 +411,9 @@ static dac_power_mode_t s_requested_mode = DAC_POWER_OFF;
 /* Amplifiers dropped from PLAY to HIZ for an I2S retune, for
  * tas58xx_on_i2s_started() to bring back. */
 static bool s_parked_for_retune[TAS58XX_MAX_DEVICES];
+/* Takes the later steps of a volume glide; see VOL_GLIDE_STEPS. */
+static TaskHandle_t s_vol_glide_task = NULL;
+static void vol_glide_task(void *arg);
 
 #define REG_LOCK()   xSemaphoreTake(s_reg_mutex, portMAX_DELAY)
 #define REG_UNLOCK() xSemaphoreGive(s_reg_mutex)
@@ -1444,6 +1446,13 @@ static esp_err_t tas58xx_init(void *i2c_bus) {
       return ESP_ERR_NO_MEM;
     }
   }
+  /* Without it a volume change is written in one go, as it always was. */
+  if (s_vol_glide_task == NULL &&
+      xTaskCreate(vol_glide_task, "tas58xx_vol", 3072, NULL, 5,
+                  &s_vol_glide_task) != pdPASS) {
+    ESP_LOGW(TAG, "Failed to start the volume glide task");
+    s_vol_glide_task = NULL;
+  }
   s_bus_handle = (i2c_master_bus_handle_t)i2c_bus;
   if (s_bus_handle == NULL) {
     ESP_LOGE(TAG, "No I2C bus handle provided");
@@ -1900,17 +1909,20 @@ static uint8_t tas58xx_dig_vol_reg(const tas58xx_dev_t *dev) {
   return tas58xx_db_to_reg(tas58xx_map_volume_db(s_last_airplay_db));
 }
 
-/* DIG_VOL as the chips were last sent it by a volume change. */
+/* DIG_VOL as the chips were last sent it by a volume change, and where a
+ * glide is taking it. REG_LOCK guards both. */
 static uint8_t s_vol_reg_sent = DIG_VOL_MUTE;
+static uint8_t s_vol_reg_target = DIG_VOL_MUTE;
+static int s_vol_glide_step = 1;
 
 /* The chip ramps a new DIG_VOL at 0.5 dB a sample (DIG_VOL_CTRL1), so a 6 dB
  * change is over in a quarter of a millisecond: a step in the waveform, and
  * a click when it lands on a peak. While playing, a change is sent as up to
- * VOL_GLIDE_STEPS smaller ones VOL_GLIDE_STEP_US apart, about 40 ms in all.
- * The tick is 10 ms, too coarse to wait this out, so the wait is a busy one,
- * with REG_LOCK held. */
-#define VOL_GLIDE_STEPS   12
-#define VOL_GLIDE_STEP_US 3000
+ * VOL_GLIDE_STEPS smaller ones a tick apart, about a tenth of a second in
+ * all. The caller sends the first and returns: it may be the task that feeds
+ * the audio (the USB speaker's is), so the rest come from a task of their
+ * own, which lets go of REG_LOCK between them. */
+#define VOL_GLIDE_STEPS 12
 
 static void vol_write_all_locked(uint8_t reg) {
   for (int i = 0; i < s_dev_count; i++) {
@@ -1918,11 +1930,61 @@ static void vol_write_all_locked(uint8_t reg) {
     tas58xx_write_reg(REG_DIG_VOL, reg);
   }
   s_cur = NULL;
+  s_vol_reg_sent = reg;
 }
 
-// Re-apply the cached master volume to every chip. Per-output level lives in
-// the input mixer, not here. Assumes REG_LOCK is held.
-static void tas58xx_apply_volume_locked(void) {
+/* A glide only between two audible levels while playing: into or out of
+ * mute the chip's own ramp is the fade, and an amplifier that is idle, or
+ * parked in HIZ for an I2S retune, has nothing to click. */
+static bool vol_glide_wanted_locked(void) {
+  if (s_vol_glide_task == NULL || s_requested_mode != DAC_POWER_ON ||
+      s_vol_reg_sent == DIG_VOL_MUTE || s_vol_reg_target == DIG_VOL_MUTE) {
+    return false;
+  }
+  for (int i = 0; i < s_dev_count; i++) {
+    if (s_parked_for_retune[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* Move DIG_VOL one step towards its target, or all the way when a glide is
+ * no longer wanted. Returns whether there is further to go. Assumes REG_LOCK
+ * is held. */
+static bool vol_glide_step_locked(void) {
+  const int target = s_vol_reg_target;
+  int next = s_vol_reg_sent;
+  if (next == target) {
+    return false;
+  }
+  if (!vol_glide_wanted_locked() || abs(target - next) <= s_vol_glide_step) {
+    next = target;
+  } else {
+    next += target > next ? s_vol_glide_step : -s_vol_glide_step;
+  }
+  vol_write_all_locked((uint8_t)next);
+  return next != target;
+}
+
+static void vol_glide_task(void *arg) {
+  (void)arg;
+  while (1) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    bool more = true;
+    while (more) {
+      vTaskDelay(1);
+      REG_LOCK();
+      more = vol_glide_step_locked();
+      REG_UNLOCK();
+    }
+  }
+}
+
+// Re-apply the cached master volume to every chip, as a glide if asked for
+// and the amplifier is playing. Per-output level lives in the input mixer,
+// not here. Assumes REG_LOCK is held.
+static void tas58xx_apply_volume_locked(bool glide) {
   /* Log the level the amp is actually set to: AirPlay's dB maps 2:1 onto it,
    * offset by the digital gain, so the two differ. */
   const uint8_t reg =
@@ -1934,22 +1996,17 @@ static void tas58xx_apply_volume_locked(void) {
              (float)(DIG_VOL_0DB - (int)reg) * 0.5f);
   }
 
-  /* A glide only between two audible levels while playing: into or out of
-   * mute the chip's own ramp is the fade, and an idle amp has nothing to
-   * click. */
-  int from = s_vol_reg_sent;
-  if (s_requested_mode == DAC_POWER_ON && from != DIG_VOL_MUTE &&
-      reg != DIG_VOL_MUTE) {
-    const int span = abs((int)reg - from);
-    const int step = (span + VOL_GLIDE_STEPS - 1) / VOL_GLIDE_STEPS;
-    while (abs((int)reg - from) > step) {
-      from += (int)reg > from ? step : -step;
-      vol_write_all_locked((uint8_t)from);
-      esp_rom_delay_us(VOL_GLIDE_STEP_US);
-    }
+  s_vol_reg_target = reg;
+  if (!glide || !vol_glide_wanted_locked()) {
+    // Also ends a glide under way: the task finds nothing left to do.
+    vol_write_all_locked(reg);
+    return;
   }
-  vol_write_all_locked(reg);
-  s_vol_reg_sent = reg;
+  const int span = abs((int)reg - (int)s_vol_reg_sent);
+  s_vol_glide_step = (span + VOL_GLIDE_STEPS - 1) / VOL_GLIDE_STEPS;
+  if (vol_glide_step_locked()) {
+    xTaskNotifyGive(s_vol_glide_task);
+  }
 }
 
 /* At 0 dB analog gain, full scale drives the output to 29.5 V peak (the
@@ -1976,7 +2033,7 @@ static bool full_volume_store_locked(float db) {
   s_max_volume_db = db;
   ESP_LOGI(TAG, "Digital gain at full volume: %.1f dB", db);
   if (s_reg_mutex != NULL) {
-    tas58xx_apply_volume_locked();
+    tas58xx_apply_volume_locked(true);
   }
   return true;
 }
@@ -2008,7 +2065,7 @@ void dac_tas58xx_set_volume_curve(tas58xx_volume_curve_t curve) {
     s_volume_curve = curve;
     ESP_LOGI(TAG, "Volume curve: %s", dac_tas58xx_volume_curve_name(curve));
     if (s_reg_mutex != NULL) {
-      tas58xx_apply_volume_locked();
+      tas58xx_apply_volume_locked(true);
     }
   }
   if (s_reg_mutex != NULL) {
@@ -2032,7 +2089,7 @@ void dac_tas58xx_set_volume_trim_db(float db) {
     s_volume_trim_db = db;
     ESP_LOGI(TAG, "Volume curve trim: %+.1f dB", db);
     if (s_reg_mutex != NULL) {
-      tas58xx_apply_volume_locked();
+      tas58xx_apply_volume_locked(true);
     }
   }
   if (s_reg_mutex != NULL) {
@@ -2076,7 +2133,7 @@ static void tas58xx_set_volume(float volume_airplay_db) {
     volume_airplay_db = -30.0f;
   }
   s_last_airplay_db = volume_airplay_db;
-  tas58xx_apply_volume_locked();
+  tas58xx_apply_volume_locked(true);
   REG_UNLOCK();
 }
 
@@ -3746,18 +3803,19 @@ static void analog_gain_update(void) {
     /* The HomePod curve sets its level at the output, so the volume moves
      * the other way. Whichever of the two turns the level down goes first:
      * the analog gain steps at once, and a rise ahead of the volume would
-     * play a burst louder than asked for. */
+     * play a burst louder than asked for. No glide, then: the order
+     * only holds if the volume has landed before the next write. */
     const bool volume_too = s_volume_curve == TAS58XX_VOLUME_CURVE_HOMEPOD;
     // Against what the chips hold, which init may have set. Before any
     // write they are at 0 dB, the top, and NAN compares false: a fall.
     const bool rising = db > s_again_sent_db;
     s_analog_db = db;
     if (volume_too && rising) {
-      tas58xx_apply_volume_locked();
+      tas58xx_apply_volume_locked(false);
     }
     tas58xx_apply_again_locked();
     if (volume_too && !rising) {
-      tas58xx_apply_volume_locked();
+      tas58xx_apply_volume_locked(false);
     }
     if (!s_analog_auto) {
       ESP_LOGI(TAG, "Analog gain: %.1f dB, set by hand", db);
@@ -3799,7 +3857,7 @@ void dac_tas58xx_set_makeup_db(float db) {
   if (db != s_makeup_db) {
     s_makeup_db = db;
     if (s_reg_mutex != NULL) {
-      tas58xx_apply_volume_locked();
+      tas58xx_apply_volume_locked(true);
     }
   }
   if (s_reg_mutex != NULL) {

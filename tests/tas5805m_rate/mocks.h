@@ -40,11 +40,13 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void);
 int xSemaphoreTake(SemaphoreHandle_t mutex, uint32_t timeout);
 int xSemaphoreGive(SemaphoreHandle_t mutex);
 void vTaskDelay(uint32_t ticks);
-void esp_rom_delay_us(uint32_t us);
 typedef void *TaskHandle_t;
 int xTaskCreate(void (*fn)(void *), const char *name, uint32_t stack,
                 void *arg, int priority, TaskHandle_t *handle);
 void vTaskDelete(TaskHandle_t task);
+uint32_t ulTaskNotifyTake(int clear, uint32_t timeout);
+int xTaskNotifyGive(TaskHandle_t task);
+#define pdTRUE            1
 #define pdPASS            1
 #define portMAX_DELAY     UINT32_MAX
 #define pdMS_TO_TICKS(ms) (ms)
