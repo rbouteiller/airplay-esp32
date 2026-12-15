@@ -1903,17 +1903,24 @@ static uint8_t tas58xx_db_to_reg(float db_level) {
   return (uint8_t)raw;
 }
 
-// DIG_VOL value this chip should hold at the current master volume.
-static uint8_t tas58xx_dig_vol_reg(const tas58xx_dev_t *dev) {
-  (void)dev;
-  return tas58xx_db_to_reg(tas58xx_map_volume_db(s_last_airplay_db));
-}
-
-/* DIG_VOL as the chips were last sent it by a volume change, and where a
- * glide is taking it. REG_LOCK guards both. */
+/* DIG_VOL as the chips were last sent it by a volume change, where a glide
+ * is taking it, and whether the glide task still has steps to send. REG_LOCK
+ * guards them all. */
 static uint8_t s_vol_reg_sent = DIG_VOL_MUTE;
 static uint8_t s_vol_reg_target = DIG_VOL_MUTE;
 static int s_vol_glide_step = 1;
+static bool s_vol_gliding = false;
+
+// DIG_VOL value this chip should hold at the current master volume: part way
+// there while a glide is under way, so that the glide carries on from what
+// the chip holds and not from a level it no longer has.
+static uint8_t tas58xx_dig_vol_reg(const tas58xx_dev_t *dev) {
+  (void)dev;
+  if (s_vol_gliding) {
+    return s_vol_reg_sent;
+  }
+  return tas58xx_db_to_reg(tas58xx_map_volume_db(s_last_airplay_db));
+}
 
 /* The chip ramps a new DIG_VOL at 0.5 dB a sample (DIG_VOL_CTRL1), so a 6 dB
  * change is over in a quarter of a millisecond: a step in the waveform, and
@@ -1921,7 +1928,8 @@ static int s_vol_glide_step = 1;
  * VOL_GLIDE_STEPS smaller ones a tick apart, about a tenth of a second in
  * all. The caller sends the first and returns: it may be the task that feeds
  * the audio (the USB speaker's is), so the rest come from a task of their
- * own, which lets go of REG_LOCK between them. */
+ * own, which lets go of REG_LOCK between them. A level that arrives during a
+ * glide only moves the target, so that the steps stay a tick apart. */
 #define VOL_GLIDE_STEPS 12
 
 static void vol_write_all_locked(uint8_t reg) {
@@ -1950,12 +1958,13 @@ static bool vol_glide_wanted_locked(void) {
 }
 
 /* Move DIG_VOL one step towards its target, or all the way when a glide is
- * no longer wanted. Returns whether there is further to go. Assumes REG_LOCK
- * is held. */
+ * no longer wanted. Returns whether there is further to go, which is also
+ * whether the glide task has more to send. Assumes REG_LOCK is held. */
 static bool vol_glide_step_locked(void) {
   const int target = s_vol_reg_target;
   int next = s_vol_reg_sent;
   if (next == target) {
+    s_vol_gliding = false;
     return false;
   }
   if (!vol_glide_wanted_locked() || abs(target - next) <= s_vol_glide_step) {
@@ -1964,16 +1973,21 @@ static bool vol_glide_step_locked(void) {
     next += target > next ? s_vol_glide_step : -s_vol_glide_step;
   }
   vol_write_all_locked((uint8_t)next);
-  return next != target;
+  s_vol_gliding = next != target;
+  return s_vol_gliding;
 }
 
 static void vol_glide_task(void *arg) {
   (void)arg;
   while (1) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    /* The caller's step went out at any point in a tick, so one tick from
+     * here could be almost no time at all: the first wait is two. */
+    uint32_t wait = 2;
     bool more = true;
     while (more) {
-      vTaskDelay(1);
+      vTaskDelay(wait);
+      wait = 1;
       REG_LOCK();
       more = vol_glide_step_locked();
       REG_UNLOCK();
@@ -2004,6 +2018,9 @@ static void tas58xx_apply_volume_locked(bool glide) {
   }
   const int span = abs((int)reg - (int)s_vol_reg_sent);
   s_vol_glide_step = (span + VOL_GLIDE_STEPS - 1) / VOL_GLIDE_STEPS;
+  if (s_vol_gliding) {
+    return; // The task's next step heads for the new level.
+  }
   if (vol_glide_step_locked()) {
     xTaskNotifyGive(s_vol_glide_task);
   }

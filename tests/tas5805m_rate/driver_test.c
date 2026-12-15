@@ -311,14 +311,24 @@ static void test_volume_glide(void) {
   assert(chips[0].regs[REG_DIG_VOL] == high && steps <= VOL_GLIDE_STEPS);
   assert(!vol_glide_step_locked());
 
-  /* A new level part way through carries on from where the glide is. */
+  /* A new level part way through carries on from where the glide is, and
+   * leaves the next step to the task: one from here could land straight
+   * after the task's last. */
+  s_glide_wakes = 0;
   tas58xx_set_volume(-20.0f);
-  assert(chips[0].regs[REG_DIG_VOL] != low);
+  const uint8_t part = chips[0].regs[REG_DIG_VOL];
+  assert(part != low && part != high && s_glide_wakes == 1);
   tas58xx_set_volume(-10.0f);
+  assert(chips[0].regs[REG_DIG_VOL] == part && s_glide_wakes == 1);
+
+  /* A chip brought back to PLAY part way through is given the level the
+   * glide has reached, not the one it is heading for. */
+  assert(tas58xx_dig_vol_reg(&s_devs[0]) == part);
   while (vol_glide_step_locked()) {
   }
   assert(chips[0].regs[REG_DIG_VOL] ==
          tas58xx_db_to_reg(tas58xx_map_volume_db(-10.0f)));
+  assert(tas58xx_dig_vol_reg(&s_devs[0]) == chips[0].regs[REG_DIG_VOL]);
 
   /* Parked for a retune, or no longer playing: the rest goes in one write. */
   tas58xx_set_volume(-20.0f);
