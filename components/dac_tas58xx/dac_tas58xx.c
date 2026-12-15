@@ -355,9 +355,15 @@ static bool s_analog_auto = true;
 static float s_analog_hand_db;
 static float s_analog_db = NAN;
 static float analog_gain_target(void);
+/* The analog gain the chips were last sent, by init or by a change; NAN
+ * before the first. s_analog_db cannot say: init writes without setting it. */
+static float s_again_sent_db = NAN;
 
+/* AGAIN for the analog gain to play at, noted as what the chips now hold:
+ * every caller writes it. */
 static uint8_t tas58xx_again_reg(void) {
-  return (uint8_t)lroundf(-analog_gain_target() * 2.0f) & 0x1F;
+  s_again_sent_db = analog_gain_target();
+  return (uint8_t)lroundf(-s_again_sent_db * 2.0f) & 0x1F;
 }
 
 static void (*s_eq_listener)(void);
@@ -3707,7 +3713,9 @@ static void analog_gain_update(void) {
      * the analog gain steps at once, and a rise ahead of the volume would
      * play a burst louder than asked for. */
     const bool volume_too = s_volume_curve == TAS58XX_VOLUME_CURVE_HOMEPOD;
-    const bool rising = db > s_analog_db; // false while it is unset (NAN)
+    // Against what the chips hold, which init may have set. Before any
+    // write they are at 0 dB, the top, and NAN compares false: a fall.
+    const bool rising = db > s_again_sent_db;
     s_analog_db = db;
     if (volume_too && rising) {
       tas58xx_apply_volume_locked();

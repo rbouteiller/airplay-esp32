@@ -1221,14 +1221,14 @@ static esp_err_t digital_gain_post_handler(httpd_req_t *req) {
       json ? cJSON_GetObjectItem(json, "analog_auto") : NULL;
   const cJSON *curve = json ? cJSON_GetObjectItem(json, "curve") : NULL;
   const cJSON *trim = json ? cJSON_GetObjectItem(json, "trim_db") : NULL;
-  if (cJSON_IsString(curve) || cJSON_IsNumber(trim)) {
+  const bool has_curve = curve != NULL && cJSON_IsString(curve);
+  const bool has_trim = trim != NULL && cJSON_IsNumber(trim);
+  if (has_curve || has_trim) {
     // {"curve": "homepod"} picks the volume curve, {"trim_db": 3} trims it.
     const tas58xx_volume_curve_t picked =
-        cJSON_IsString(curve)
-            ? dac_tas58xx_volume_curve_from_name(curve->valuestring)
-            : dac_tas58xx_get_volume_curve();
-    const double trim_db = cJSON_IsNumber(trim) ? trim->valuedouble : 0.0;
-    const bool has_trim = cJSON_IsNumber(trim);
+        has_curve ? dac_tas58xx_volume_curve_from_name(curve->valuestring)
+                  : dac_tas58xx_get_volume_curve();
+    const double trim_db = has_trim ? trim->valuedouble : 0.0;
     cJSON_Delete(json);
     if (picked >= TAS58XX_VOLUME_CURVE_COUNT ||
         fabs(trim_db) > TAS58XX_VOLUME_TRIM_MAX_DB) {
