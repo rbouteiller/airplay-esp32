@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory(prefix="tas5805m-rate-tests-") as temporary:
     build = Path(temporary)
     for name in (
         "esp_err.h", "esp_log.h", "esp_heap_caps.h", "sdkconfig.h",
+        "esp_rom_sys.h",
         "board_utils.h", "driver/i2c_master.h", "freertos/FreeRTOS.h",
         "freertos/semphr.h", "freertos/task.h",
     ):

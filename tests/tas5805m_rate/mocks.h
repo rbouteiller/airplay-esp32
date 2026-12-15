@@ -40,6 +40,7 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void);
 int xSemaphoreTake(SemaphoreHandle_t mutex, uint32_t timeout);
 int xSemaphoreGive(SemaphoreHandle_t mutex);
 void vTaskDelay(uint32_t ticks);
+void esp_rom_delay_us(uint32_t us);
 typedef void *TaskHandle_t;
 int xTaskCreate(void (*fn)(void *), const char *name, uint32_t stack,
                 void *arg, int priority, TaskHandle_t *handle);

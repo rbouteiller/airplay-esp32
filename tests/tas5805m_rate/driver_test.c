@@ -46,6 +46,9 @@ int xSemaphoreGive(SemaphoreHandle_t mutex) {
 void vTaskDelay(uint32_t ticks) {
   (void)ticks;
 }
+void esp_rom_delay_us(uint32_t us) {
+  (void)us;
+}
 /* The fault poll task is never run: the mock board has a fault line. */
 int xTaskCreate(void (*fn)(void *), const char *name, uint32_t stack,
                 void *arg, int priority, TaskHandle_t *handle) {
