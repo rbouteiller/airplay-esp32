@@ -69,11 +69,12 @@ struct rtsp_conn {
   // Every socket of it is read and drained: Wi-Fi receive buffers are handed
   // to lwIP uncopied, so data left unread in one starves the audio stream.
   bool remote_control_only;
-  int rc_event_client;     // the controller's event connection, accepted
-  uint32_t rc_event_bytes; // received on it, discarded
-  int rc_data_socket;      // listener for the type 130 data stream
-  uint16_t rc_data_port;   // its port
-  uint32_t rc_stream_cnt;  // type 130 streams set up, for their streamID
+  int rc_event_client;           // the controller's event connection, accepted
+  uint32_t rc_event_bytes;       // received on it, discarded
+  uint64_t rc_event_write_nonce; // our requests on it (rtsp_relay.c)
+  int rc_data_socket;            // listener for the type 130 data stream
+  uint16_t rc_data_port;         // its port
+  uint32_t rc_stream_cnt;        // type 130 streams set up, for their streamID
   int rc_data_clients[RTSP_RC_DATA_CLIENTS];    // its accepted connections
   uint32_t rc_data_bytes[RTSP_RC_DATA_CLIENTS]; // received, discarded
 

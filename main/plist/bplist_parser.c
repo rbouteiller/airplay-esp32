@@ -1430,6 +1430,41 @@ bool bplist_find_nested_string(const uint8_t *plist, size_t plist_len,
          bplist_read_string(plist, plist_len, offset, out_str, out_capacity);
 }
 
+bool bplist_find_nested_data_ref(const uint8_t *plist, size_t plist_len,
+                                 const char *dict_key, const char *key,
+                                 const uint8_t **out, size_t *out_len) {
+  bplist_doc_t doc;
+  uint64_t offset = 0;
+  if (!bplist_find_nested(plist, plist_len, dict_key, key, &doc, &offset) ||
+      offset >= plist_len) {
+    return false;
+  }
+  const uint8_t marker = plist[offset];
+  if ((marker & 0xF0) != BPLIST_DATA) {
+    return false;
+  }
+  uint64_t len = marker & 0x0F;
+  size_t pos = (size_t)offset + 1;
+  if (len == 0x0F) {
+    if (pos >= plist_len || (plist[pos] & 0xF0) != BPLIST_INT) {
+      return false;
+    }
+    const size_t len_bytes = (size_t)1 << (plist[pos] & 0x0F);
+    pos++;
+    if (len_bytes > 8 || len_bytes > plist_len - pos) {
+      return false;
+    }
+    len = read_be_int(plist + pos, len_bytes);
+    pos += len_bytes;
+  }
+  if (len > plist_len - pos) {
+    return false;
+  }
+  *out = plist + pos;
+  *out_len = (size_t)len;
+  return true;
+}
+
 size_t bplist_for_each_string(const uint8_t *plist, size_t plist_len,
                               void (*fn)(const char *str, void *ctx),
                               void *ctx) {

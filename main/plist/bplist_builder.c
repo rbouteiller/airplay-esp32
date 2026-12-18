@@ -45,11 +45,24 @@ static bool bplist_write_length(uint8_t *out, size_t capacity, size_t *pos,
     return true;
   }
   // 2-byte lengths (the group UUID archive is ~300 bytes)
-  if (length > UINT16_MAX || !bplist_has_room(*pos, 4, capacity)) {
+  if (length <= UINT16_MAX) {
+    if (!bplist_has_room(*pos, 4, capacity)) {
+      return false;
+    }
+    out[(*pos)++] = marker_base | 0x0F;
+    out[(*pos)++] = 0x11;
+    out[(*pos)++] = (uint8_t)(length >> 8);
+    out[(*pos)++] = (uint8_t)length;
+    return true;
+  }
+  // 4-byte lengths: relayed MediaRemote messages carrying artwork
+  if (length > UINT32_MAX || !bplist_has_room(*pos, 6, capacity)) {
     return false;
   }
   out[(*pos)++] = marker_base | 0x0F;
-  out[(*pos)++] = 0x11;
+  out[(*pos)++] = 0x12;
+  out[(*pos)++] = (uint8_t)(length >> 24);
+  out[(*pos)++] = (uint8_t)(length >> 16);
   out[(*pos)++] = (uint8_t)(length >> 8);
   out[(*pos)++] = (uint8_t)length;
   return true;
@@ -1129,6 +1142,91 @@ size_t bplist_build_remote_control_stream_setup(uint8_t *out, size_t capacity,
          bplist_finish(out, capacity, &pos, offsets, COUNT, O_TOP);
   }
 #undef AT
+  return ok ? pos : 0;
+}
+
+size_t bplist_build_command_data(uint8_t *out, size_t capacity,
+                                 const uint8_t *data, size_t data_len) {
+  // The data is the last object, so every offset in the table stays small
+  // however long it is.
+  enum { O_TOP, K_PARAMS, V_PARAMS, K_DATA, V_DATA, COUNT };
+  size_t offsets[COUNT];
+  size_t pos;
+  bool ok = bplist_begin(out, capacity, &pos);
+#define AT(i) (offsets[i] = pos)
+  if (ok) {
+    const uint8_t top_k[] = {K_PARAMS}, top_v[] = {V_PARAMS};
+    const uint8_t par_k[] = {K_DATA}, par_v[] = {V_DATA};
+    ok = (AT(O_TOP), bplist_write_dict(out, capacity, &pos, top_k, top_v, 1)) &&
+         (AT(K_PARAMS),
+          bplist_write_ascii_string(out, capacity, &pos, "params")) &&
+         (AT(V_PARAMS),
+          bplist_write_dict(out, capacity, &pos, par_k, par_v, 1)) &&
+         (AT(K_DATA), bplist_write_ascii_string(out, capacity, &pos, "data")) &&
+         (AT(V_DATA), bplist_write_data(out, capacity, &pos, data, data_len)) &&
+         bplist_finish(out, capacity, &pos, offsets, COUNT, O_TOP);
+  }
+#undef AT
+  return ok ? pos : 0;
+}
+
+size_t bplist_build_session_create(uint8_t *out, size_t capacity,
+                                   uint32_t stream_id,
+                                   const char *client_type_uuid,
+                                   const char *client_uuid) {
+  enum {
+    O_TOP,
+    K_TYPE,
+    K_STREAM_ID,
+    K_CLIENT_TYPE_UUID,
+    K_CLIENT_UUID,
+    V_TYPE,
+    V_STREAM_ID,
+    V_CLIENT_TYPE_UUID,
+    V_CLIENT_UUID,
+    COUNT
+  };
+  size_t offsets[COUNT];
+  size_t pos;
+  bool ok = bplist_begin(out, capacity, &pos);
+#define AT(i) (offsets[i] = pos)
+  if (ok) {
+    const uint8_t top_k[] = {K_TYPE, K_STREAM_ID, K_CLIENT_TYPE_UUID,
+                             K_CLIENT_UUID};
+    const uint8_t top_v[] = {V_TYPE, V_STREAM_ID, V_CLIENT_TYPE_UUID,
+                             V_CLIENT_UUID};
+    ok = (AT(O_TOP), bplist_write_dict(out, capacity, &pos, top_k, top_v, 4)) &&
+         (AT(K_TYPE), bplist_write_ascii_string(out, capacity, &pos, "type")) &&
+         (AT(K_STREAM_ID),
+          bplist_write_ascii_string(out, capacity, &pos, "streamID")) &&
+         (AT(K_CLIENT_TYPE_UUID),
+          bplist_write_ascii_string(out, capacity, &pos, "clientTypeUUID")) &&
+         (AT(K_CLIENT_UUID),
+          bplist_write_ascii_string(out, capacity, &pos, "clientUUID")) &&
+         // Misspelt as Apple spells it (Shairport Sync, an AirPort Express)
+         (AT(V_TYPE), bplist_write_ascii_string(out, capacity, &pos,
+                                                "remoteConrolSessionCreate")) &&
+         (AT(V_STREAM_ID), bplist_write_int(out, capacity, &pos, stream_id)) &&
+         (AT(V_CLIENT_TYPE_UUID),
+          bplist_write_ascii_string(out, capacity, &pos, client_type_uuid)) &&
+         (AT(V_CLIENT_UUID),
+          bplist_write_ascii_string(out, capacity, &pos, client_uuid)) &&
+         bplist_finish(out, capacity, &pos, offsets, COUNT, O_TOP);
+  }
+#undef AT
+  return ok ? pos : 0;
+}
+
+size_t bplist_build_empty_dict(uint8_t *out, size_t capacity) {
+  size_t offsets[1];
+  size_t pos;
+  bool ok = bplist_begin(out, capacity, &pos);
+  if (ok) {
+    const uint8_t none[1] = {0};
+    offsets[0] = pos;
+    ok = bplist_write_dict(out, capacity, &pos, none, none, 0) &&
+         bplist_finish(out, capacity, &pos, offsets, 1, 0);
+  }
   return ok ? pos : 0;
 }
 

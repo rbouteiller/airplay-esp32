@@ -258,6 +258,11 @@ bool bplist_find_nested_int(const uint8_t *plist, size_t plist_len,
 bool bplist_find_nested_string(const uint8_t *plist, size_t plist_len,
                                const char *dict_key, const char *key,
                                char *out_str, size_t out_capacity);
+// A data value, by reference into the plist (no copy): *out points at its
+// first byte. Bounds-checked.
+bool bplist_find_nested_data_ref(const uint8_t *plist, size_t plist_len,
+                                 const char *dict_key, const char *key,
+                                 const uint8_t **out, size_t *out_len);
 
 /**
  * Call fn for every string object in the document (ASCII, or UTF-16 that is
@@ -309,6 +314,19 @@ size_t bplist_build_volume_command(uint8_t *out, size_t capacity,
 size_t bplist_build_remote_control_stream_setup(uint8_t *out, size_t capacity,
                                                 uint32_t stream_id,
                                                 uint16_t data_port);
+
+// MediaRemote relay (format from Shairport Sync's mrp_relay.c).
+// {params: {data: <data>}}: the body of a relayed POST /command.
+size_t bplist_build_command_data(uint8_t *out, size_t capacity,
+                                 const uint8_t *data, size_t data_len);
+// {type: remoteConrolSessionCreate (sic), streamID, clientTypeUUID,
+// clientUUID}: asks the source for a MediaRemote session on stream_id.
+size_t bplist_build_session_create(uint8_t *out, size_t capacity,
+                                   uint32_t stream_id,
+                                   const char *client_type_uuid,
+                                   const char *client_uuid);
+// {}: the answer to a relayed message, as an AirPort Express gives it.
+size_t bplist_build_empty_dict(uint8_t *out, size_t capacity);
 
 /**
  * Build stream SETUP response bplist (with streams array)

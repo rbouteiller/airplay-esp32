@@ -35,6 +35,7 @@
 #include "plist.h"
 #include "rtsp_events.h"
 #include "rtsp_fairplay.h"
+#include "rtsp_relay.h"
 #include "rtsp_rsa.h"
 #include "settings.h"
 #include "socket_utils.h"
@@ -248,7 +249,12 @@ static void rc_service(rtsp_conn_t *conn) {
   if (conn->event_socket >= 0 && conn->rc_event_client < 0) {
     int client = rc_accept(conn->event_socket, "event");
     if (client >= 0) {
-      conn->rc_event_client = client;
+      // Relayed messages are written to it from the source's task: never
+      // let a controller that stopped reading hold that task for long.
+      struct timeval send_timeout = {.tv_sec = 2, .tv_usec = 0};
+      setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &send_timeout,
+                 sizeof(send_timeout));
+      rtsp_relay_set_event_client(conn, client);
       conn->rc_event_bytes = 0;
       // One controller per connection: the listener is done, and sockets are
       // scarce with a session, its remote controls and the web UI all open.
@@ -261,8 +267,7 @@ static void rc_service(rtsp_conn_t *conn) {
       !rc_drain(conn->rc_event_client, &conn->rc_event_bytes, "event", 0)) {
     ESP_LOGI(RELAY_TAG, "Remote control: event connection closed, %u bytes",
              (unsigned)conn->rc_event_bytes);
-    close(conn->rc_event_client);
-    conn->rc_event_client = -1;
+    rtsp_relay_set_event_client(conn, -1);
   }
 
   while (conn->rc_data_socket >= 0) {
@@ -655,7 +660,7 @@ static const rtsp_method_handler_t method_handlers[] = {
 // Returns pointer to a static buffer with the trimmed value, or NULL.
 static const char *parse_raw_header(const uint8_t *raw, size_t raw_len,
                                     const char *name) {
-  static char value_buf[64];
+  static __thread char value_buf[64]; // one per RTSP task
   if (!raw || !name) {
     return NULL;
   }
@@ -1242,12 +1247,28 @@ static void handle_post(int socket, rtsp_conn_t *conn,
       }
     }
     // A relayed MediaRemote message is tagged with its data stream.
-    const char *stream_id = parse_raw_header(raw, raw_len, "X-Apple-StreamID:");
-    if (stream_id) {
-      ESP_LOGI(RELAY_TAG, "/command on stream %s, %zu bytes", stream_id,
-               body_len);
+    const char *stream_header =
+        parse_raw_header(raw, raw_len, "X-Apple-StreamID:");
+    uint32_t stream_id =
+        stream_header ? (uint32_t)strtoul(stream_header, NULL, 10) : 0;
+    if (conn->remote_control_only) {
+      // A controller's messages, for the source. Answered first: passing
+      // them on waits for the source's answer.
+      rtsp_send_ok(socket, conn, req->cseq);
+      rtsp_relay_from_controller(conn, stream_id ? stream_id : 1, body,
+                                 body_len);
+    } else if (stream_id != 0) {
+      // The source's reply or update for a controller, answered with an
+      // empty plist as an AirPort Express does.
+      rtsp_relay_from_source(stream_id, body, body_len);
+      uint8_t empty[64];
+      size_t empty_len = bplist_build_empty_dict(empty, sizeof(empty));
+      rtsp_send_response(socket, conn, 200, "OK", req->cseq,
+                         "Content-Type: application/x-apple-binary-plist\r\n",
+                         (const char *)empty, empty_len);
+    } else {
+      rtsp_send_ok(socket, conn, req->cseq);
     }
-    rtsp_send_ok(socket, conn, req->cseq);
 
   } else if (strstr(req->path, "/feedback")) {
     if (body && body_len >= 8 && memcmp(body, "bplist00", 8) == 0) {

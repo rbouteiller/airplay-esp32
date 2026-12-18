@@ -24,6 +24,7 @@
 #include "rtsp_crypto.h"
 #include "rtsp_handlers.h"
 #include "rtsp_message.h"
+#include "rtsp_relay.h"
 #include "rtsp_rsa.h"
 
 #include "ntp_clock.h"
@@ -128,6 +129,23 @@ static uint8_t *grow_buffer(uint8_t *old_buf, size_t old_size, size_t new_size,
 
 static void signal_old_client_stop(int old_slot); // forward declaration
 
+// The source has gone, and the MediaRemote sessions its controllers had with
+// it went too: close their connections, as Shairport Sync does. They come
+// back once the relay is advertised again. Caller holds s_slot_mutex.
+static void close_remote_controls(void) {
+  rtsp_relay_reset();
+  for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
+    client_slot_t *c = &clients[i];
+    if (c->task != NULL && c->remote_control && !c->should_stop) {
+      ESP_LOGI(TAG, "Closing remote control in slot %d", i);
+      c->should_stop = true;
+      if (c->socket >= 0) {
+        shutdown(c->socket, SHUT_RDWR);
+      }
+    }
+  }
+}
+
 // Called on the first request of a connection that starts or drives audio
 // (rtsp_request_claim()): this connection now owns the session, so the
 // previous one is told to stop. Returns false if this connection is itself
@@ -160,12 +178,17 @@ static bool claim_session(client_slot_t *slot, const uint8_t *buf) {
   // and hold nothing of the session: a remote control stays open, since the
   // device behind it (often the one now claiming) still uses it.
   bool stopping[RTSP_MAX_CLIENTS] = {false};
+  bool replaced = false;
   for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
     if (i != idx && clients[i].claimed && clients[i].task != NULL &&
         !clients[i].is_old) {
       signal_old_client_stop(i);
       stopping[i] = true;
+      replaced = true;
     }
+  }
+  if (replaced) {
+    close_remote_controls();
   }
   current_slot = idx;
   xSemaphoreGive(s_slot_mutex);
@@ -423,6 +446,7 @@ cleanup:
     // Passive probe (e.g. GET /info on phone wake, a hub's pair-verify) or a
     // remote control: never owned a session, so leave audio, NTP, PTP and the
     // session's event port alone. A remote control's own ports close with it.
+    rtsp_relay_forget(conn); // before its event socket closes
     if (conn->event_socket >= 0) {
       close(conn->event_socket);
       conn->event_socket = -1;
@@ -448,6 +472,9 @@ cleanup:
     // which already owns the claim.
     audio_receiver_end_session();
     rtsp_session_advert_clear();
+    xSemaphoreTake(s_slot_mutex, portMAX_DELAY);
+    close_remote_controls();
+    xSemaphoreGive(s_slot_mutex);
   }
   audio_output_flush();
   ntp_clock_stop();
@@ -758,6 +785,7 @@ esp_err_t rtsp_server_start(void) {
   // of a second; a sender waiting on its OPTIONS response gives up before
   // that. Do it before the listener exists so it cannot land mid-request.
   rsa_init();
+  rtsp_relay_init();
 
   BaseType_t task_ret =
       xTaskCreate(server_task, "rtsp_server", SERVER_STACK_SIZE, NULL, 5,
