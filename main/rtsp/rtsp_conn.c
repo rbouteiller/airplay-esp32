@@ -41,6 +41,9 @@ rtsp_conn_t *rtsp_conn_create(void) {
   conn->event_socket = -1;
   conn->rc_event_client = -1;
   conn->rc_data_socket = -1;
+  for (int i = 0; i < RTSP_RC_DATA_CLIENTS; i++) {
+    conn->rc_data_clients[i] = -1;
+  }
 
   return conn;
 }
@@ -107,6 +110,12 @@ void rtsp_conn_cleanup(rtsp_conn_t *conn) {
   if (conn->rc_data_socket >= 0) {
     close(conn->rc_data_socket);
     conn->rc_data_socket = -1;
+  }
+  for (int i = 0; i < RTSP_RC_DATA_CLIENTS; i++) {
+    if (conn->rc_data_clients[i] >= 0) {
+      close(conn->rc_data_clients[i]);
+      conn->rc_data_clients[i] = -1;
+    }
   }
   conn->rc_data_port = 0;
 

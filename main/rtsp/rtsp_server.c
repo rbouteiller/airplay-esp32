@@ -364,9 +364,15 @@ static void client_task(void *pvParameters) {
           buf_capacity = new_cap;
         }
 
+        // A remote control's own sockets must be drained while its RTSP
+        // connection is idle, which rtsp_crypto_read_block() never returns
+        // from, so wait on all of them and read RTSP only once it has data.
+        if (conn->remote_control_only &&
+            !rtsp_remote_control_wait(slot->socket, conn, 1000)) {
+          continue;
+        }
         int block_len = rtsp_crypto_read_block(
             slot->socket, conn, buffer + buf_len, buf_capacity - buf_len);
-        rtsp_remote_control_poll(conn);
         if (block_len <= 0) {
           if (slot->should_stop || (errno != EAGAIN && errno != EWOULDBLOCK)) {
             goto cleanup;

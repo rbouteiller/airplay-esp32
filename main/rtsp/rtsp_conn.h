@@ -13,6 +13,10 @@
  * Consolidates all session state for an AirPlay connection
  */
 
+// Data connections a remote control may hold open at once on its type 130
+// data port (one per stream it set up and has not closed).
+#define RTSP_RC_DATA_CLIENTS 4
+
 // Forward declaration
 typedef struct rtsp_conn rtsp_conn_t;
 
@@ -62,11 +66,16 @@ struct rtsp_conn {
   // Home app adding the speaker, or a second device controlling the one that
   // plays. It never owns the session and never touches audio, NTP, PTP or
   // the session's event channel; it has event and data ports of its own.
+  // Every socket of it is read and drained: Wi-Fi receive buffers are handed
+  // to lwIP uncopied, so data left unread in one starves the audio stream.
   bool remote_control_only;
-  int rc_event_client;    // the controller's event connection, accepted
-  int rc_data_socket;     // listener for the type 130 data stream
-  uint16_t rc_data_port;  // its port
-  uint32_t rc_stream_cnt; // type 130 streams set up, for their streamID
+  int rc_event_client;     // the controller's event connection, accepted
+  uint32_t rc_event_bytes; // received on it, discarded
+  int rc_data_socket;      // listener for the type 130 data stream
+  uint16_t rc_data_port;   // its port
+  uint32_t rc_stream_cnt;  // type 130 streams set up, for their streamID
+  int rc_data_clients[RTSP_RC_DATA_CLIENTS];    // its accepted connections
+  uint32_t rc_data_bytes[RTSP_RC_DATA_CLIENTS]; // received, discarded
 
   // AirPlay protocol version detected from request shape:
   //   0 = unknown (handshake not complete)

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -196,27 +197,136 @@ static int rtsp_create_event_socket(uint16_t *port) {
   return sock;
 }
 
-void rtsp_remote_control_poll(rtsp_conn_t *conn) {
-  if (!conn || !conn->remote_control_only || conn->event_socket < 0 ||
-      conn->rc_event_client >= 0) {
-    return;
+// What a controller sends on its own sockets is read and thrown away, but
+// logged: the first bytes of each connection, and the total when it closes.
+#define RC_DRAIN_CHUNK 256
+#define RC_LOG_BYTES   24
+
+static void rc_log_first_bytes(const char *what, int idx, const uint8_t *buf,
+                               size_t len) {
+  char hex[RC_LOG_BYTES * 2 + 1];
+  size_t n = len < RC_LOG_BYTES ? len : RC_LOG_BYTES;
+  for (size_t i = 0; i < n; i++) {
+    snprintf(hex + i * 2, 3, "%02x", buf[i]);
   }
-  // The listener is non-blocking: no controller yet is EWOULDBLOCK.
+  hex[n * 2] = '\0';
+  ESP_LOGI(RELAY_TAG, "Remote control: %s %d first bytes (%u): %s%s", what, idx,
+           (unsigned)len, hex, len > n ? "..." : "");
+}
+
+// Reads everything queued on sock. Returns false once the peer has closed or
+// the socket failed, so the caller closes it.
+static bool rc_drain(int sock, uint32_t *total, const char *what, int idx) {
+  uint8_t buf[RC_DRAIN_CHUNK];
+  for (;;) {
+    ssize_t n = recv(sock, buf, sizeof(buf), MSG_DONTWAIT);
+    if (n > 0) {
+      if (*total == 0) {
+        rc_log_first_bytes(what, idx, buf, (size_t)n);
+      }
+      *total += (uint32_t)n;
+      continue;
+    }
+    if (n == 0) {
+      return false;
+    }
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+  }
+}
+
+static int rc_accept(int listener, const char *what) {
   struct sockaddr_in addr;
   socklen_t addr_len = sizeof(addr);
-  int client = accept(conn->event_socket, (struct sockaddr *)&addr, &addr_len);
-  if (client < 0) {
-    if (errno != EAGAIN && errno != EWOULDBLOCK) {
-      ESP_LOGW(RELAY_TAG, "Remote control: event accept failed: %d", errno);
-    }
-    return;
+  int client = accept(listener, (struct sockaddr *)&addr, &addr_len);
+  if (client < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+    ESP_LOGW(RELAY_TAG, "Remote control: %s accept failed: %d", what, errno);
   }
-  conn->rc_event_client = client;
-  // One controller per connection: the listener is done, and sockets are
-  // scarce with a session, its remote controls and the web UI all open.
-  close(conn->event_socket);
-  conn->event_socket = -1;
-  ESP_LOGI(RELAY_TAG, "Remote control: event client connected");
+  return client;
+}
+
+static void rc_service(rtsp_conn_t *conn) {
+  if (conn->event_socket >= 0 && conn->rc_event_client < 0) {
+    int client = rc_accept(conn->event_socket, "event");
+    if (client >= 0) {
+      conn->rc_event_client = client;
+      conn->rc_event_bytes = 0;
+      // One controller per connection: the listener is done, and sockets are
+      // scarce with a session, its remote controls and the web UI all open.
+      close(conn->event_socket);
+      conn->event_socket = -1;
+      ESP_LOGI(RELAY_TAG, "Remote control: event client connected");
+    }
+  }
+  if (conn->rc_event_client >= 0 &&
+      !rc_drain(conn->rc_event_client, &conn->rc_event_bytes, "event", 0)) {
+    ESP_LOGI(RELAY_TAG, "Remote control: event connection closed, %u bytes",
+             (unsigned)conn->rc_event_bytes);
+    close(conn->rc_event_client);
+    conn->rc_event_client = -1;
+  }
+
+  while (conn->rc_data_socket >= 0) {
+    int client = rc_accept(conn->rc_data_socket, "data");
+    if (client < 0) {
+      break;
+    }
+    int slot = -1;
+    for (int i = 0; i < RTSP_RC_DATA_CLIENTS && slot < 0; i++) {
+      if (conn->rc_data_clients[i] < 0) {
+        slot = i;
+      }
+    }
+    if (slot < 0) {
+      ESP_LOGW(RELAY_TAG, "Remote control: no room for another data "
+                          "connection, closing it");
+      close(client);
+      continue;
+    }
+    conn->rc_data_clients[slot] = client;
+    conn->rc_data_bytes[slot] = 0;
+    ESP_LOGI(RELAY_TAG, "Remote control: data connection %d accepted", slot);
+  }
+  for (int i = 0; i < RTSP_RC_DATA_CLIENTS; i++) {
+    if (conn->rc_data_clients[i] >= 0 &&
+        !rc_drain(conn->rc_data_clients[i], &conn->rc_data_bytes[i], "data",
+                  i)) {
+      ESP_LOGI(RELAY_TAG, "Remote control: data connection %d closed, %u bytes",
+               i, (unsigned)conn->rc_data_bytes[i]);
+      close(conn->rc_data_clients[i]);
+      conn->rc_data_clients[i] = -1;
+    }
+  }
+}
+
+static void rc_fd_add(int fd, fd_set *set, int *max_fd) {
+  if (fd >= 0) {
+    FD_SET(fd, set);
+    if (fd > *max_fd) {
+      *max_fd = fd;
+    }
+  }
+}
+
+bool rtsp_remote_control_wait(int rtsp_socket, rtsp_conn_t *conn,
+                              int timeout_ms) {
+  fd_set readable;
+  FD_ZERO(&readable);
+  int max_fd = -1;
+  rc_fd_add(rtsp_socket, &readable, &max_fd);
+  rc_fd_add(conn->event_socket, &readable, &max_fd);
+  rc_fd_add(conn->rc_event_client, &readable, &max_fd);
+  rc_fd_add(conn->rc_data_socket, &readable, &max_fd);
+  for (int i = 0; i < RTSP_RC_DATA_CLIENTS; i++) {
+    rc_fd_add(conn->rc_data_clients[i], &readable, &max_fd);
+  }
+  struct timeval tv = {.tv_sec = timeout_ms / 1000,
+                       .tv_usec = (timeout_ms % 1000) * 1000};
+  int ready = select(max_fd + 1, &readable, NULL, NULL, &tv);
+  if (ready < 0) {
+    return true; // let the blocking read report what is wrong
+  }
+  rc_service(conn);
+  return ready > 0 && FD_ISSET(rtsp_socket, &readable);
 }
 
 static void ensure_stream_ports(rtsp_conn_t *conn, bool buffered) {
