@@ -8,6 +8,7 @@ Run from any directory with: python3 tests/bplist/run.py
 import os
 from pathlib import Path
 import plistlib
+import re
 import shlex
 import subprocess
 import tempfile
@@ -205,6 +206,15 @@ with tempfile.TemporaryDirectory(prefix="bplist-tests-") as temporary:
         "clientUUID": "6A1E0F2C-0000-4000-8000-000000000020",
     }
     assert remote("empty") == {}
+    # rtsp_relay.c builds the session request into RELAY_CREATE_MAX bytes.
+    relay_c = (ROOT / "main/rtsp/rtsp_relay.c").read_text()
+    create_max = int(re.search(r"#define RELAY_CREATE_MAX\s+(\d+)",
+                               relay_c).group(1))
+    longest = subprocess.run(
+        [str(build / "remote_test"), "create", str(2**32 - 1),
+         "6A1E0F2C-0000-4000-8000-000000000020"],
+        check=True, stdout=subprocess.PIPE).stdout
+    assert len(longest) <= create_max, (len(longest), create_max)
 
     def extract(body):
         result = subprocess.run([str(build / "remote_test"), "extract"],

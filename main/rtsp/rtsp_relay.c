@@ -27,6 +27,7 @@ static const char *TAG = "relay_probe";
 #define RELAY_MAX_STREAMS      8
 #define RELAY_PLIST_ROOM       96 // bplist around the relayed data
 #define RELAY_LOG_TYPES        12
+#define RELAY_CREATE_MAX       384 // the remoteConrolSessionCreate plist
 
 typedef struct {
   rtsp_conn_t *conn; // the controller; NULL if the entry is free
@@ -173,11 +174,17 @@ void rtsp_relay_from_controller(rtsp_conn_t *conn, uint32_t controller_stream,
   if (created) {
     char client_uuid[40];
     random_uuid(client_uuid, sizeof(client_uuid));
-    uint8_t create[192];
+    // About 215 bytes with two 36-character UUIDs.
+    uint8_t create[RELAY_CREATE_MAX];
     size_t create_len =
         bplist_build_session_create(create, sizeof(create), source_stream,
                                     RELAY_CLIENT_TYPE_UUID, client_uuid);
-    bool ok = create_len > 0 && rtsp_events_post_stream(create, create_len, 0);
+    if (create_len == 0) {
+      ESP_LOGE(TAG, "Relay: session request does not fit %u bytes",
+               (unsigned)sizeof(create));
+      return;
+    }
+    bool ok = rtsp_events_post_stream(create, create_len, 0);
     ESP_LOGI(TAG,
              "Relay: session for controller stream %u asked of the "
              "source as stream %u: %s",

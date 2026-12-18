@@ -196,7 +196,17 @@ static bool read_response(int sock) {
     int status = atoi((const char *)resp + 9);
     ok = status >= 200 && status < 300;
     if (!ok) {
-      ESP_LOGW(TAG, "Sender answered %d", status);
+      // What it said, on one line, to see why it refused
+      char text[161];
+      size_t n = have < sizeof(text) - 1 ? have : sizeof(text) - 1;
+      for (size_t i = 0; i < n; i++) {
+        char c = (char)resp[i];
+        text[i] = (c == '\r' || c == '\n') ? '|'
+                  : (c < 32 || c > 126)    ? '.'
+                                           : c;
+      }
+      text[n] = '\0';
+      ESP_LOGW(TAG, "Sender answered %d: %s", status, text);
     }
   } else {
     // Not a response: ours may still follow, as above
