@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -42,8 +43,29 @@ uint64_t airplay_features(void);
  *   Bit 2:  audio cable attached (always)
  *   Bit 10: DeviceWasSetupForHKAccessControl, once the Home app has turned
  *           HomeKit access control on through POST /configure
+ *   Bit 11: DeviceSupportsRelay, while the session belongs to a sender whose
+ *           initial SETUP said senderSupportsRelay: other devices may then
+ *           reach it for MediaRemote through this speaker
  */
 uint32_t airplay_status_flags(void);
+
+/**
+ * What the session owner's initial SETUP said about its group and the
+ * MediaRemote relay, for the mDNS records. All clear while nothing plays.
+ */
+typedef struct {
+  bool relay;            // senderSupportsRelay: status flag bit 11
+  bool group_has_leader; // groupContainsGroupLeader: gcgl
+  char group_uuid[40];   // groupUUID, empty for none
+} rtsp_session_advert_t;
+
+void rtsp_session_advert_get(rtsp_session_advert_t *out);
+
+/** Called when the session ends or another connection takes it over. */
+void rtsp_session_advert_clear(void);
+
+/** Called (from the RTSP task) whenever the advert changes. */
+void rtsp_session_advert_set_change_cb(void (*cb)(void));
 
 // Audio buffer size for buffered streams (type 103).  The sender queues this
 // much audio ahead, and on a seek/skip every queued byte is stale but still has

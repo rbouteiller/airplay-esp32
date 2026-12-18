@@ -4,6 +4,8 @@
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "mdns.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -55,43 +57,107 @@ static const char *TAG = "mdns_airplay";
 #define AIRPLAY_V1_MODEL          "AirPort4,107"
 #define AIRPLAY_V1_SOURCE_VERSION "105.1"
 
-static void format_status(char *flags, size_t flags_len, char *acl,
-                          size_t acl_len) {
-  snprintf(flags, flags_len, "0x%" PRIX32, airplay_status_flags());
-  snprintf(acl, acl_len, "%u", hap_homekit_acl());
+// Values of the _airplay._tcp TXT record that are fixed at boot, kept so a
+// status change can republish the whole record in one announcement.
+static char s_device_id[18];
+static char s_features[32];
+static char s_pk[65]; // 32 bytes = 64 hex chars + null
+
+// Serialises refreshes: the pairing store and the RTSP session call in from
+// different tasks.
+static SemaphoreHandle_t s_refresh_lock;
+
+// Values that change while running: status flags, acl and the group fields.
+typedef struct {
+  char flags[16];
+  char acl[8];
+  char gid[40];
+  const char *gcgl;
+  bool group_leader_field;
+} airplay_status_txt_t;
+
+static void read_status(airplay_status_txt_t *st) {
+  snprintf(st->flags, sizeof(st->flags), "0x%" PRIX32, airplay_status_flags());
+  snprintf(st->acl, sizeof(st->acl), "%u", hap_homekit_acl());
+
+  // While a sender plays, the speaker is in that sender's group: gid is its
+  // groupUUID and gcgl says whether the group has a leader, as shairport-sync
+  // advertises. Until then gid is the pi, the speaker's own group.
+  rtsp_session_advert_t advert;
+  rtsp_session_advert_get(&advert);
+  strlcpy(st->gid, advert.group_uuid[0] ? advert.group_uuid : hap_get_pi(),
+          sizeof(st->gid));
+  st->gcgl = advert.group_has_leader ? "1" : "0";
+  // isGroupLeader=0 goes with status flag bit 11 (shairport-sync's
+  // mdns_services.c): the speaker relays MediaRemote but leads no group.
+  st->group_leader_field = advert.relay;
+}
+
+// Fills items (at least AIRPLAY_TXT_MAX) and returns how many were used.
+#define AIRPLAY_TXT_MAX 18
+static size_t build_airplay_txt(mdns_txt_item_t *items,
+                                const airplay_status_txt_t *st) {
+  // Beyond the AirPlay basics, this carries the fields third-party speakers
+  // that the Home app lists (a JBL soundbar, shairport-sync, the openairplay
+  // receiver) all advertise: protovers, and gid/gcgl naming the speaker's
+  // group.
+  size_t n = 0;
+  items[n++] = (mdns_txt_item_t){"acl", st->acl}; // HomeKit access control
+  items[n++] = (mdns_txt_item_t){"deviceid", s_device_id};
+  items[n++] = (mdns_txt_item_t){"features", s_features};
+  items[n++] = (mdns_txt_item_t){"flags", st->flags};
+  items[n++] = (mdns_txt_item_t){"fv", esp_app_get_description()->version};
+  items[n++] = (mdns_txt_item_t){"gcgl", st->gcgl}; // Group has a leader
+  items[n++] = (mdns_txt_item_t){"gid", st->gid};   // Group UUID
+  if (st->group_leader_field) {
+    items[n++] = (mdns_txt_item_t){"isGroupLeader", "0"};
+  }
+  items[n++] = (mdns_txt_item_t){"manufacturer", AIRPLAY_MANUFACTURER};
+  items[n++] = (mdns_txt_item_t){"model", AIRPLAY_MODEL};
+  items[n++] = (mdns_txt_item_t){"pi", hap_get_pi()}; // Pairing UUID
+  items[n++] = (mdns_txt_item_t){"pk", s_pk};
+  items[n++] = (mdns_txt_item_t){"protovers", "1.1"};
+  // Public system identifier UUID
+  items[n++] = (mdns_txt_item_t){"psi", hap_get_psi()};
+  // Required sender features: none
+  items[n++] = (mdns_txt_item_t){"rsf", "0x0"};
+  items[n++] = (mdns_txt_item_t){"serialNumber", s_device_id};
+  items[n++] = (mdns_txt_item_t){"srcvers", AIRPLAY_SOURCE_VERSION};
+  items[n++] = (mdns_txt_item_t){"vv", AIRPLAY_PROTOCOL_VERSION};
+  return n;
 }
 
 /* Called by the pairing store when the Home app turns HomeKit access control
- * on or off, changes its level, or the accessory is unpaired. */
+ * on or off, changes its level, or the accessory is unpaired, and by the RTSP
+ * server when a session starts or ends (relay flag, group). */
 static void mdns_airplay_refresh_status(void) {
-  if (settings_airplay_v1()) {
-    return; // Nothing advertised depends on HomeKit.
+  if (settings_airplay_v1() || s_refresh_lock == NULL) {
+    return; // Nothing advertised depends on HomeKit or the session.
   }
-  char flags[16];
-  char acl[8];
-  format_status(flags, sizeof(flags), acl, sizeof(acl));
+  xSemaphoreTake(s_refresh_lock, portMAX_DELAY);
+  airplay_status_txt_t st;
+  read_status(&st);
+  mdns_txt_item_t items[AIRPLAY_TXT_MAX];
+  size_t n = build_airplay_txt(items, &st);
 
-  esp_err_t err = mdns_service_txt_item_set("_airplay", "_tcp", "flags", flags);
+  esp_err_t err = mdns_service_txt_set("_airplay", "_tcp", items, (uint8_t)n);
   if (err == ESP_OK) {
-    err = mdns_service_txt_item_set("_airplay", "_tcp", "acl", acl);
+    err = mdns_service_txt_item_set("_raop", "_tcp", "sf", st.flags);
   }
-  if (err == ESP_OK) {
-    err = mdns_service_txt_item_set("_raop", "_tcp", "sf", flags);
-  }
+  xSemaphoreGive(s_refresh_lock);
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Failed to update status TXT records: %s",
              esp_err_to_name(err));
     return;
   }
-  ESP_LOGI(TAG, "Status flags now %s, acl %s", flags, acl);
+  ESP_LOGI(TAG, "Status flags now %s, acl %s, gid %s, gcgl %s%s", st.flags,
+           st.acl, st.gid, st.gcgl,
+           st.group_leader_field ? ", isGroupLeader 0" : "");
 }
 
 void mdns_airplay_init(void) {
   char mac_str[18];
-  char device_id[18];
-  char features_str[32];
   char service_name[80];
-  char pk_str[65]; // 32 bytes = 64 hex chars + null
   char device_name[65];
   char hostname[MDNS_HOSTNAME_MAX_LEN + 1];
 
@@ -103,17 +169,17 @@ void mdns_airplay_init(void) {
 
   // Get MAC address
   wifi_get_mac_str(mac_str, sizeof(mac_str));
-  strncpy(device_id, mac_str, sizeof(device_id));
+  strlcpy(s_device_id, mac_str, sizeof(s_device_id));
 
   // Get real Ed25519 public key from HAP module
   const uint8_t *pk = hap_get_public_key();
   for (int i = 0; i < 32; i++) {
-    snprintf(pk_str + (size_t)i * 2, 3, "%02x", pk[i]);
+    snprintf(s_pk + (size_t)i * 2, 3, "%02x", pk[i]);
   }
 
   // Format features as "hi,lo" hex string
   uint64_t features = airplay_features();
-  snprintf(features_str, sizeof(features_str), "0x%X,0x%X",
+  snprintf(s_features, sizeof(s_features), "0x%X,0x%X",
            (unsigned)(features & 0xFFFFFFFF), (unsigned)(features >> 32));
 
   // Create service name for RAOP: <mac>@<name>
@@ -138,42 +204,23 @@ void mdns_airplay_init(void) {
 
   const bool airplay_v1 = settings_airplay_v1();
 
-  char status_flags[16];
-  char acl[8];
-  format_status(status_flags, sizeof(status_flags), acl, sizeof(acl));
+  if (s_refresh_lock == NULL) {
+    s_refresh_lock = xSemaphoreCreateMutex();
+  }
+  airplay_status_txt_t st;
+  read_status(&st);
 
   if (!airplay_v1) {
     // ========================================
     // _airplay._tcp service
     // Only registered for AirPlay 2 mode
     // ========================================
-    // Beyond the AirPlay basics, this carries the fields third-party speakers
-    // that the Home app lists (a JBL soundbar, shairport-sync, the openairplay
-    // receiver) all advertise: protovers, and gid/gcgl saying the speaker is
-    // its own group. gid is the pi until a group exists, as on those.
-    mdns_txt_item_t airplay_txt[] = {
-        {"acl", acl}, // HomeKit access control level
-        {"deviceid", device_id},
-        {"features", features_str},
-        {"flags", status_flags},
-        {"fv", esp_app_get_description()->version}, // Firmware version
-        {"gcgl", "0"},                              // Group has no leader
-        {"gid", hap_get_pi()},                      // Group UUID
-        {"manufacturer", AIRPLAY_MANUFACTURER},
-        {"model", AIRPLAY_MODEL},
-        {"pi", hap_get_pi()}, // Pairing UUID
-        {"pk", pk_str},
-        {"protovers", "1.1"},
-        {"psi", hap_get_psi()}, // Public system identifier UUID
-        {"rsf", "0x0"},         // Required sender features: none
-        {"serialNumber", device_id},
-        {"srcvers", AIRPLAY_SOURCE_VERSION},
-        {"vv", AIRPLAY_PROTOCOL_VERSION},
-    };
+    mdns_txt_item_t airplay_txt[AIRPLAY_TXT_MAX];
+    size_t airplay_txt_count = build_airplay_txt(airplay_txt, &st);
 
-    esp_err_t err = mdns_service_add(
-        device_name, "_airplay", "_tcp", airplay_rtsp_port(), airplay_txt,
-        sizeof(airplay_txt) / sizeof(airplay_txt[0]));
+    esp_err_t err =
+        mdns_service_add(device_name, "_airplay", "_tcp", airplay_rtsp_port(),
+                         airplay_txt, airplay_txt_count);
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "Failed to add _airplay._tcp service: %s",
                esp_err_to_name(err));
@@ -224,10 +271,10 @@ void mdns_airplay_init(void) {
         {"da", "true"},                 // Digest auth
         {"ek", "1"},                    // Encryption key available (RSA)
         {"et", "0,1,3,5"},              // Encryption types
-        {"ft", features_str},           // Features (same as airplay)
+        {"ft", s_features},             // Features (same as airplay)
         {"md", AIRPLAY_METADATA_TYPES}, // Metadata types
-        {"pk", pk_str},                 // Public key
-        {"sf", status_flags},           // Status flags
+        {"pk", s_pk},                   // Public key
+        {"sf", st.flags},               // Status flags
         {"tp", "UDP"},                  // Transport protocol
         {"vn", "65537"},                // Version number
         {"vs", AIRPLAY_SOURCE_VERSION},
@@ -245,4 +292,5 @@ void mdns_airplay_init(void) {
            airplay_rtsp_port(), airplay_v1 ? "1" : "2");
 
   hap_pairings_set_change_cb(mdns_airplay_refresh_status);
+  rtsp_session_advert_set_change_cb(mdns_airplay_refresh_status);
 }

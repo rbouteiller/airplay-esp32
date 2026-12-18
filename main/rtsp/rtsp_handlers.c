@@ -53,11 +53,57 @@ uint64_t airplay_features(void) {
 
 #define STATUS_FLAG_AUDIO_LINK        (1U << 2)
 #define STATUS_FLAG_HK_ACCESS_CONTROL (1U << 10)
+#define STATUS_FLAG_SUPPORTS_RELAY    (1U << 11)
+
+// Set by the session owner's initial SETUP, cleared when the session ends or
+// is taken over. Read by mDNS from other tasks, hence the lock.
+static rtsp_session_advert_t s_advert;
+static portMUX_TYPE s_advert_lock = portMUX_INITIALIZER_UNLOCKED;
+static void (*s_advert_change_cb)(void);
+
+void rtsp_session_advert_get(rtsp_session_advert_t *out) {
+  taskENTER_CRITICAL(&s_advert_lock);
+  *out = s_advert;
+  taskEXIT_CRITICAL(&s_advert_lock);
+}
+
+void rtsp_session_advert_set_change_cb(void (*cb)(void)) {
+  s_advert_change_cb = cb;
+}
+
+static void session_advert_set(const rtsp_session_advert_t *advert) {
+  taskENTER_CRITICAL(&s_advert_lock);
+  bool changed = memcmp(&s_advert, advert, sizeof(s_advert)) != 0;
+  s_advert = *advert;
+  taskEXIT_CRITICAL(&s_advert_lock);
+  if (changed) {
+    ESP_LOGI(RELAY_TAG, "Advertising relay=%d group=%s leader=%d",
+             advert->relay, advert->group_uuid[0] ? advert->group_uuid : "-",
+             advert->group_has_leader);
+    if (s_advert_change_cb) {
+      s_advert_change_cb();
+    }
+  }
+}
+
+void rtsp_session_advert_clear(void) {
+  rtsp_session_advert_t none = {0};
+  session_advert_set(&none);
+}
 
 uint32_t airplay_status_flags(void) {
   uint32_t flags = STATUS_FLAG_AUDIO_LINK;
-  if (!settings_airplay_v1() && hap_homekit_access_control()) {
+  if (settings_airplay_v1()) {
+    return flags;
+  }
+  if (hap_homekit_access_control()) {
     flags |= STATUS_FLAG_HK_ACCESS_CONTROL;
+  }
+  taskENTER_CRITICAL(&s_advert_lock);
+  bool relay = s_advert.relay;
+  taskEXIT_CRITICAL(&s_advert_lock);
+  if (relay) {
+    flags |= STATUS_FLAG_SUPPORTS_RELAY;
   }
   return flags;
 }
@@ -1715,6 +1761,20 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
       bplist_find_string(body, body_len, "groupUUID", group_uuid,
                          sizeof(group_uuid));
       rtsp_events_setup(conn->hap_session, group_uuid);
+
+      // Advertise what shairport-sync advertises for its MediaRemote relay:
+      // status flag bit 11 only if this sender offered to relay, and the
+      // sender's group as ours while it plays.
+      rtsp_session_advert_t advert = {0};
+      bplist_find_nested_bool(body, body_len, NULL, "senderSupportsRelay",
+                              &advert.relay);
+      bplist_find_nested_bool(body, body_len, NULL, "groupContainsGroupLeader",
+                              &advert.group_has_leader);
+      size_t group_len = strlen(group_uuid);
+      if (group_len < sizeof(advert.group_uuid)) {
+        memcpy(advert.group_uuid, group_uuid, group_len + 1);
+      }
+      session_advert_set(&advert);
     }
 
     if (is_bplist) {

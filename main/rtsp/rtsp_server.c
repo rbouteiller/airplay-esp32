@@ -154,6 +154,9 @@ static bool claim_session(client_slot_t *slot, const uint8_t *buf) {
   current_slot = idx;
   xSemaphoreGive(s_slot_mutex);
   ESP_LOGI(TAG, "Slot %d claiming session on \"%.*s\"", idx, req_line_len, req);
+  // Whatever the previous owner advertised (relay, its group) is not ours to
+  // offer any more; this connection's initial SETUP says what it brings.
+  rtsp_session_advert_clear();
 
   // The old client's cleanup stops audio, NTP and PTP, which are global. Let
   // it finish before this connection's request runs, so it cannot undo the
@@ -408,9 +411,10 @@ cleanup:
     // The socket is gone, so the claim on the audio path goes with it. The DACP
     // grace period below only decides when to report a disconnect. A replaced
     // connection releases nothing: is_old is set when the replacement claims
-    // the session (its first non-passive request), so before its SETUP, which
-    // already owns the claim.
+    // the session (its first request that starts audio), so before its SETUP,
+    // which already owns the claim.
     audio_receiver_end_session();
+    rtsp_session_advert_clear();
   }
   audio_output_flush();
   ntp_clock_stop();
