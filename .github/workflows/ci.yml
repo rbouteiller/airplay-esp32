@@ -91,6 +91,12 @@ jobs:
       - name: Test the HomeKit pairing store and pair-add/remove/list
         run: python3 tests/hap_pairings/run.py
 
+      - name: Test which RTSP requests take the AirPlay session over
+        run: python3 tests/rtsp_claim/run.py
+
+      - name: Test the MediaRemote relay's stream map
+        run: python3 tests/rtsp_relay/run.py
+
       - name: Test the USB-PD trigger against a simulated charger
         run: python3 tests/husb238a/run.py
 
