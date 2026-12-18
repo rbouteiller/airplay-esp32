@@ -133,9 +133,21 @@ static bool request_is_passive(const uint8_t *buf) {
 // Called on the first non-passive request of a connection: this connection
 // now owns the session, so the previous one is told to stop. Returns false if
 // this connection is itself being stopped and must not take over.
-static bool claim_session(client_slot_t *slot) {
+static bool claim_session(client_slot_t *slot, const uint8_t *buf) {
   if (slot->claimed) {
     return true;
+  }
+  // Which request takes the session over (method and path), so a log shows
+  // whether a home hub's or a second iPhone's control connection is what
+  // stopped a stream.
+  const char *req = (const char *)buf;
+  int req_line_len = (int)strcspn(req, "\r\n");
+  const char *proto = strstr(req, " RTSP/");
+  if (proto && proto - req < req_line_len) {
+    req_line_len = (int)(proto - req);
+  }
+  if (req_line_len > 64) {
+    req_line_len = 64;
   }
   int idx = (int)(slot - clients);
   int old_idx = 1 - idx;
@@ -149,7 +161,7 @@ static bool claim_session(client_slot_t *slot) {
   signal_old_client_stop(old_idx); // no-op if the other slot has no task
   current_slot = idx;
   xSemaphoreGive(s_slot_mutex);
-  ESP_LOGI(TAG, "Slot %d claiming session", idx);
+  ESP_LOGI(TAG, "Slot %d claiming session on \"%.*s\"", idx, req_line_len, req);
 
   // The old client's cleanup stops audio, NTP and PTP, which are global. Let
   // it finish before this connection's request runs, so it cannot undo the
@@ -224,7 +236,7 @@ static void process_rtsp_buffer(client_slot_t *slot, uint8_t *buffer,
     // the message boundary (buffer capacity > total_len).
     uint8_t saved = buffer[total_len];
     buffer[total_len] = '\0';
-    if (!request_is_passive(buffer) && !claim_session(slot)) {
+    if (!request_is_passive(buffer) && !claim_session(slot, buffer)) {
       // Stopped by the server while taking over: drop the request.
       free(header_str);
       *buf_len = 0;

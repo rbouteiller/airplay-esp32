@@ -43,6 +43,9 @@
 #include "dacp_client.h"
 
 static const char *TAG = "rtsp_handlers";
+// Bench logging for the MediaRemote relay experiment, under its own tag so it
+// can be filtered: relay and remote-control SETUPs and relayed /command.
+static const char *RELAY_TAG = "relay_probe";
 
 uint64_t airplay_features(void) {
   return settings_airplay_v1() ? UINT64_C(0x5C4A00) : UINT64_C(0x1C340405C4A00);
@@ -862,9 +865,6 @@ static void handle_configure(int socket, rtsp_conn_t *conn,
 static void handle_post(int socket, rtsp_conn_t *conn,
                         const rtsp_request_t *req, const uint8_t *raw,
                         size_t raw_len) {
-  (void)raw;
-  (void)raw_len;
-
   const uint8_t *body = req->body;
   size_t body_len = req->body_len;
 
@@ -1037,6 +1037,12 @@ static void handle_post(int socket, rtsp_conn_t *conn,
       if (bplist_find_int(body, body_len, "type", &cmd_type)) {
         ESP_LOGI(TAG, "/command type=%lld", (long long)cmd_type);
       }
+    }
+    // A relayed MediaRemote message is tagged with its data stream.
+    const char *stream_id = parse_raw_header(raw, raw_len, "X-Apple-StreamID:");
+    if (stream_id) {
+      ESP_LOGI(RELAY_TAG, "/command on stream %s, %zu bytes", stream_id,
+               body_len);
     }
     rtsp_send_ok(socket, conn, req->cseq);
 
@@ -1250,6 +1256,102 @@ static void handle_announce(int socket, rtsp_conn_t *conn,
   rtsp_send_ok(socket, conn, req->cseq);
 }
 
+// Bench logging for the MediaRemote relay experiment: what a sender says about
+// relay and remote control in its SETUP. Nothing here changes how the SETUP is
+// handled.
+static const char *relay_flag(bool found, bool value) {
+  if (!found) {
+    return "absent";
+  }
+  return value ? "true" : "false";
+}
+
+typedef struct {
+  char text[384];
+  size_t len;
+} relay_strings_t;
+
+static void relay_collect_string(const char *str, void *ctx) {
+  relay_strings_t *out = ctx;
+  if (out->len + 1 >= sizeof(out->text)) {
+    return;
+  }
+  int n = snprintf(out->text + out->len, sizeof(out->text) - out->len, "%s%s",
+                   out->len ? " " : "", str);
+  if (n > 0) {
+    out->len += (size_t)n;
+    if (out->len >= sizeof(out->text)) {
+      out->len = sizeof(out->text) - 1;
+    }
+  }
+}
+
+static void log_relay_setup(const uint8_t *body, size_t body_len,
+                            bool has_streams, size_t stream_count) {
+  if (!has_streams) {
+    // Initial SETUP: the session-level keys. A second iPhone asking to remote
+    // control sends isRemoteControlOnly; a source able to relay sends
+    // senderSupportsRelay.
+    bool rc_only = false;
+    bool relay = false;
+    bool has_rc_only = bplist_find_nested_bool(body, body_len, NULL,
+                                               "isRemoteControlOnly", &rc_only);
+    bool has_relay = bplist_find_nested_bool(body, body_len, NULL,
+                                             "senderSupportsRelay", &relay);
+    char name[64] = "?";
+    char model[32] = "?";
+    char device_id[32] = "?";
+    char timing[16] = "?";
+    bplist_find_string(body, body_len, "name", name, sizeof(name));
+    bplist_find_string(body, body_len, "model", model, sizeof(model));
+    bplist_find_string(body, body_len, "deviceID", device_id,
+                       sizeof(device_id));
+    bplist_find_string(body, body_len, "timingProtocol", timing,
+                       sizeof(timing));
+    ESP_LOGI(RELAY_TAG,
+             "SETUP from \"%s\" model=%s deviceID=%s timing=%s: "
+             "isRemoteControlOnly=%s senderSupportsRelay=%s",
+             name, model, device_id, timing, relay_flag(has_rc_only, rc_only),
+             relay_flag(has_relay, relay));
+    return;
+  }
+
+  // Stream SETUP: audio is type 96 or 103; the MediaRemote data stream is
+  // type 130 (controlType 2 for remote control, 1 for a play queue).
+  bool other_stream = false;
+  for (size_t i = 0; i < stream_count; i++) {
+    bplist_kv_info_t kv[16];
+    size_t kv_count = 0;
+    int64_t type = -1;
+    int64_t control_type = -1;
+    if (!bplist_get_stream_kv_info(body, body_len, i, kv, 16, &kv_count)) {
+      continue;
+    }
+    for (size_t k = 0; k < kv_count; k++) {
+      if (kv[k].value_type != BPLIST_VALUE_INT) {
+        continue;
+      }
+      if (strcmp(kv[k].key, "type") == 0) {
+        type = kv[k].int_value;
+      } else if (strcmp(kv[k].key, "controlType") == 0) {
+        control_type = kv[k].int_value;
+      }
+    }
+    ESP_LOGI(RELAY_TAG, "SETUP stream %zu: type=%lld controlType=%lld", i,
+             (long long)type, (long long)control_type);
+    if (type != 96 && type != 103) {
+      other_stream = true;
+    }
+  }
+  if (other_stream) {
+    // Every string in the request, keys included: carries clientTypeUUID,
+    // channelID and clientUUID for a type 130 stream.
+    relay_strings_t strings = {0};
+    bplist_for_each_string(body, body_len, relay_collect_string, &strings);
+    ESP_LOGI(RELAY_TAG, "SETUP non-audio stream strings: %s", strings.text);
+  }
+}
+
 static void handle_setup(int socket, rtsp_conn_t *conn,
                          const rtsp_request_t *req, const uint8_t *raw,
                          size_t raw_len) {
@@ -1272,6 +1374,9 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
 
   ESP_LOGI(TAG, "SETUP: has_streams=%d, stream_count=%zu", request_has_streams,
            stream_count);
+  if (is_bplist && body && body_len >= 8 && memcmp(body, "bplist00", 8) == 0) {
+    log_relay_setup(body, body_len, request_has_streams, stream_count);
+  }
 
   // AirPlay v1 stream SETUP is identified by a Transport header and no bplist
   // streams array. Classify it before opening AirPlay 2-only resources.
