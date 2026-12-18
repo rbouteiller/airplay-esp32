@@ -59,9 +59,16 @@ typedef struct {
                          // Unclaimed connections are passive probes (e.g. the
                          // GET /info iOS sends on wake) and must not disturb
                          // the active session.
+  volatile bool remote_control; // Set by a remote-control SETUP: never
+                                // claims, and is evicted last
 } client_slot_t;
 
-static client_slot_t clients[2] = {0}; // Current and old
+// The session owner, the owner being replaced, and the connections that never
+// claim: probes (GET /info, a hub's pair-verify) and remote controls, of which
+// the playing iPhone itself keeps one open next to its session and every other
+// device reaching the speaker for MediaRemote adds another.
+#define RTSP_MAX_CLIENTS 4
+static client_slot_t clients[RTSP_MAX_CLIENTS] = {0};
 // The slot that owns the session. Written in claim_session() under
 // s_slot_mutex, read by the volume API.
 static volatile int current_slot = 0;
@@ -142,7 +149,6 @@ static bool claim_session(client_slot_t *slot, const uint8_t *buf) {
     req_line_len = 64;
   }
   int idx = (int)(slot - clients);
-  int old_idx = 1 - idx;
 
   xSemaphoreTake(s_slot_mutex, portMAX_DELAY);
   if (slot->should_stop) {
@@ -150,7 +156,17 @@ static bool claim_session(client_slot_t *slot, const uint8_t *buf) {
     return false;
   }
   slot->claimed = true;
-  signal_old_client_stop(old_idx); // no-op if the other slot has no task
+  // Stop the previous owner only. Probes and remote controls never claimed
+  // and hold nothing of the session: a remote control stays open, since the
+  // device behind it (often the one now claiming) still uses it.
+  bool stopping[RTSP_MAX_CLIENTS] = {false};
+  for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
+    if (i != idx && clients[i].claimed && clients[i].task != NULL &&
+        !clients[i].is_old) {
+      signal_old_client_stop(i);
+      stopping[i] = true;
+    }
+  }
   current_slot = idx;
   xSemaphoreGive(s_slot_mutex);
   ESP_LOGI(TAG, "Slot %d claiming session on \"%.*s\"", idx, req_line_len, req);
@@ -164,35 +180,44 @@ static bool claim_session(client_slot_t *slot, const uint8_t *buf) {
   // given the same handle. is_old alone can be left set if we signal just as
   // the task exits, so stop waiting once the slot has no task either.
   int timeout = SLOT_EXIT_TIMEOUT;
-  while (clients[old_idx].is_old && clients[old_idx].task != NULL) {
-    if (timeout-- == 0) {
-      ESP_LOGW(TAG, "Slot %d still cleaning up, continuing", old_idx);
-      break;
+  for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
+    while (stopping[i] && clients[i].is_old && clients[i].task != NULL) {
+      if (timeout-- <= 0) {
+        ESP_LOGW(TAG, "Slot %d still cleaning up, continuing", i);
+        break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(SLOT_EXIT_POLL_MS));
     }
-    vTaskDelay(pdMS_TO_TICKS(SLOT_EXIT_POLL_MS));
   }
   return true;
 }
 
 // Choose the slot for a new connection. Caller holds s_slot_mutex. Never the
 // session owner: a connection that has not claimed yet may be only a probe.
+// With every slot busy, a probe goes first, then a replaced session still
+// cleaning up, and a remote control last.
 static int pick_slot_for_new_client(void) {
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
     if (clients[i].task == NULL) {
       return i;
     }
   }
-  for (int i = 0; i < 2; i++) {
-    if (!clients[i].claimed) {
+  for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
+    if (!clients[i].claimed && !clients[i].remote_control) {
       return i; // a probe, or a client that has sent only passive requests
     }
   }
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
     if (clients[i].is_old) {
       return i; // a replaced session still cleaning up
     }
   }
-  return 1 - current_slot;
+  for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
+    if (!clients[i].claimed) {
+      return i; // a remote control
+    }
+  }
+  return (current_slot + 1) % RTSP_MAX_CLIENTS;
 }
 
 // Process buffered RTSP requests
@@ -242,6 +267,7 @@ static void process_rtsp_buffer(client_slot_t *slot, uint8_t *buffer,
                  (int)(slot - clients));
       } else {
         slot->conn->remote_control_only = true;
+        slot->remote_control = true;
         ESP_LOGI(TAG,
                  "Slot %d is a remote control; it leaves the session alone",
                  (int)(slot - clients));
@@ -400,6 +426,7 @@ cleanup:
     slot->conn = NULL;
     slot->should_stop = false;
     slot->is_old = false;
+    slot->remote_control = false;
     slot->task = NULL;
     vTaskDelete(NULL);
     return;
@@ -529,6 +556,7 @@ cleanup:
   slot->should_stop = false;
   slot->is_old = false;
   slot->claimed = false;
+  slot->remote_control = false;
   slot->task = NULL;
 
   vTaskDelete(NULL);
@@ -569,13 +597,14 @@ static void server_task(void *pvParameters) {
   }
 
   // Initialize slots
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
     clients[i].socket = -1;
     clients[i].conn = NULL;
     clients[i].task = NULL;
     clients[i].should_stop = false;
     clients[i].is_old = false;
     clients[i].claimed = false;
+    clients[i].remote_control = false;
   }
 
   server_socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -663,6 +692,7 @@ static void server_task(void *pvParameters) {
     clients[new_slot].should_stop = false;
     clients[new_slot].is_old = false;
     clients[new_slot].claimed = false;
+    clients[new_slot].remote_control = false;
 
     // Start new client task immediately. It blocks on the mutex if it tries
     // to claim before this section ends.
@@ -679,7 +709,7 @@ static void server_task(void *pvParameters) {
   }
 
   // Stop all clients
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < RTSP_MAX_CLIENTS; i++) {
     if (clients[i].task != NULL) {
       clients[i].should_stop = true;
       if (clients[i].socket >= 0) {

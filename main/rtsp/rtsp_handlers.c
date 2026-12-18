@@ -206,9 +206,16 @@ void rtsp_remote_control_poll(rtsp_conn_t *conn) {
   socklen_t addr_len = sizeof(addr);
   int client = accept(conn->event_socket, (struct sockaddr *)&addr, &addr_len);
   if (client < 0) {
+    if (errno != EAGAIN && errno != EWOULDBLOCK) {
+      ESP_LOGW(RELAY_TAG, "Remote control: event accept failed: %d", errno);
+    }
     return;
   }
   conn->rc_event_client = client;
+  // One controller per connection: the listener is done, and sockets are
+  // scarce with a session, its remote controls and the web UI all open.
+  close(conn->event_socket);
+  conn->event_socket = -1;
   ESP_LOGI(RELAY_TAG, "Remote control: event client connected");
 }
 
@@ -1450,6 +1457,11 @@ static void handle_remote_control_setup(int socket, rtsp_conn_t *conn,
   size_t plist_len = 0;
 
   if (!has_streams) {
+    if (conn->rc_event_client >= 0) {
+      // A repeated initial SETUP: its controller connects afresh.
+      close(conn->rc_event_client);
+      conn->rc_event_client = -1;
+    }
     if (conn->event_socket < 0) {
       conn->event_socket =
           socket_utils_bind_tcp_listener(0, 1, true, &conn->event_port);
