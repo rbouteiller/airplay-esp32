@@ -45,7 +45,11 @@ static const uint8_t *request_body(const uint8_t *msg, size_t len,
   return NULL;
 }
 
-// Requests that query the receiver, pair with it or carry control traffic.
+// Requests that query the receiver, pair with it, authenticate or carry
+// control traffic. /fp-setup and /auth-setup come before the SETUP that says
+// what a connection is for: a MediaRemote controller sends /fp-setup too, and
+// claiming there stopped the stream it came to control. The handshake keeps
+// no state here, so a sender's SETUP or ANNOUNCE claims just as well.
 static const struct {
   const char *method;
   const char *path;
@@ -53,6 +57,7 @@ static const struct {
     {"GET", "/info"},       {"POST", "/pair-setup"},  {"POST", "/pair-verify"},
     {"POST", "/pair-add"},  {"POST", "/pair-remove"}, {"POST", "/pair-list"},
     {"POST", "/configure"}, {"POST", "/feedback"},    {"POST", "/command"},
+    {"POST", "/fp-setup"},  {"POST", "/auth-setup"},
 };
 
 rtsp_claim_t rtsp_request_claim(const uint8_t *msg, size_t len,

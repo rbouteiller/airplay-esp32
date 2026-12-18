@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <inttypes.h>
 #include <string.h>
 
 #include "hap.h"
@@ -57,6 +58,18 @@ esp_err_t hap_pair_setup_m1(hap_session_t *session, const uint8_t *input,
   if (flags && flags_len >= 1) {
     transient = (flags[0] & TLV_FLAG_TRANSIENT) != 0;
   }
+  // Which pair-setup this is: a controller that fails it (a second device
+  // reaching the speaker for MediaRemote did) says which variant here.
+  uint32_t flags_value = 0;
+  for (size_t i = 0; flags && i < flags_len && i < 4; i++) {
+    flags_value |= (uint32_t)flags[i] << (8 * i);
+  }
+  size_t method_len = 0;
+  const uint8_t *method =
+      tlv8_find(input, input_len, TLV_TYPE_METHOD, &method_len);
+  ESP_LOGI(TAG, "Pair-setup M1: method=%d flags=0x%" PRIx32 " (%u bytes)",
+           method && method_len == 1 ? method[0] : -1, flags_value,
+           (unsigned)flags_len);
   session->pair_setup_transient = transient;
   session->pair_setup_state = 0;
   session->setup_code_proven = false;
