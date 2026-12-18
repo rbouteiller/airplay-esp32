@@ -58,6 +58,16 @@ struct rtsp_conn {
   char dacp_id[32];       // DACP-ID header (hex string)
   char active_remote[32]; // Active-Remote header (token string)
 
+  // A remote-control connection (its SETUP said isRemoteControlOnly): the
+  // Home app adding the speaker, or a second device controlling the one that
+  // plays. It never owns the session and never touches audio, NTP, PTP or
+  // the session's event channel; it has event and data ports of its own.
+  bool remote_control_only;
+  int rc_event_client;    // the controller's event connection, accepted
+  int rc_data_socket;     // listener for the type 130 data stream
+  uint16_t rc_data_port;  // its port
+  uint32_t rc_stream_cnt; // type 130 streams set up, for their streamID
+
   // AirPlay protocol version detected from request shape:
   //   0 = unknown (handshake not complete)
   //   1 = classic RAOP (Apple-Challenge / rsaaeskey / Transport: header)

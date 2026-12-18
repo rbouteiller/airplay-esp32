@@ -39,6 +39,8 @@ rtsp_conn_t *rtsp_conn_create(void) {
   conn->data_socket = -1;
   conn->control_socket = -1;
   conn->event_socket = -1;
+  conn->rc_event_client = -1;
+  conn->rc_data_socket = -1;
 
   return conn;
 }
@@ -98,6 +100,15 @@ void rtsp_conn_cleanup(rtsp_conn_t *conn) {
     close(conn->event_socket);
     conn->event_socket = -1;
   }
+  if (conn->rc_event_client >= 0) {
+    close(conn->rc_event_client);
+    conn->rc_event_client = -1;
+  }
+  if (conn->rc_data_socket >= 0) {
+    close(conn->rc_data_socket);
+    conn->rc_data_socket = -1;
+  }
+  conn->rc_data_port = 0;
 
   // Reset stream state
   conn->stream_active = false;

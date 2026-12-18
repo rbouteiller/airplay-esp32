@@ -19,6 +19,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "rtsp_claim.h"
 #include "rtsp_conn.h"
 #include "rtsp_crypto.h"
 #include "rtsp_handlers.h"
@@ -120,19 +121,10 @@ static uint8_t *grow_buffer(uint8_t *old_buf, size_t old_size, size_t new_size,
 
 static void signal_old_client_stop(int old_slot); // forward declaration
 
-// Requests that only query the receiver and never start a session.
-// buf is NUL-terminated at the message boundary by process_rtsp_buffer.
-static bool request_is_passive(const uint8_t *buf) {
-  const char *req = (const char *)buf;
-  if (strncmp(req, "OPTIONS ", 8) == 0) {
-    return true;
-  }
-  return strncmp(req, "GET /info", 9) == 0 && (req[9] == ' ' || req[9] == '?');
-}
-
-// Called on the first non-passive request of a connection: this connection
-// now owns the session, so the previous one is told to stop. Returns false if
-// this connection is itself being stopped and must not take over.
+// Called on the first request of a connection that starts or drives audio
+// (rtsp_request_claim()): this connection now owns the session, so the
+// previous one is told to stop. Returns false if this connection is itself
+// being stopped and must not take over.
 static bool claim_session(client_slot_t *slot, const uint8_t *buf) {
   if (slot->claimed) {
     return true;
@@ -236,7 +228,22 @@ static void process_rtsp_buffer(client_slot_t *slot, uint8_t *buffer,
     // the message boundary (buffer capacity > total_len).
     uint8_t saved = buffer[total_len];
     buffer[total_len] = '\0';
-    if (!request_is_passive(buffer) && !claim_session(slot, buffer)) {
+    rtsp_claim_t claim =
+        rtsp_request_claim(buffer, total_len, slot->conn->remote_control_only);
+    if (claim == RTSP_CLAIM_REMOTE_CONTROL) {
+      if (slot->claimed) {
+        // Owns the session already: keep treating it as the sender it is.
+        ESP_LOGW(TAG,
+                 "Slot %d: remote-control SETUP on the session's own "
+                 "connection, ignored",
+                 (int)(slot - clients));
+      } else {
+        slot->conn->remote_control_only = true;
+        ESP_LOGI(TAG,
+                 "Slot %d is a remote control; it leaves the session alone",
+                 (int)(slot - clients));
+      }
+    } else if (claim == RTSP_CLAIM_SESSION && !claim_session(slot, buffer)) {
       // Stopped by the server while taking over: drop the request.
       free(header_str);
       *buf_len = 0;
@@ -330,6 +337,7 @@ static void client_task(void *pvParameters) {
 
         int block_len = rtsp_crypto_read_block(
             slot->socket, conn, buffer + buf_len, buf_capacity - buf_len);
+        rtsp_remote_control_poll(conn);
         if (block_len <= 0) {
           if (slot->should_stop || (errno != EAGAIN && errno != EWOULDBLOCK)) {
             goto cleanup;
@@ -377,8 +385,9 @@ cleanup:
   slot->socket = -1;
 
   if (!slot->claimed) {
-    // Passive probe (e.g. GET /info on phone wake): never owned a session,
-    // so leave audio, NTP, PTP and the event port alone.
+    // Passive probe (e.g. GET /info on phone wake, a hub's pair-verify) or a
+    // remote control: never owned a session, so leave audio, NTP, PTP and the
+    // session's event port alone. A remote control's own ports close with it.
     if (conn->event_socket >= 0) {
       close(conn->event_socket);
       conn->event_socket = -1;
@@ -616,8 +625,9 @@ static void server_task(void *pvParameters) {
     ESP_LOGI(TAG, "New client connected");
 
     // The previous session is not stopped here. It is stopped in
-    // claim_session() once the new connection sends a non-passive request, so
-    // a probe like GET /info cannot kill active playback.
+    // claim_session() once the new connection sends a request that starts or
+    // drives audio (rtsp_request_claim()), so a probe like GET /info or a
+    // hub's pair-verify, or a remote control, cannot kill active playback.
     xSemaphoreTake(s_slot_mutex, portMAX_DELAY);
     int new_slot = pick_slot_for_new_client();
     bool busy = clients[new_slot].task != NULL;

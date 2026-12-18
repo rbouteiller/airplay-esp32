@@ -1087,6 +1087,51 @@ size_t bplist_build_media_remote_command(uint8_t *out, size_t capacity,
   return ok ? pos : 0;
 }
 
+size_t bplist_build_remote_control_stream_setup(uint8_t *out, size_t capacity,
+                                                uint32_t stream_id,
+                                                uint16_t data_port) {
+  enum {
+    O_TOP,
+    K_STREAMS,
+    V_STREAMS,
+    O_STREAM,
+    K_STREAM_ID,
+    K_TYPE,
+    K_DATA_PORT,
+    V_STREAM_ID,
+    V_TYPE,
+    V_DATA_PORT,
+    COUNT
+  };
+  size_t offsets[COUNT];
+  size_t pos;
+  bool ok = bplist_begin(out, capacity, &pos);
+#define AT(i) (offsets[i] = pos)
+  if (ok) {
+    const uint8_t top_k[] = {K_STREAMS}, top_v[] = {V_STREAMS};
+    const uint8_t streams[] = {O_STREAM};
+    const uint8_t stream_k[] = {K_STREAM_ID, K_TYPE, K_DATA_PORT};
+    const uint8_t stream_v[] = {V_STREAM_ID, V_TYPE, V_DATA_PORT};
+    ok = (AT(O_TOP), bplist_write_dict(out, capacity, &pos, top_k, top_v, 1)) &&
+         (AT(K_STREAMS),
+          bplist_write_ascii_string(out, capacity, &pos, "streams")) &&
+         (AT(V_STREAMS), bplist_write_array(out, capacity, &pos, streams, 1)) &&
+         (AT(O_STREAM),
+          bplist_write_dict(out, capacity, &pos, stream_k, stream_v, 3)) &&
+         (AT(K_STREAM_ID),
+          bplist_write_ascii_string(out, capacity, &pos, "streamID")) &&
+         (AT(K_TYPE), bplist_write_ascii_string(out, capacity, &pos, "type")) &&
+         (AT(K_DATA_PORT),
+          bplist_write_ascii_string(out, capacity, &pos, "dataPort")) &&
+         (AT(V_STREAM_ID), bplist_write_int(out, capacity, &pos, stream_id)) &&
+         (AT(V_TYPE), bplist_write_int(out, capacity, &pos, 130)) &&
+         (AT(V_DATA_PORT), bplist_write_int(out, capacity, &pos, data_port)) &&
+         bplist_finish(out, capacity, &pos, offsets, COUNT, O_TOP);
+  }
+#undef AT
+  return ok ? pos : 0;
+}
+
 size_t bplist_build_volume_command(uint8_t *out, size_t capacity,
                                    double volume) {
   enum {

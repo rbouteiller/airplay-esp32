@@ -303,6 +303,13 @@ size_t bplist_build_media_remote_command(uint8_t *out, size_t capacity,
 size_t bplist_build_volume_command(uint8_t *out, size_t capacity,
                                    double volume);
 
+// Answer to a remote-control connection's SETUP of a type 130 MediaRemote
+// data stream, as Shairport Sync gives it:
+// {streams: [{streamID: stream_id, type: 130, dataPort: data_port}]}.
+size_t bplist_build_remote_control_stream_setup(uint8_t *out, size_t capacity,
+                                                uint32_t stream_id,
+                                                uint16_t data_port);
+
 /**
  * Build stream SETUP response bplist (with streams array)
  * Returns streams[] array with type, dataPort, controlPort, audioBufferSize.

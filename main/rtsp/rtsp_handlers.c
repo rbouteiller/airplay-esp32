@@ -150,6 +150,22 @@ static int rtsp_create_event_socket(uint16_t *port) {
   return sock;
 }
 
+void rtsp_remote_control_poll(rtsp_conn_t *conn) {
+  if (!conn || !conn->remote_control_only || conn->event_socket < 0 ||
+      conn->rc_event_client >= 0) {
+    return;
+  }
+  // The listener is non-blocking: no controller yet is EWOULDBLOCK.
+  struct sockaddr_in addr;
+  socklen_t addr_len = sizeof(addr);
+  int client = accept(conn->event_socket, (struct sockaddr *)&addr, &addr_len);
+  if (client < 0) {
+    return;
+  }
+  conn->rc_event_client = client;
+  ESP_LOGI(RELAY_TAG, "Remote control: event client connected");
+}
+
 static void ensure_stream_ports(rtsp_conn_t *conn, bool buffered) {
   int temp_socket = 0;
   if (!buffered && conn->data_port == 0) {
@@ -527,6 +543,23 @@ static bool request_uses_rtsp(const rtsp_request_t *req) {
   return req && strncasecmp(req->protocol, "RTSP/", 5) == 0;
 }
 
+// Requests that start, stop or steer audio. On a remote-control connection
+// they are answered and nothing is done: the audio, its volume and its clock
+// belong to the device that plays (the Home app's add flow sends RECORD and
+// TEARDOWN on its remote-control session).
+static bool remote_control_ignores(const char *method) {
+  static const char *const k_methods[] = {
+      "ANNOUNCE",      "RECORD",   "SET_PARAMETER",     "PAUSE",    "FLUSH",
+      "FLUSHBUFFERED", "TEARDOWN", "SETRATEANCHORTIME", "SETPEERS", "SETPEERSX",
+  };
+  for (size_t i = 0; i < sizeof(k_methods) / sizeof(k_methods[0]); i++) {
+    if (strcasecmp(method, k_methods[i]) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 int rtsp_dispatch(int socket, rtsp_conn_t *conn, const uint8_t *raw_request,
                   size_t raw_len) {
   rtsp_request_t req;
@@ -558,6 +591,13 @@ int rtsp_dispatch(int socket, rtsp_conn_t *conn, const uint8_t *raw_request,
   // Update DACP client session when both identifiers are available
   if (conn->dacp_id[0] != '\0' && conn->active_remote[0] != '\0') {
     dacp_set_session(conn->dacp_id, conn->active_remote, conn->client_ip);
+  }
+
+  if (conn->remote_control_only && remote_control_ignores(req.method)) {
+    ESP_LOGI(RELAY_TAG, "Remote control: %s answered, nothing done",
+             req.method);
+    rtsp_send_ok(socket, conn, req.cseq);
+    return 0;
   }
 
   // Find handler in dispatch table
@@ -1352,6 +1392,72 @@ static void log_relay_setup(const uint8_t *body, size_t body_len,
   }
 }
 
+// SETUP on a remote-control connection (rtsp_conn.h): an event port of its
+// own for the initial SETUP, and for a type 130 MediaRemote data stream a
+// streamID and a data port, as Shairport Sync answers them. Never audio, NTP,
+// PTP or the session's event channel, which belong to the device that plays.
+static void handle_remote_control_setup(int socket, rtsp_conn_t *conn,
+                                        const rtsp_request_t *req,
+                                        bool has_streams, size_t stream_count) {
+  conn->protocol_version = 2;
+  uint8_t plist[128];
+  size_t plist_len = 0;
+
+  if (!has_streams) {
+    if (conn->event_socket < 0) {
+      conn->event_socket =
+          socket_utils_bind_tcp_listener(0, 1, true, &conn->event_port);
+      if (conn->event_socket < 0) {
+        conn->event_port = 0;
+        rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
+                           NULL, 0);
+        return;
+      }
+    }
+    ESP_LOGI(RELAY_TAG, "Remote control: event port %u", conn->event_port);
+    plist_len =
+        bplist_build_initial_setup(plist, sizeof(plist), conn->event_port);
+  } else {
+    int64_t type = -1;
+    size_t ekey_len = 0, eiv_len = 0, shk_len = 0;
+    if (stream_count == 0 ||
+        !bplist_get_stream_info(req->body, req->body_len, 0, &type, &ekey_len,
+                                &eiv_len, &shk_len) ||
+        type != 130) {
+      // Audio belongs to the connection that owns the session.
+      ESP_LOGW(RELAY_TAG, "Remote control: stream SETUP of type %lld refused",
+               (long long)type);
+      rtsp_send_response(socket, conn, 453, "Not Enough Bandwidth", req->cseq,
+                         NULL, NULL, 0);
+      return;
+    }
+    if (conn->rc_data_socket < 0) {
+      conn->rc_data_socket =
+          socket_utils_bind_tcp_listener(0, 1, true, &conn->rc_data_port);
+      if (conn->rc_data_socket < 0) {
+        conn->rc_data_port = 0;
+        rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
+                           NULL, 0);
+        return;
+      }
+    }
+    conn->rc_stream_cnt++;
+    ESP_LOGI(RELAY_TAG, "Remote control: MediaRemote stream %u, data port %u",
+             (unsigned)conn->rc_stream_cnt, conn->rc_data_port);
+    plist_len = bplist_build_remote_control_stream_setup(
+        plist, sizeof(plist), conn->rc_stream_cnt, conn->rc_data_port);
+  }
+
+  if (plist_len == 0) {
+    rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
+                       NULL, 0);
+    return;
+  }
+  rtsp_send_response(socket, conn, 200, "OK", req->cseq,
+                     "Content-Type: application/x-apple-binary-plist\r\n",
+                     (const char *)plist, plist_len);
+}
+
 static void handle_setup(int socket, rtsp_conn_t *conn,
                          const rtsp_request_t *req, const uint8_t *raw,
                          size_t raw_len) {
@@ -1376,6 +1482,11 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
            stream_count);
   if (is_bplist && body && body_len >= 8 && memcmp(body, "bplist00", 8) == 0) {
     log_relay_setup(body, body_len, request_has_streams, stream_count);
+  }
+  if (conn->remote_control_only) {
+    handle_remote_control_setup(socket, conn, req, request_has_streams,
+                                stream_count);
+    return;
   }
 
   // AirPlay v1 stream SETUP is identified by a Transport header and no bplist
