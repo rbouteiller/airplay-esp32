@@ -20,7 +20,7 @@
 #include "plist.h"
 #include "rtsp_events.h"
 
-static const char *TAG = "relay_probe";
+static const char *TAG = "mrp_relay";
 
 // The type UUID of a remote-control session, as an AirPort Express sends it.
 #define RELAY_CLIENT_TYPE_UUID "1910A70F-DBC0-4242-AF95-115DB30604E1"
@@ -167,7 +167,7 @@ void rtsp_relay_from_controller(rtsp_conn_t *conn, uint32_t controller_stream,
   }
   unlock();
   if (source_stream == 0) {
-    ESP_LOGW(TAG, "Relay: no room for another controller stream");
+    ESP_LOGW(TAG, "No room for another controller stream");
     return;
   }
 
@@ -180,16 +180,20 @@ void rtsp_relay_from_controller(rtsp_conn_t *conn, uint32_t controller_stream,
         bplist_build_session_create(create, sizeof(create), source_stream,
                                     RELAY_CLIENT_TYPE_UUID, client_uuid);
     if (create_len == 0) {
-      ESP_LOGE(TAG, "Relay: session request does not fit %u bytes",
+      ESP_LOGE(TAG, "Session request does not fit %u bytes",
                (unsigned)sizeof(create));
       return;
     }
     bool ok = rtsp_events_post_stream(create, create_len, 0);
-    ESP_LOGI(TAG,
-             "Relay: session for controller stream %u asked of the "
-             "source as stream %u: %s",
-             (unsigned)controller_stream, (unsigned)source_stream,
-             ok ? "accepted" : "refused or no source");
+    if (ok) {
+      ESP_LOGI(TAG, "Session for controller stream %u opened as stream %u",
+               (unsigned)controller_stream, (unsigned)source_stream);
+    } else {
+      ESP_LOGW(TAG,
+               "Session for controller stream %u (stream %u) refused, or "
+               "nothing plays",
+               (unsigned)controller_stream, (unsigned)source_stream);
+    }
   }
 
   char types[64];
@@ -198,11 +202,17 @@ void rtsp_relay_from_controller(rtsp_conn_t *conn, uint32_t controller_stream,
   uint8_t *plist = wrap_data(data, len, &plist_len);
   bool ok = plist && rtsp_events_post_stream(plist, plist_len, source_stream);
   free(plist);
-  ESP_LOGI(TAG,
-           "Relay: controller stream %u -> source stream %u: %zu bytes, "
-           "types %s: %s",
-           (unsigned)controller_stream, (unsigned)source_stream, len, types,
-           ok ? "accepted" : "failed");
+  // One line per message: debug only, a volume drag sends dozens.
+  if (ok) {
+    ESP_LOGD(TAG,
+             "Controller stream %u -> source stream %u: %zu bytes, types %s",
+             (unsigned)controller_stream, (unsigned)source_stream, len, types);
+  } else {
+    ESP_LOGW(TAG,
+             "Controller stream %u -> source stream %u: %zu bytes, types "
+             "%s, not accepted",
+             (unsigned)controller_stream, (unsigned)source_stream, len, types);
+  }
 }
 
 bool rtsp_relay_from_source(uint32_t source_stream, const uint8_t *body,
@@ -217,7 +227,7 @@ bool rtsp_relay_from_source(uint32_t source_stream, const uint8_t *body,
   size_t plist_len = 0;
   uint8_t *plist = wrap_data(data, len, &plist_len);
   if (!plist) {
-    ESP_LOGW(TAG, "Relay: no memory for %zu bytes from source stream %u", len,
+    ESP_LOGW(TAG, "No memory for %zu bytes from source stream %u", len,
              (unsigned)source_stream);
     return true;
   }
@@ -248,14 +258,17 @@ bool rtsp_relay_from_source(uint32_t source_stream, const uint8_t *body,
   unlock();
   free(plist);
 
-  if (found) {
-    ESP_LOGI(TAG,
-             "Relay: source stream %u -> controller stream %u: %zu "
-             "bytes, types %s: %s",
-             (unsigned)source_stream, (unsigned)controller_stream, len, types,
-             sent ? "sent" : "failed");
+  if (found && sent) {
+    ESP_LOGD(TAG,
+             "Source stream %u -> controller stream %u: %zu bytes, types %s",
+             (unsigned)source_stream, (unsigned)controller_stream, len, types);
+  } else if (found) {
+    ESP_LOGW(TAG,
+             "Source stream %u -> controller stream %u: %zu bytes, types %s, "
+             "not sent",
+             (unsigned)source_stream, (unsigned)controller_stream, len, types);
   } else {
-    ESP_LOGI(TAG, "Relay: source stream %u (none of ours): %zu bytes, types %s",
+    ESP_LOGD(TAG, "Source stream %u (none of ours): %zu bytes, types %s",
              (unsigned)source_stream, len, types);
   }
   return found;

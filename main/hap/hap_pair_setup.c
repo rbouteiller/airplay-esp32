@@ -67,7 +67,7 @@ esp_err_t hap_pair_setup_m1(hap_session_t *session, const uint8_t *input,
   size_t method_len = 0;
   const uint8_t *method =
       tlv8_find(input, input_len, TLV_TYPE_METHOD, &method_len);
-  ESP_LOGI(TAG, "Pair-setup M1: method=%d flags=0x%" PRIx32 " (%u bytes)",
+  ESP_LOGD(TAG, "Pair-setup M1: method=%d flags=0x%" PRIx32 " (%u bytes)",
            method && method_len == 1 ? method[0] : -1, flags_value,
            (unsigned)flags_len);
   session->pair_setup_transient = transient;

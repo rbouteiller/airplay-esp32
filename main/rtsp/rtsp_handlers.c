@@ -45,9 +45,9 @@
 #include "dacp_client.h"
 
 static const char *TAG = "rtsp_handlers";
-// Bench logging for the MediaRemote relay experiment, under its own tag so it
-// can be filtered: relay and remote-control SETUPs and relayed /command.
-static const char *RELAY_TAG = "relay_probe";
+// MediaRemote relay and remote-control connections, under their own tag so
+// they can be filtered (or raised to debug: esp_log_level_set("mrp_relay")).
+static const char *RELAY_TAG = "mrp_relay";
 
 uint64_t airplay_features(void) {
   return settings_airplay_v1() ? UINT64_C(0x5C4A00) : UINT64_C(0x1C340405C4A00);
@@ -211,7 +211,7 @@ static void rc_log_first_bytes(const char *what, int idx, const uint8_t *buf,
     snprintf(hex + i * 2, 3, "%02x", buf[i]);
   }
   hex[n * 2] = '\0';
-  ESP_LOGI(RELAY_TAG, "Remote control: %s %d first bytes (%u): %s%s", what, idx,
+  ESP_LOGD(RELAY_TAG, "Remote control: %s %d first bytes (%u): %s%s", what, idx,
            (unsigned)len, hex, len > n ? "..." : "");
 }
 
@@ -260,12 +260,12 @@ static void rc_service(rtsp_conn_t *conn) {
       // scarce with a session, its remote controls and the web UI all open.
       close(conn->event_socket);
       conn->event_socket = -1;
-      ESP_LOGI(RELAY_TAG, "Remote control: event client connected");
+      ESP_LOGD(RELAY_TAG, "Remote control: event client connected");
     }
   }
   if (conn->rc_event_client >= 0 &&
       !rc_drain(conn->rc_event_client, &conn->rc_event_bytes, "event", 0)) {
-    ESP_LOGI(RELAY_TAG, "Remote control: event connection closed, %u bytes",
+    ESP_LOGD(RELAY_TAG, "Remote control: event connection closed, %u bytes",
              (unsigned)conn->rc_event_bytes);
     rtsp_relay_set_event_client(conn, -1);
   }
@@ -289,13 +289,13 @@ static void rc_service(rtsp_conn_t *conn) {
     }
     conn->rc_data_clients[slot] = client;
     conn->rc_data_bytes[slot] = 0;
-    ESP_LOGI(RELAY_TAG, "Remote control: data connection %d accepted", slot);
+    ESP_LOGD(RELAY_TAG, "Remote control: data connection %d accepted", slot);
   }
   for (int i = 0; i < RTSP_RC_DATA_CLIENTS; i++) {
     if (conn->rc_data_clients[i] >= 0 &&
         !rc_drain(conn->rc_data_clients[i], &conn->rc_data_bytes[i], "data",
                   i)) {
-      ESP_LOGI(RELAY_TAG, "Remote control: data connection %d closed, %u bytes",
+      ESP_LOGD(RELAY_TAG, "Remote control: data connection %d closed, %u bytes",
                i, (unsigned)conn->rc_data_bytes[i]);
       close(conn->rc_data_clients[i]);
       conn->rc_data_clients[i] = -1;
@@ -762,7 +762,7 @@ int rtsp_dispatch(int socket, rtsp_conn_t *conn, const uint8_t *raw_request,
   }
 
   if (conn->remote_control_only && remote_control_ignores(req.method)) {
-    ESP_LOGI(RELAY_TAG, "Remote control: %s answered, nothing done",
+    ESP_LOGD(RELAY_TAG, "Remote control: %s answered, nothing done",
              req.method);
     rtsp_send_ok(socket, conn, req.cseq);
     return 0;
@@ -1532,7 +1532,7 @@ static void log_relay_setup(const uint8_t *body, size_t body_len,
                        sizeof(device_id));
     bplist_find_string(body, body_len, "timingProtocol", timing,
                        sizeof(timing));
-    ESP_LOGI(RELAY_TAG,
+    ESP_LOGD(RELAY_TAG,
              "SETUP from \"%s\" model=%s deviceID=%s timing=%s: "
              "isRemoteControlOnly=%s senderSupportsRelay=%s",
              name, model, device_id, timing, relay_flag(has_rc_only, rc_only),
@@ -1561,7 +1561,7 @@ static void log_relay_setup(const uint8_t *body, size_t body_len,
         control_type = kv[k].int_value;
       }
     }
-    ESP_LOGI(RELAY_TAG, "SETUP stream %zu: type=%lld controlType=%lld", i,
+    ESP_LOGD(RELAY_TAG, "SETUP stream %zu: type=%lld controlType=%lld", i,
              (long long)type, (long long)control_type);
     if (type != 96 && type != 103) {
       other_stream = true;
@@ -1572,7 +1572,7 @@ static void log_relay_setup(const uint8_t *body, size_t body_len,
     // channelID and clientUUID for a type 130 stream.
     relay_strings_t strings = {0};
     bplist_for_each_string(body, body_len, relay_collect_string, &strings);
-    ESP_LOGI(RELAY_TAG, "SETUP non-audio stream strings: %s", strings.text);
+    ESP_LOGD(RELAY_TAG, "SETUP non-audio stream strings: %s", strings.text);
   }
 }
 
@@ -1603,7 +1603,7 @@ static void handle_remote_control_setup(int socket, rtsp_conn_t *conn,
         return;
       }
     }
-    ESP_LOGI(RELAY_TAG, "Remote control: event port %u", conn->event_port);
+    ESP_LOGD(RELAY_TAG, "Remote control: event port %u", conn->event_port);
     plist_len =
         bplist_build_initial_setup(plist, sizeof(plist), conn->event_port);
   } else {
@@ -1631,7 +1631,7 @@ static void handle_remote_control_setup(int socket, rtsp_conn_t *conn,
       }
     }
     conn->rc_stream_cnt++;
-    ESP_LOGI(RELAY_TAG, "Remote control: MediaRemote stream %u, data port %u",
+    ESP_LOGD(RELAY_TAG, "Remote control: MediaRemote stream %u, data port %u",
              (unsigned)conn->rc_stream_cnt, conn->rc_data_port);
     plist_len = bplist_build_remote_control_stream_setup(
         plist, sizeof(plist), conn->rc_stream_cnt, conn->rc_data_port);
