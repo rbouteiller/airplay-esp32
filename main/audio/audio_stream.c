@@ -22,7 +22,7 @@
 
 // Frames silenced after a break in the buffered stream's RTP sequence, while
 // the AAC decoder's overlap buffers still hold the audio from before it.
-#define AAC_PRIME_FRAMES 2U
+#define AAC_PRIME_FRAMES 6U
 
 static const char *TAG = "audio_stream";
 
@@ -254,6 +254,8 @@ bool audio_stream_decode_encoded_packet(audio_receiver_state_t *state,
   if (decoded_samples <= 0) {
     (void)__atomic_add_fetch(&state->engine_v2.diag_decode_fail, 1U,
                              __ATOMIC_RELAXED);
+    // Decoder was just reset — prime the overlap buffers on the next frames.
+    state->aac_prime_left = AAC_PRIME_FRAMES;
     xSemaphoreGive(state->decoder_mutex);
     return false;
   }

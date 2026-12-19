@@ -82,14 +82,21 @@ static bool aac_has_adts_header(const uint8_t *data, size_t len) {
   return len >= 2 && data[0] == 0xFF && (data[1] & 0xF0) == 0xF0;
 }
 
+static int sample_rate_to_freq_idx(int sr) {
+  static const int table[] = {96000, 88200, 64000, 48000, 44100,
+                               32000, 24000, 22050, 16000, 12000,
+                               11025, 8000,  7350};
+  for (int i = 0; i < 13; i++) {
+    if (table[i] == sr) return i;
+  }
+  return 4; // fallback: 44100 Hz
+}
+
 static void build_adts_header(uint8_t *header, size_t frame_len,
                               int sample_rate, int channels) {
-  (void)sample_rate;
-  (void)channels;
-
-  int profile = 2;
-  int freq_idx = 4;
-  int chan_cfg = 2;
+  int profile    = 2;
+  int freq_idx   = sample_rate_to_freq_idx(sample_rate);
+  int chan_cfg   = (channels > 0 && channels <= 7) ? channels : 2;
   int packet_len = (int)(frame_len + ADTS_HEADER_LEN);
 
   header[0] = 0xFF;
