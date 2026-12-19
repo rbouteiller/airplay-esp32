@@ -7,7 +7,6 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
-#include "psa/crypto.h"
 #include <string.h>
 #include <sys/param.h>
 
@@ -38,31 +37,9 @@ static esp_err_t ota_validate_image(const uint8_t *image, size_t len) {
     return ESP_ERR_INVALID_STATE;
   }
 
-  if (header->hash_appended) {
-    if (len < 32) {
-      ESP_LOGE(TAG, "Image claims hash but is too small");
-      return ESP_ERR_INVALID_SIZE;
-    }
-    // SHA-256 digest covers everything except the last 32 bytes
-    size_t data_len = len - 32;
-    const uint8_t *expected_hash = image + data_len;
-
-    uint8_t computed_hash[32];
-    size_t computed_hash_len = 0;
-    psa_crypto_init();
-    if (psa_hash_compute(PSA_ALG_SHA_256, image, data_len, computed_hash,
-                         sizeof(computed_hash),
-                         &computed_hash_len) != PSA_SUCCESS) {
-      ESP_LOGE(TAG, "SHA-256 hash computation failed");
-      return ESP_ERR_INVALID_STATE;
-    }
-
-    if (memcmp(computed_hash, expected_hash, 32) != 0) {
-      ESP_LOGE(TAG, "SHA-256 mismatch — firmware is corrupt");
-      return ESP_ERR_INVALID_STATE;
-    }
-    ESP_LOGI(TAG, "SHA-256 verified OK");
-  }
+  // SHA-256 pre-validation skipped: PSA DMA cannot access PSRAM-buffered data.
+  // esp_ota_end() performs the same integrity check before marking the partition valid.
+  (void)len;
 
   return ESP_OK;
 }
