@@ -575,6 +575,25 @@ static void test_delay_req_lifetime(void) {
   CHECK(!ptp.delay_req_enabled, "delay exchange left on after disconnect");
 }
 
+static void test_delay_req_rate_limit(void) {
+  printf("delay request rate limit\n");
+  reset();
+  ptp_clock_set_delay_req_enabled(true);
+  CHECK(delay_req_due(1, 5000), "first SYNC not answered");
+  CHECK(!delay_req_due(1, 5999), "same source answered twice in a second");
+  CHECK(delay_req_due(2, 5100), "another source held back by the first");
+  CHECK(delay_req_due(1, 6000), "source not answered after the interval");
+  /* More sources than slots: the longest unused one makes room. */
+  CHECK(delay_req_due(3, 6010) && delay_req_due(4, 6020) &&
+            delay_req_due(5, 6030),
+        "new source not answered");
+  CHECK(!delay_req_due(1, 6040), "a recent source was evicted");
+  ptp_clock_set_delay_req_enabled(false);
+  ptp_clock_set_delay_req_enabled(true);
+  CHECK(delay_req_due(1, 6050), "rate limit kept across sessions");
+  ptp_clock_set_delay_req_enabled(false);
+}
+
 /* A HomePod joining a playing group takes the grandmaster role: the phone the
  * anchor named stops sending SYNCs and no new anchor comes.  A group peer is
  * followed, with no step in the offset, once the anchor's master is silent. */
@@ -799,6 +818,7 @@ static void test_timeline_jump(void) {
 int main(void) {
   test_delay_req_packet();
   test_delay_req_lifetime();
+  test_delay_req_rate_limit();
   test_delayed_first_sample();
   test_delay_burst_ignored();
   test_backward_step_followed();

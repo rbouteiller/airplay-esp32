@@ -40,6 +40,7 @@ static const char *TAG = "ptp_clock";
 // don't need it, which is why a purely passive listener went unnoticed.
 #define PTP_DELAY_REQ_LEN         44
 #define PTP_DELAY_REQ_INTERVAL_MS 1000
+#define PTP_DELAY_REQ_SOURCES     4
 
 // PTP header size and timestamp offset
 #define PTP_HEADER_SIZE      34
@@ -202,7 +203,9 @@ static struct {
   // Delay_Req state (only touched from ptp_task, except delay_req_enabled)
   volatile bool delay_req_enabled; // set while an AirPlay session is active
   uint16_t delay_req_seq;
-  uint32_t last_delay_req_ms;
+  // Rate limit state per SYNC source (IPv4, network order; 0 = free).
+  uint32_t delay_req_ip[PTP_DELAY_REQ_SOURCES];
+  uint32_t delay_req_ms[PTP_DELAY_REQ_SOURCES];
   uint32_t delay_req_sent;
   uint32_t delay_resp_received;
   uint8_t clock_identity[8];
@@ -710,6 +713,30 @@ static void init_clock_identity(void) {
   ptp.clock_identity[7] = mac[5];
 }
 
+// One Delay_Req per interval for each SYNC source: until the session names its
+// master, answering another PTP speaker must not hold back the reply to the
+// sender.  A new source takes a free slot, or the longest unused one.
+static bool delay_req_due(uint32_t src_ip, uint32_t now_ms) {
+  size_t slot = 0;
+  for (size_t i = 0; i < PTP_DELAY_REQ_SOURCES; i++) {
+    if (ptp.delay_req_ip[i] == src_ip) {
+      if ((now_ms - ptp.delay_req_ms[i]) < PTP_DELAY_REQ_INTERVAL_MS) {
+        return false;
+      }
+      slot = i;
+      break;
+    }
+    if (ptp.delay_req_ip[slot] != 0 &&
+        (ptp.delay_req_ip[i] == 0 ||
+         (now_ms - ptp.delay_req_ms[i]) > (now_ms - ptp.delay_req_ms[slot]))) {
+      slot = i;
+    }
+  }
+  ptp.delay_req_ip[slot] = src_ip;
+  ptp.delay_req_ms[slot] = now_ms;
+  return true;
+}
+
 // After a SYNC from the master, open the delay exchange the master is waiting
 // for: send a Delay_Req back to the SYNC's source on the event port.  Rate
 // limited, and only while a session is active so the receiver stays silent
@@ -725,8 +752,7 @@ static void maybe_send_delay_req(const uint8_t *data, size_t len,
     return;
   }
   uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-  if (ptp.delay_req_sent != 0 &&
-      (now_ms - ptp.last_delay_req_ms) < PTP_DELAY_REQ_INTERVAL_MS) {
+  if (!delay_req_due(src->sin_addr.s_addr, now_ms)) {
     return;
   }
 
@@ -737,7 +763,6 @@ static void maybe_send_delay_req(const uint8_t *data, size_t len,
   dst.sin_port = htons(PTP_EVENT_PORT);
   ssize_t sent = sendto(ptp.event_socket, pkt, sizeof(pkt), 0,
                         (const struct sockaddr *)&dst, sizeof(dst));
-  ptp.last_delay_req_ms = now_ms;
   if (sent == (ssize_t)sizeof(pkt)) {
     if (ptp.delay_req_sent++ == 0) {
       char ip[16];
@@ -764,6 +789,7 @@ void ptp_clock_set_delay_req_enabled(bool enabled) {
   if (enabled && !ptp.delay_req_enabled) {
     ptp.delay_req_sent = 0;
     ptp.delay_resp_received = 0;
+    memset(ptp.delay_req_ip, 0, sizeof(ptp.delay_req_ip));
   }
   ptp.delay_req_enabled = enabled;
 }
