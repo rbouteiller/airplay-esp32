@@ -116,6 +116,24 @@ with tempfile.TemporaryDirectory(prefix="bplist-tests-") as temporary:
     assert parse(b"bplist00" + b"\xff" * 40)["level"] == "-"
     print("PASS: /configure response and request parsing, every truncation")
 
+    # SETPEERS (an array of addresses) and SETPEERSX (dictionaries with an
+    # Addresses array): every string comes out, wherever it is held.
+    def strings(body):
+        result = subprocess.run([str(build / "test"), "strings"], input=body,
+                                check=True, stdout=subprocess.PIPE)
+        return set(result.stdout.decode().splitlines())
+
+    peers = ["192.168.1.10", "fe80::1c2b:3d4e:5f60:7182", "192.168.1.11"]
+    assert strings(plistlib.dumps(peers, fmt=binary)) == set(peers)
+    peersx = [{"Addresses": peers[:2], "ID": "A1B2C3D4-0000-4000-8000-1234",
+               "SupportsClockPortMatchingOverride": True},
+              {"Addresses": ["192.168.1.11"], "ID": "E5F6",
+               "ClockPorts": {"E5F6": 319}}]
+    found = strings(plistlib.dumps(peersx, fmt=binary))
+    assert set(peers) <= found, found
+    assert strings(b"bplist00" + b"\xff" * 40) == set()
+    print("PASS: SETPEERS/SETPEERSX peer strings, every truncation")
+
     print(
         f"PASS: {len(VALID_NAMES)} Unicode round-trips with every output capacity; "
         f"{len(INVALID_NAMES)} malformed UTF-8 sequences rejected"

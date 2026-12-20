@@ -410,6 +410,16 @@ void app_main(void) {
     if (settings_get_full_volume_db(&full_volume_db) == ESP_OK) {
       dac_tas58xx_set_full_volume_db(full_volume_db);
     }
+    // The volume curve and its trim: the standard curve unless chosen.
+    char curve_name[16];
+    if (settings_get_volume_curve(curve_name, sizeof(curve_name)) == ESP_OK) {
+      dac_tas58xx_set_volume_curve(
+          dac_tas58xx_volume_curve_from_name(curve_name));
+    }
+    float volume_trim_db;
+    if (settings_get_volume_trim_db(&volume_trim_db) == ESP_OK) {
+      dac_tas58xx_set_volume_trim_db(volume_trim_db);
+    }
     // Unless set by hand, the analog gain matches the supply, as a USB-PD
     // trigger agrees it or as a TAS5825M measures it.
     float analog_db;

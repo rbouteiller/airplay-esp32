@@ -259,6 +259,18 @@ bool bplist_find_nested_string(const uint8_t *plist, size_t plist_len,
                                const char *dict_key, const char *key,
                                char *out_str, size_t out_capacity);
 
+/**
+ * Call fn for every string object in the document (ASCII, or UTF-16 that is
+ * all ASCII; at most 63 characters), whatever array or dictionary holds it --
+ * e.g. the peer addresses of SETPEERS (an array of strings) and SETPEERSX
+ * (dictionaries with an Addresses array).  Keys are strings too.  Bounds-
+ * checked, so safe on untrusted input.  Returns the number of calls, or 0 for
+ * a document that is not a valid binary plist.
+ */
+size_t bplist_for_each_string(const uint8_t *plist, size_t plist_len,
+                              void (*fn)(const char *str, void *ctx),
+                              void *ctx);
+
 // ========================================
 // Binary plist builders (for AirPlay SETUP responses)
 // ========================================

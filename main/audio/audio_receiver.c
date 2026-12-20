@@ -529,6 +529,9 @@ void audio_receiver_set_anchor_time(uint64_t clock_id, uint64_t network_time_ns,
   // the filter as-is (set or cleared by a prior 0xD7 anchor / TEARDOWN).
   if (clock_id != 0) {
     ptp_clock_set_master_clock_id(clock_id);
+    // After a grandmaster handover the offset continues the old master's
+    // timeline; an anchor in the new master's is moved into it.
+    network_time_ns -= (uint64_t)ptp_clock_anchor_rebase_ns(clock_id);
   }
 
   audio_timing_set_anchor(&receiver.timing, &receiver.stream->format, clock_id,
