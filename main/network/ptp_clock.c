@@ -1005,6 +1005,9 @@ void ptp_clock_clear(void) {
   // phone need not send SETPEERS again on resume.
   ptp.peer_count = 0;
   portEXIT_CRITICAL(&ptp_state_mux);
+  // A connection that drops sends no TEARDOWN: stop the delay exchange here,
+  // or an idle receiver would answer any master on the network.
+  ptp_clock_set_delay_req_enabled(false);
 }
 
 void ptp_clock_set_peers(const uint32_t *ipv4, size_t count) {

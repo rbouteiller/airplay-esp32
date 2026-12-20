@@ -2137,7 +2137,6 @@ static void handle_teardown(int socket, rtsp_conn_t *conn,
   // tears down and sets up again within half a second while its SYNCs keep
   // arriving; clearing then cost a ~0.75 s re-lock that the start skipped.
   ptp_clock_end_session();
-  ptp_clock_set_delay_req_enabled(false);
   conn->stream_active = false;
   conn->stream_paused =
       has_streams; // Keep session ready if only streams torn down
@@ -2149,6 +2148,9 @@ static void handle_teardown(int socket, rtsp_conn_t *conn,
     // the session is over, so anything else waiting for the speaker can have
     // it. A stream-level teardown is a pause and deliberately keeps the claim.
     audio_receiver_end_session();
+    // A stream-level teardown keeps the delay exchange: the sender need not
+    // repeat SETPEERS before the next stream.
+    ptp_clock_set_delay_req_enabled(false);
     // For v1 sessions, keep the DACP session alive across teardown so the
     // grace period can probe mDNS to differentiate pause from real
     // disconnect. v2 sessions clear immediately.

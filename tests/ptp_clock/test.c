@@ -565,6 +565,16 @@ static void test_delay_req_packet(void) {
   }
 }
 
+static void test_delay_req_lifetime(void) {
+  printf("delay exchange lifetime\n");
+  reset();
+  ptp_clock_set_delay_req_enabled(true);
+  ptp_clock_end_session();
+  CHECK(ptp.delay_req_enabled, "a stream teardown stopped the delay exchange");
+  ptp_clock_clear();
+  CHECK(!ptp.delay_req_enabled, "delay exchange left on after disconnect");
+}
+
 /* A HomePod joining a playing group takes the grandmaster role: the phone the
  * anchor named stops sending SYNCs and no new anchor comes.  A group peer is
  * followed, with no step in the offset, once the anchor's master is silent. */
@@ -788,6 +798,7 @@ static void test_timeline_jump(void) {
 
 int main(void) {
   test_delay_req_packet();
+  test_delay_req_lifetime();
   test_delayed_first_sample();
   test_delay_burst_ignored();
   test_backward_step_followed();
