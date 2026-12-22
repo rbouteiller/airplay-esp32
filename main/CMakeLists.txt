@@ -127,6 +127,7 @@ set( DEPS
     cjson
     mbedtls
     esp_driver_ledc
+    esp_driver_tsens
     boards
     dac
     dac_tas58xx

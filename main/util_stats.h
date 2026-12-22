@@ -28,6 +28,11 @@ typedef struct {
    * comparable within one spf. */
   int pipe_spf;
 
+  /* Die temperature from the on-chip sensor, degC.  Sampled every few seconds:
+   * the sensor is a register read, but the point of it is the trending, not
+   * the milliseconds.  NAN until the first read. */
+  float temp_c;
+
   /* The longest stretch inside this second during which the idle task never got
    * to run at all. Work spread thinly over the second leaves this small; one
    * continuous block — a flash write, a long critical section, a preempting

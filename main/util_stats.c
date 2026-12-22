@@ -26,6 +26,8 @@
 
 #include "util_stats.h"
 
+#include "driver/temperature_sensor.h"
+
 #include <string.h>
 
 #include "audio/audio_receiver.h"
@@ -120,6 +122,12 @@ static uint16_t s_run_events; /* runs that reached UTIL_RUN_MIN_BEATS */
 static esp_timer_handle_t s_beat_timer;
 
 static util_sample_t s_latest;
+
+/* Die temperature.  Its own sensor, enabled once, read on every fifth pass so
+ * the arithmetic runs at 0.2 Hz rather than 1 Hz. */
+static temperature_sensor_handle_t s_tsens;
+static float s_temp_c = 0.0f;
+static int s_temp_tick;
 static bool s_have_sample;
 static int16_t s_hist[UTIL_HISTORY];
 static int16_t s_hist_pipe[UTIL_HISTORY];
@@ -291,8 +299,16 @@ static void util_sample(void) {
     s_run_events = 0;
   }
 
+  if (s_tsens && (s_temp_tick++ % 5) == 0) {
+    float c;
+    if (temperature_sensor_get_celsius(s_tsens, &c) == ESP_OK) {
+      s_temp_c = c;
+    }
+  }
+
   util_sample_t out;
   memset(&out, 0, sizeof(out));
+  out.temp_c = s_tsens ? s_temp_c : NAN;
   out.cpu_pm = cpu_pm;
   out.ram_free = (uint32_t)heap_caps_get_free_size(UTIL_DRAM_CAPS);
   out.ram_largest = (uint32_t)heap_caps_get_largest_free_block(UTIL_DRAM_CAPS);
@@ -374,14 +390,15 @@ static void util_sample(void) {
      * kept up in the fallback, where the whole estimate hangs off it. */
     ESP_LOGI(TAG,
              "cpu=%d peak=%d beats=%u/%u loop=%ldns ram=%lu/%lu min=%lu psram=%lu "
-             "pipe=%d/%d stall=%lums@%lums n=%u mode=%s spf=%d",
+             "pipe=%d/%d stall=%lums@%lums n=%u mode=%s spf=%d soc=%.1fC",
              (cpu_pm + 5) / 10, (peak + 5) / 10, (unsigned)idle_beats,
              (unsigned)beats, (long)s_loop_ns, (unsigned long)out.ram_free,
              (unsigned long)out.ram_largest, (unsigned long)out.ram_min,
              (unsigned long)out.psram_free, out.pipe_blocks, out.pipe_capacity,
              (unsigned long)out.stall_ms, (unsigned long)out.stall_at_ms,
              (unsigned)out.stalls,
-             mode == UTIL_MODE_BEAT ? "beat" : "spin", out.pipe_spf);
+             mode == UTIL_MODE_BEAT ? "beat" : "spin", out.pipe_spf,
+             (double)out.temp_c);
   }
 }
 
@@ -399,6 +416,19 @@ void util_stats_start(void) {
 
   if (esp_register_freertos_idle_hook_for_cpu(util_idle_hook, 0) != ESP_OK) {
     ESP_LOGW(TAG, "no idle hook: CPU share will not be measured");
+  }
+
+  /* The die temperature is the one datum the firmware otherwise has no way to
+   * report, and this board has no margin to spare, so it is worth its few
+   * hundred bytes. */
+  const temperature_sensor_config_t tsens_cfg =
+      TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+  if (temperature_sensor_install(&tsens_cfg, &s_tsens) == ESP_OK &&
+      temperature_sensor_enable(s_tsens) == ESP_OK) {
+    ESP_LOGI(TAG, "die temperature sensor enabled");
+  } else {
+    s_tsens = NULL;
+    ESP_LOGW(TAG, "no die temperature sensor");
   }
 
   /* The beat is what makes beat mode possible: without it the sampler still has

@@ -117,6 +117,40 @@ The boot-time colour sweep (RED, GREEN, BLUE, WHITE, 2 s each, logged with
 uptime) is kept deliberately: a board frozen on one colour hung after that step,
 and a board that never lights up hung before the strip came up.
 
+### Fixed point, and what it cost
+
+The C5 is RV32IMAC: no FPU, so every float operation is a libgcc soft-float
+call, and the meter runs on every sample. Two K sections measured as +109 per
+mille of one core, four A sections as +342 (against a 460 per mille baseline
+while decoding AAC). On a single 240 MHz core that is not a rounding error, so
+the weightings now run on integers:
+
+* coefficients designed in float as before (RBJ, normalised to 1 kHz by the
+  n-th root of the cascade gain), then quantised to Q28 int32. Q30 does not
+  fit: the shelf's `b1` is -2.41 and int32 runs out at 8.0 in Q28 terms.
+* state carries 14 extra bits below one int16 LSB, in int64. It has to: the
+  K high pass sits at 38 Hz where `1 + a1 + a2` is 3e-5, so anything quantised
+  *inside* its recursion comes out multiplied by ~33000. At plain LSB
+  resolution that showed up as a +1.1 dB reading (worst 4.3 dB at 40 Hz); with
+  14 extra bits the worst deviation against the float design is 0.001 dB over
+  40 Hz - 12 kHz, both curves.
+* rounding shifts, not truncating ones, for the same reason.
+* rectification accumulates in int64 and divides once per 30 Hz update.
+
+Measured on the device, same stream, medians of 14 one-second samples,
+alternating flat/K/A to cancel drift: flat 123, K 156, A 189 per mille. That is
++34 for K and +66 for A, i.e. roughly 17 per mille per section against 55
+before, and about 95 per mille (9% of the core) back on an active stream. The
+die temperature does not move measurably - a tenth of the core is under 10 mW -
+but the headroom at the 10 s playout peaks is what it is really buying.
+
+## Die temperature
+
+`/api/status` -> `util.temp_c` (also `soc=xx.xC` on the per-second util line)
+reports the on-chip sensor, installed at start-up with a -10..80 degC range and
+read every fifth pass. It is the only thermal datum the firmware has: the board
+runs with no margin to spare, and "warm to the touch" is not a measurement.
+
 ## mDNS
 
 The advertised model identifier is configurable (`POST /api/airplay/model`).

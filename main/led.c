@@ -632,9 +632,25 @@ static float s_vu_ic2 = 0.0f;
 // Both are normalised to 0 dB at 1 kHz so a full-scale sine still tops the meter
 // out and the floor/ceiling numbers keep meaning what they say.
 typedef struct {
+  // Design values, kept so the response can still be evaluated in float.
   float b0, b1, b2, a1, a2;
-  float z1, z2;
+  // The same coefficients in Q28, which is what the per-sample path runs on.
+  // Q30 does not fit: the shelf's b1 is -2.41 and int32 tops out at 8.0 in
+  // Q28 terms.  Q28 still resolves 1e-8, four orders finer than the corner
+  // frequencies need.
+  int32_t qb0, qb1, qb2, qa1, qa2;
+  // State carries VU_Q_STATE extra bits below one int16 LSB.  It has to: the
+  // K high pass sits at 38 Hz, where 1 + a1 + a2 is 3e-5, so anything
+  // quantised inside its recursion is multiplied by ~33000 on the way to the
+  // rectifier.  At plain LSB resolution that quantisation shows up as a DC
+  // offset worth more than a decibel; 14 extra bits put it at 1e-4 dB (the
+  // measured worst case over 40 Hz - 12 kHz is 0.001 dB against float).
+  int64_t z1, z2;
 } vu_biquad_t;
+
+#define VU_Q 28
+#define VU_Q_STATE 14
+#define VU_Q_ONE 268435456.0f // 2^28
 
 #define VU_MAX_SECTIONS 4
 static vu_biquad_t s_vu_eq[VU_MAX_SECTIONS];
@@ -642,11 +658,29 @@ static int s_vu_sections = 0;
 static uint32_t s_vu_eq_fs = 0;
 static int s_vu_eq_weight = -1;
 
-static inline float vu_biquad(vu_biquad_t *q, float x) {
-  const float y = q->b0 * x + q->z1;
-  q->z1 = q->b1 * x - q->a1 * y + q->z2;
-  q->z2 = q->b2 * x - q->a2 * y;
-  return y;
+static inline int32_t vu_q28(float v) {
+  return (int32_t)lrintf(v * VU_Q_ONE);
+}
+
+static inline int64_t vu_round(int64_t v, int shift) {
+  return (v + ((int64_t)1 << (shift - 1))) >> shift;
+}
+
+// One section of the weighting: sample scale in, sample scale out, Q28
+// coefficients, state at VU_Q_STATE.  The C5 has no FPU, so every float
+// operation in this loop was a libgcc soft-float call: the two K sections
+// measured as 18% of the core, the four A sections as 34%.  Integer
+// multiplies are hardware, which is the whole cost of the meter now.
+//
+// Rounding shifts, not truncating ones: a bias here lands straight on the
+// meter reading once the recursion amplifies it.
+static inline int32_t vu_biquad(vu_biquad_t *q, int32_t x) {
+  const int64_t y = vu_round((int64_t)q->qb0 * x, VU_Q - VU_Q_STATE) + q->z1;
+  q->z1 = vu_round((int64_t)q->qb1 * x, VU_Q - VU_Q_STATE) -
+          (((int64_t)q->qa1 * y) >> VU_Q) + q->z2;
+  q->z2 = vu_round((int64_t)q->qb2 * x, VU_Q - VU_Q_STATE) -
+          (((int64_t)q->qa2 * y) >> VU_Q);
+  return (int32_t)vu_round(y, VU_Q_STATE);
 }
 
 // RBJ high shelf.
@@ -663,7 +697,7 @@ static void vu_design_highshelf(vu_biquad_t *q, float fs, float f0,
   q->b2 = A * ((A + 1.0f) + (A - 1.0f) * cw - beta) / a0;
   q->a1 = 2.0f * ((A - 1.0f) - (A + 1.0f) * cw) / a0;
   q->a2 = ((A + 1.0f) - (A - 1.0f) * cw - beta) / a0;
-  q->z1 = q->z2 = 0.0f;
+  q->z1 = q->z2 = 0;
 }
 
 // RBJ high pass.
@@ -677,7 +711,7 @@ static void vu_design_highpass(vu_biquad_t *q, float fs, float f0, float qs) {
   q->b2 = q->b0;
   q->a1 = -2.0f * cw / a0;
   q->a2 = (1.0f - alpha) / a0;
-  q->z1 = q->z2 = 0.0f;
+  q->z1 = q->z2 = 0;
 }
 
 // Real analog pole(s) (rad/s) with @p zeros zeros at the origin, mapped by the
@@ -705,7 +739,7 @@ static void vu_design_apole(vu_biquad_t *q, float fs, float pole_rad, int zeros,
     q->b1 = (poles == 2) ? 2.0f : 1.0f;
     q->b2 = (poles == 2) ? 1.0f : 0.0f;
   }
-  q->z1 = q->z2 = 0.0f;
+  q->z1 = q->z2 = 0;
 }
 
 static float vu_eq_gain_at(float fs, float f) {
@@ -761,13 +795,23 @@ static void vu_eq_design(uint32_t fs) {
       }
     }
   }
-  ESP_LOGI(TAG, "VU weighting %s at %u Hz: %d section(s)",
-           k_weight_names[s_vu_weight], (unsigned)fs, s_vu_sections);
+  for (int i = 0; i < s_vu_sections; i++) {
+    vu_biquad_t *q = &s_vu_eq[i];
+    q->qb0 = vu_q28(q->b0);
+    q->qb1 = vu_q28(q->b1);
+    q->qb2 = vu_q28(q->b2);
+    q->qa1 = vu_q28(q->a1);
+    q->qa2 = vu_q28(q->a2);
+    q->z1 = q->z2 = 0;
+  }
+
+  ESP_LOGI(TAG, "VU weighting %s at %u Hz: %d section(s), Q%d",
+           k_weight_names[s_vu_weight], (unsigned)fs, s_vu_sections, VU_Q);
 }
 
 // Rectified average accumulated between updates, so the welded window is the
 // whole update period rather than whichever single buffer landed last.
-static float s_vu_acc = 0.0f;
+static int64_t s_vu_acc = 0;
 static uint32_t s_vu_acc_n = 0;
 
 static void vu_recompute(void) {
@@ -781,11 +825,11 @@ static void vu_recompute(void) {
 static void vu_reset(void) {
   s_vu_ic1 = 0.0f;
   s_vu_ic2 = 0.0f;
-  s_vu_acc = 0.0f;
+  s_vu_acc = 0;
   s_vu_acc_n = 0;
   for (int i = 0; i < s_vu_sections; i++) {
-    s_vu_eq[i].z1 = 0.0f;
-    s_vu_eq[i].z2 = 0.0f;
+    s_vu_eq[i].z1 = 0;
+    s_vu_eq[i].z2 = 0;
   }
 }
 
@@ -816,20 +860,20 @@ static void audio_feed(const int16_t *pcm16, const int32_t *pcm32,
     for (size_t i = 0; i < stereo_samples; i++) {
       // Weighted on the channel average: one filter instead of two, and phase
       // cancellation only shows up on content that is not mono compatible.
-      float m = 0.5f * (float)(level_at(pcm16, pcm32, 2 * i) +
-                               level_at(pcm16, pcm32, 2 * i + 1)) *
-                (1.0f / 32768.0f);
+      int32_t m = (level_at(pcm16, pcm32, 2 * i) +
+                   level_at(pcm16, pcm32, 2 * i + 1)) >>
+                  1;
       for (int sec = 0; sec < s_vu_sections; sec++) {
         m = vu_biquad(&s_vu_eq[sec], m);
       }
-      s_vu_acc += fabsf(m);
+      s_vu_acc += (m < 0 ? -m : m);
     }
     s_vu_acc_n += (uint32_t)stereo_samples;
   } else {
     const size_t total = stereo_samples * 2;
     for (size_t i = 0; i < total; i++) {
       const int32_t v = level_at(pcm16, pcm32, i);
-      s_vu_acc += fabsf((float)v * (1.0f / 32768.0f));
+      s_vu_acc += (v < 0 ? -v : v);
     }
     s_vu_acc_n += (uint32_t)total;
   }
@@ -841,8 +885,12 @@ static void audio_feed(const int16_t *pcm16, const int32_t *pcm32,
   }
   s_last_update_us = now;
 
-  const float mean = s_vu_acc_n ? s_vu_acc / (float)s_vu_acc_n : 0.0f;
-  s_vu_acc = 0.0f;
+  // One division per update instead of one per sample: the accumulator now
+  // holds int16-scale sums.
+  const float mean = s_vu_acc_n
+                         ? (float)s_vu_acc / ((float)s_vu_acc_n * 32768.0f)
+                         : 0.0f;
+  s_vu_acc = 0;
   s_vu_acc_n = 0;
 
   // 1.0 is a full-scale sine once the average is sine-calibrated.

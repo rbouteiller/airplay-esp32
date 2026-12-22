@@ -2048,6 +2048,9 @@ static esp_err_t status_handler(httpd_req_t *req) {
     cJSON_AddNumberToObject(u, "cpu", util.cpu_pm);
     cJSON_AddNumberToObject(u, "cpu_peak", util.cpu_peak_pm);
     cJSON_AddNumberToObject(u, "cpu_avg", util.cpu_avg_pm);
+  if (!isnan(util.temp_c)) {
+    cJSON_AddNumberToObject(u, "temp_c", util.temp_c);
+  }
     cJSON_AddNumberToObject(u, "ram", util.ram_free);
     cJSON_AddNumberToObject(u, "ram_largest", util.ram_largest);
     cJSON_AddNumberToObject(u, "ram_min", util.ram_min);
