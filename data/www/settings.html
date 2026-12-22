@@ -45,8 +45,7 @@
 </div>
 <div class='card' id='latency'><h2>Latency</h2>
 <div class='form-group'><label for='depth-ms'>Buffer depth</label>
-<div class='row'><input type='number' id='depth-ms' min='300' max='4460' step='10' inputmode='numeric'>
-<button class='btn btn-primary' onclick='saveLatency()'>Apply</button></div>
+<div class='row'><input type='number' id='depth-ms' min='300' max='4460' step='10' inputmode='numeric'></div>
 <p class='hint'>How much decoded audio is held ahead of the amplifier, in milliseconds. On the buffered AirPlay 2 path this is the delay you hear, so it is also the gap to the lyrics. Shallower is tighter but drops out sooner on a weak link; 4460 ms is the deepest the pool allows.</p></div>
 <div class='form-group'><label for='preroll-ms'>Start pre-roll</label>
 <div class='row'><input type='number' id='preroll-ms' min='40' max='500' step='10' inputmode='numeric'></div>
@@ -54,6 +53,8 @@
 <div class='form-group'><label for='ap2-buf-kb'>Sender buffer</label>
 <div class='row'><input type='number' id='ap2-buf-kb' min='32' max='1024' step='32' inputmode='numeric'></div>
 <p class='hint'>What the speaker asks the sender to queue, in kilobytes. Applies to the next connection, and every queued byte has to drain after a skip.</p></div>
+<div class='row'><button class='btn btn-primary' onclick='saveLatency()'>Apply latency</button></div>
+<p class='hint'>One Apply for all three fields above; they are posted together.</p>
 <div id='lat-msg' class='msg'></div>
 </div>
 <div class='card' id='led-card'><h2>LED</h2>

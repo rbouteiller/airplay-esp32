@@ -4,8 +4,8 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 
 | File | Version | Target | Size | SHA-256 |
 |---|---|---|---|---|
-| `airplay2-receiver-0.3.2-Astra-esp32c5.bin` | `0.3.2-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,608 B | `DE636EF899B06531C288D5F5CAB661D436482A3E7D27DAFDBD88E497489E8DB0` |
-| `airplay2-receiver-0.3.2-Astra-factory16m.bin` | `0.3.2-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `635D78672D0BA2C7D446B90D04703AFC62DB2D4C2AC4F8C3106A0EABAFEAFBCB` |
+| `airplay2-receiver-0.3.3-Astra-esp32c5.bin` | `0.3.3-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `0CD1C34F69FB4A8ABE935ADBEFA3AF5BF223D28981080CD79CC718B8265D7323` |
+| `airplay2-receiver-0.3.3-Astra-factory16m.bin` | `0.3.3-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `B0353F4D5C570DAF0F88BB6FFD2369FAB3D211742B26CE0DCA715C114A973659` |
 
 Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfig.defaults.c5wroom16`.
 
@@ -14,7 +14,7 @@ Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfi
 Over the air, from the running device (the WebUI does the same thing):
 
 ```sh
-curl -X POST --data-binary @airplay2-receiver-0.3.2-Astra-esp32c5.bin \
+curl -X POST --data-binary @airplay2-receiver-0.3.3-Astra-esp32c5.bin \
      http://<device-ip>/api/ota/update
 ```
 
@@ -22,7 +22,7 @@ Over USB (replaces the app partition only, keeps NVS settings):
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x20000 airplay2-receiver-0.3.2-Astra-esp32c5.bin
+    write-flash 0x20000 airplay2-receiver-0.3.3-Astra-esp32c5.bin
 ```
 
 On a blank or foreign chip that is not enough: the web pages live in the
@@ -33,7 +33,7 @@ merged, padded to the whole 16 MB of flash, and goes at 0x0:
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x0 airplay2-receiver-0.3.2-Astra-factory16m.bin
+    write-flash 0x0 airplay2-receiver-0.3.3-Astra-factory16m.bin
 ```
 
 Its NVS region (0x9000-0x18FFF) is left as erased flash on purpose. That region
@@ -62,12 +62,35 @@ carries 14 bits below one int16 LSB. The die temperature comes from the sensor
 in the package, every five seconds, as `util.temp_c` and `util.hist_temp` on
 `/api/status`.
 
-Earlier builds (0.3.0, 0.3.1) are not kept here: both are superseded by these
-bytes, and a firmware directory with three near-identical 1.8 MB images in it
+This board is a separate variant, `BOARD_ESP32C5_WROOM16` in
+`components/boards/esp32c5-wroom16/`. The Seeed XIAO ESP32-C5 keeps its own
+directory and identity, so a XIAO build no longer reports the WROOM name or its
+16 MB / 8 MB description.
+
+Earlier builds (0.3.0, 0.3.1, 0.3.2) are not kept here: they are superseded by
+these bytes, and a firmware directory full of near-identical 1.8 MB images
 invites flashing the wrong one.
 
-0.3.2 also brings the pages it ships up to date: the
-monitor is one grid carrying CPU, die temperature and free RAM over the minute,
-the detail plots fold out behind a button, PSRAM reads in kilobytes, and the
-static files answer `Cache-Control: no-store` so an upload over `/api/fs/upload`
-shows on the next reload instead of whenever the browser feels like it.
+0.3.2 brought the pages up to date: the monitor is one grid carrying CPU, die
+temperature and free RAM over the minute, the detail plots fold out behind a
+button, PSRAM reads in kilobytes, and the static files answer
+`Cache-Control: no-store` so an upload over `/api/fs/upload` shows on the next
+reload instead of whenever the browser feels like it.
+
+0.3.3 is a correctness pass on the network side and on the settings page:
+
+- `/ws/logs` drains every WebSocket frame. A frame larger than the 128-byte
+  scratch buffer used to leave its payload in the socket, so the next frame was
+  parsed out of that payload and the server dropped the connection. A probe that
+  sends a 200-byte frame is now answered normally, where before the follow-up
+  send died with a reset.
+- `log_stream.c` copies the `va_list` before handing it to the original
+  `vprintf`; C99 7.15p3 leaves the original indeterminate afterwards.
+- The latency card has one Apply for all three fields, instead of an Apply that
+  silently belonged to the buffer-depth row only.
+- The log page opens the socket before fetching history and drops the overlap,
+  so lines emitted while the history request was in flight are no longer lost.
+- `CONFIG_LWIP_IP4_REASSEMBLY` and `CONFIG_LWIP_IP_REASS_MAX_PBUFS` are pinned in
+  the board defaults. They were only ever set in the local, git-ignored
+  `sdkconfig`; a fresh clone got IDF 6.x's default of `n` for reassembly and
+  dropped fragmented ALAC frames before the decoder saw them.

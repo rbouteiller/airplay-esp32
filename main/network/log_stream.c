@@ -96,6 +96,16 @@ static size_t ring_read(char *buf, size_t max) {
 /* ------------------------------------------------------------------ */
 
 static int log_vprintf_hook(const char *fmt, va_list args) {
+  /* The copy is taken before anything else touches args.  C99 7.15p3 makes the
+   * argument list indeterminate once it has been passed to a function that
+   * consumed it with va_arg, so copying afterwards is undefined behaviour - and
+   * on ABIs where va_list is a struct that the callee advances in place (x86-64
+   * SysV), it is not merely theoretical: the second pass reads past the end.
+   * Here va_list is a pointer and newlib advances a local copy, so the old
+   * order happened to work; it costs nothing to not depend on that. */
+  va_list copy;
+  va_copy(copy, args);
+
   /* Always print to UART first. */
   int ret = s_orig_vprintf(fmt, args);
 
@@ -103,8 +113,6 @@ static int log_vprintf_hook(const char *fmt, va_list args) {
    * well past 256 bytes, and a truncated line has no newline: it then glues
    * itself onto the following line and the history becomes unreadable. */
   char buf[512];
-  va_list copy;
-  va_copy(copy, args);
   int len = vsnprintf(buf, sizeof(buf), fmt, copy);
   va_end(copy);
 
@@ -175,11 +183,16 @@ static esp_err_t ws_log_handler(httpd_req_t *req) {
   if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK) {
     return ESP_OK;
   }
-  if (frame.len > 0) {
-    uint8_t buf[128];
-    if (frame.len <= sizeof(buf)) {
-      frame.payload = buf;
-      httpd_ws_recv_frame(req, &frame, sizeof(buf));
+  /* Drain the payload whatever its size.  httpd_ws_recv_frame() refuses a frame
+   * longer than the buffer with ESP_ERR_INVALID_SIZE and consumes nothing, so
+   * the partial variant is the one to use here: it reads what fits, leaves the
+   * rest in frame.left_len, and unmasks at the right offset each time.  This is
+   * also what keeps a 200-byte ping from turning into a closed socket. */
+  uint8_t scratch[128];
+  while (frame.left_len > 0) {
+    frame.payload = scratch;
+    if (httpd_ws_recv_frame_part(req, &frame, sizeof(scratch)) != ESP_OK) {
+      return ESP_OK;
     }
   }
   return ESP_OK;

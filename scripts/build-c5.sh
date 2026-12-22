@@ -15,7 +15,7 @@ cd "$root"
 
 export SDKCONFIG_DEFAULTS="config/sdkconfig.defaults;config/sdkconfig.defaults.c5wroom16"
 # Board builds carry a fixed version tag instead of version.txt + "-g<hash>-dirty".
-export FIRMWARE_VER_ARG="-DFIRMWARE_VER=0.3.2-Astra"
+export FIRMWARE_VER_ARG="-DFIRMWARE_VER=0.3.3-Astra"
 
 for arg in "$@"; do
   case "$arg" in

@@ -91,22 +91,39 @@ function colorize(text){
   if(follow)log.scrollTop=log.scrollHeight;
   else if(trimmed)log.scrollTop=Math.max(0,log.scrollTop-trimmed);
 }
+// Open the socket first and hold its lines, then pull the rolling history and
+// merge.  Doing it the other way round leaves a hole: every line emitted
+// between the history snapshot and the socket opening belongs to neither, and
+// those are exactly the lines around a glitch you just heard.  The device keeps
+// the last few hundred KB of log and serves its tail here.
+var pending=[], live=false;
 function connect(){
   var ws=new WebSocket('ws://'+location.host+'/ws/logs');
   ws.onopen=function(){dot.classList.add('ok');};
   ws.onclose=function(){dot.classList.remove('ok');setTimeout(connect,2000);};
-  ws.onmessage=function(e){colorize(e.data);};
+  ws.onmessage=function(e){
+    if(live)colorize(e.data);
+    else pending.push(e.data);
+  };
 }
-// Pull the rolling history first: the WebSocket only carries lines from the
-// moment it connects, so without this the page opens blank and whatever
-// glitch you just heard is already out of reach.  The device keeps the last
-// few hundred KB of log and serves its tail here.
+function merge_history(t){
+  var hist=(t||'').split('\n'), seen={};
+  // History and the buffered socket lines overlap by however much arrived in
+  // the window between the two; drop that leading overlap so nothing is shown
+  // twice, then flush the rest in arrival order.
+  hist.slice(-200).forEach(function(l){seen[l.replace(/\s+$/,'')]=1;});
+  var i=0;
+  while(i<pending.length&&seen[String(pending[i]).replace(/\s+$/,'')])i++;
+  pending.slice(i).forEach(function(chunk){colorize(chunk);});
+  pending=[];live=true;
+}
+connect();
 fetch('/api/log/history?tail=131072',{cache:'no-store'}).then(function(r){
   return r.text();
 }).then(function(t){
   if(t)colorize(t);
-  connect();
-}).catch(function(){connect();});
+  merge_history(t);
+}).catch(function(){merge_history('');});
 // Codec badge: the app reports the codec the live stream is decoding plus the
 // AirPlay path it arrived on.  Polled rather than pushed -- it changes only on
 // SETUP/TEARDOWN, and polling keeps working when the log socket is reconnecting.

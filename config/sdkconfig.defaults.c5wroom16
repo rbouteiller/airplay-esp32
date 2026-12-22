@@ -4,7 +4,7 @@
 # I2S pins taken from the factory firmware dump of this exact board:
 #   BCK = GPIO8, WS/LRCK = GPIO10, DO/DATA = GPIO9
 # =============================================================================
-CONFIG_BOARD_ESP32C5_XIAO=y
+CONFIG_BOARD_ESP32C5_WROOM16=y
 
 # Flash layout (16 MB part; the partition table only uses the first 8 MB,
 # which is identical to the factory layout)
@@ -13,6 +13,14 @@ CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
 
 # PSRAM (8 MB)
 CONFIG_SPIRAM=y
+
+# lwIP IPv4 fragment reassembly.  A large ALAC frame is bigger than the MTU and
+# arrives as a dozen-odd fragments; with reassembly off lwIP hands the socket
+# each fragment separately and the decoder only ever sees a truncated frame.
+# IDF 6.x keeps CONFIG_LWIP_IP4_REASSEMBLY default n, so pin it here rather than
+# relying on whatever the local (git-ignored) sdkconfig happens to contain.
+CONFIG_LWIP_IP4_REASSEMBLY=y
+CONFIG_LWIP_IP_REASS_MAX_PBUFS=40
 
 # Single-core scheduler
 CONFIG_FREERTOS_UNICORE=y

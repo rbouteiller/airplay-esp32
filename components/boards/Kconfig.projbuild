@@ -27,6 +27,10 @@ menu "Board Configuration"
             bool "Seeed XIAO ESP32-C5"
             depends on IDF_TARGET_ESP32C5
 
+        config BOARD_ESP32C5_WROOM16
+            bool "ESP32-C5-WROOM-1-N16R8 (16 MB flash, 8 MB PSRAM)"
+            depends on IDF_TARGET_ESP32C5
+
         config BOARD_ESP32_GENERIC
             bool "ESP32 Board with >4M PSRAM"
             depends on IDF_TARGET_ESP32
@@ -156,6 +160,7 @@ menu "Board Configuration"
         default "esp32s2-generic" if BOARD_ESP32S2_GENERIC
         default "esp32s3-generic" if BOARD_ESP32S3_GENERIC
         default "esp32c5-xiao" if BOARD_ESP32C5_XIAO
+        default "esp32c5-wroom16" if BOARD_ESP32C5_WROOM16
         default "esp32-generic" if BOARD_ESP32_GENERIC
         default "esparagus-audio-brick" if BOARD_ESPARAGUS_AUDIO_BRICK
         default "esparagus-audio-brick" if BOARD_ESPARAGUS_AUDIO_BRICK_S3
