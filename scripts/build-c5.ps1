@@ -17,7 +17,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
   if (-not $env:IDF_PATH) {
-    throw "IDF_PATH is not set. Source an ESP-IDF 6.1 export script first, e.g. `. C:\esp\esp-idf\export.ps1`"
+    throw 'IDF_PATH is not set. Source an ESP-IDF 6.1 export script first, e.g. C:\esp\esp-idf\export.ps1'
   }
 
   $env:SDKCONFIG_DEFAULTS = 'config/sdkconfig.defaults;config/sdkconfig.defaults.c5wroom16'
