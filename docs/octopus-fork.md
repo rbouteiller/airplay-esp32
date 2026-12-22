@@ -95,3 +95,25 @@ do I appear as"; it defaults to the C5 module name rather than a HomePod.
   within 20 ms.
 * `s_sdp_format` is a global cache; a sender that skips `ANNOUNCE` and goes
   straight to `SETUP` inherits the previous session's format.
+
+## Building
+
+`scripts/build-c5.ps1` (or `scripts/build-c5.sh`) is the whole recipe: it sets
+`SDKCONFIG_DEFAULTS` to the two tracked files and `FIRMWARE_VER`, then runs
+`idf.py build`. Requires ESP-IDF 6.1 sourced first.
+
+```sh
+git clone --recurse-submodules https://github.com/dt-wong/airplay-esp32-c5.git
+cd airplay-esp32-c5
+. /path/to/esp-idf/export.sh
+scripts/build-c5.sh --set-target
+scripts/build-c5.sh
+```
+
+`--set-target` and `--clean` are one-shot: run them the first time and whenever
+the target or the board defaults change. After a `sdkconfig` edit, expect a full
+rebuild (about 15 minutes for 1474 targets); incremental builds are ~2 minutes.
+
+`sdkconfig` itself is not tracked — it holds WiFi credentials — so a fresh clone
+regenerates it from `config/sdkconfig.defaults*`. The prebuilt binary in
+`firmware/` can be flashed without a toolchain at all.
