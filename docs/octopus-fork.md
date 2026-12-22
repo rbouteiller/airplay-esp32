@@ -43,13 +43,20 @@ Cost: about 8 KB of internal DRAM (`internal_free` 133 KB → 125 KB idle).
   decoder was handed the pipeline's int16 slot (16,384 B). `esp_alac_dec`
   reported that as a plain error the wrapper swallowed into `-1`, so every
   packet was dropped with no log line at all. ALAC now decodes into a PSRAM
-  scratch sized for 4-byte samples and folds big-endian samples down to int16
-  (the high half — for 24-bit masters that is bit-exact with 16-bit content).
-  A bit-depth/byte-count mismatch is logged and the frame dropped rather than
-  played as noise.
+  scratch sized for 4-byte samples and folds the samples down to int16 by
+  taking the high half. The fold is little-endian, which is what the codec
+  writes: before the scratch existed the int16 slot went straight into
+  `esp_alac_dec_decode()` and played, so byte 0 of a sample is its LSB.
+  Getting this backwards turns every sample into its byte-swapped twin and the
+  output into full-scale noise — which is what it sounded like until 0.3.12,
+  on AirPlay 1 only, because the AAC path never touched it. A byte count that
+  is not a whole number of interleaved samples is now logged and the frame
+  dropped rather than played as noise.
 * Sample width is taken from the magic cookie bit depth, because
   `esp_alac_dec` returns `frame_size = 0` and the old stride inference degraded
-  to 2 bytes per sample.
+  to 2 bytes per sample. That also made the old `frame_size` cross-check dead
+  code — it could never fire, so a width mismatch had no way to announce
+  itself.
 * The SDP format is cached and reused by `SETUP`, so an ALAC `frame_size` from
   SDP survives instead of falling back to 352. `SETUP` no longer forces the
   encoder to ALAC when the SDP says otherwise.

@@ -1011,6 +1011,13 @@ bool audio_receiver_get_codec_info(audio_codec_info_t *out) {
   out->stream_type = receiver.stream->type;
   out->codec = (receiver.stream->type == AUDIO_STREAM_BUFFERED) ? "AAC" : "ALAC";
   out->sample_rate = (int)receiver.stream->format.sample_rate;
+  out->channels = receiver.stream->format.channels;
+  // SDP carries the depth in two places depending on the sender: the generic
+  // bits_per_sample, or the ALAC fmtp sample_size.  Report whichever is set so
+  // the log header can show what is actually being decoded.
+  out->bits_per_sample = receiver.stream->format.bits_per_sample > 0
+                             ? receiver.stream->format.bits_per_sample
+                             : (int)receiver.stream->format.sample_size;
   out->frame_samples =
       (int)engine_v2_frame_samples(receiver.stream->type, receiver.stream);
   return true;

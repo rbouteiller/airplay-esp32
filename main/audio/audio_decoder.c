@@ -332,8 +332,6 @@ int audio_decoder_decode(audio_decoder_t *decoder, const uint8_t *input,
     // ALAC frames carry no header, so the sample width only exists in the magic
     // cookie the decoder was opened with.  dec_info.frame_size comes back as 0
     // for this codec, so the bit depth is the only reliable source here.
-    const size_t frames =
-        dec_info.frame_size > 0 ? (size_t)dec_info.frame_size : 0;
     const size_t bit_depth =
         dec_info.bits_per_sample > 0
             ? dec_info.bits_per_sample
@@ -345,16 +343,18 @@ int audio_decoder_decode(audio_decoder_t *decoder, const uint8_t *input,
     if (bytes_per_sample > sizeof(uint32_t)) {
       bytes_per_sample = sizeof(uint32_t);
     }
-    // Cross-check against what the codec actually wrote: a mismatch means the
-    // cookie and the stream disagree, and reading on would produce noise.
-    if (frames > 0 && frame.decoded_size > 0 &&
-        frame.decoded_size != frames * (size_t)dec_channels * bytes_per_sample) {
+    // `esp_alac_dec` returns frame_size = 0, so there is no frame count to
+    // cross-check against.  What can still be checked is that the byte count
+    // is a whole number of interleaved samples: if it is not, the width read
+    // from the cookie disagrees with what the codec wrote, and folding it on
+    // would only produce noise.
+    const size_t stride = bytes_per_sample * (size_t)dec_channels;
+    if (stride == 0U || frame.decoded_size % stride != 0U) {
       ESP_LOGW(TAG,
-               "ALAC frame size mismatch: wrote %u B, expected %u B "
-               "(frame=%u ch=%u bits=%u)",
-               (unsigned)frame.decoded_size,
-               (unsigned)(frames * (size_t)dec_channels * bytes_per_sample),
-               (unsigned)frames, (unsigned)dec_channels, (unsigned)bit_depth);
+               "ALAC width mismatch: wrote %u B, %u B/sample, %d ch "
+               "(bits=%u)",
+               (unsigned)frame.decoded_size, (unsigned)bytes_per_sample,
+               dec_channels, (unsigned)bit_depth);
       return -1;
     }
 
@@ -367,24 +367,23 @@ int audio_decoder_decode(audio_decoder_t *decoder, const uint8_t *input,
       sample_count = output_capacity_total;
     }
 
-    // The codec emits big-endian PCM, so the int16 view is the high half of
-    // every sample (16-bit drops straight through, 24- and 32-bit lose the
-    // low bytes).
+    // The codec writes native little-endian PCM: before this scratch existed the
+    // int16 slot was handed straight to esp_alac_dec_decode() and played as is,
+    // so byte 0 is the LSB.  The int16 view is therefore the *top* two bytes of
+    // each sample: 16-bit drops through untouched, 24/32-bit lose the low bytes.
     const uint8_t *src = decoder->alac_scratch;
     switch (bytes_per_sample) {
       case 2:
-        for (size_t i = 0; i < sample_count; i++) {
-          output[i] = (int16_t)(((uint16_t)src[2 * i] << 8) | src[2 * i + 1]);
-        }
+        memcpy(output, src, sample_count * sizeof(int16_t));
         break;
       case 3:
         for (size_t i = 0; i < sample_count; i++) {
-          output[i] = (int16_t)(((uint16_t)src[3 * i] << 8) | src[3 * i + 1]);
+          output[i] = (int16_t)(((uint16_t)src[3 * i + 1] << 8) | src[3 * i + 2]);
         }
         break;
       case 4:
         for (size_t i = 0; i < sample_count; i++) {
-          output[i] = (int16_t)(((uint16_t)src[4 * i] << 8) | src[4 * i + 1]);
+          output[i] = (int16_t)(((uint16_t)src[4 * i + 2] << 8) | src[4 * i + 3]);
         }
         break;
       default:

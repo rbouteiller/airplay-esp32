@@ -304,6 +304,8 @@ bool audio_receiver_get_diag(audio_diag_t *out);
 typedef struct {
   const char *codec;
   int sample_rate;
+  int channels;
+  int bits_per_sample;
   int frame_samples;
   int stream_type;
 } audio_codec_info_t;

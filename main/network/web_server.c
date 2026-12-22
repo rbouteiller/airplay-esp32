@@ -2016,6 +2016,8 @@ static esp_err_t status_handler(httpd_req_t *req) {
   if (audio_receiver_get_codec_info(&codec_info)) {
     cJSON_AddStringToObject(json, "codec", codec_info.codec);
     cJSON_AddNumberToObject(json, "codec_rate", codec_info.sample_rate);
+    cJSON_AddNumberToObject(json, "codec_bits", codec_info.bits_per_sample);
+    cJSON_AddNumberToObject(json, "codec_channels", codec_info.channels);
     cJSON_AddNumberToObject(json, "codec_frame", codec_info.frame_samples);
     cJSON_AddStringToObject(json, "codec_path",
                             codec_info.stream_type == AUDIO_STREAM_BUFFERED

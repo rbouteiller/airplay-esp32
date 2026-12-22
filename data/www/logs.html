@@ -165,6 +165,10 @@ function rebuild(res){
   carry='';
   if(res&&res.s==='ok')seed_history(res.text);
   bootReady=true;
+  // Force the header first: flush_pending() feeds lines, and feed() ticks the
+  // badge on its own, so ticking after it would fire a second /api/status for
+  // the same connect.
+  codec_tick(true);
   flush_pending();
 }
 function resync(g,tries){
@@ -205,6 +209,10 @@ function resync(g,tries){
   });
 }
 function feed(text){
+  // The header follows the terminal: every batch of lines is an opportunity
+  // for the stream to have changed, and SETUP/TEARDOWN always logs, so the
+  // badge is redrawn from the same tick instead of a timer of its own.
+  codec_tick();
   // A chunk can start in the middle of a line: ring_read() copies bytes and
   // stops at its byte budget, and the ring itself wraps mid-line.  With a carry
   // pending, the first piece completes the line being held; without one it is
@@ -283,23 +291,32 @@ function seed_history(text){
   if(parts.length)colorize(parts.join('\n')+'\n');
 }
 connect();
-// Codec badge: the app reports the codec the live stream is decoding plus the
-// AirPlay path it arrived on.  Polled rather than pushed -- it changes only on
-// SETUP/TEARDOWN, and polling keeps working when the log socket is reconnecting.
+// Codec badge: the codec the live stream is decoding, at what rate and depth,
+// plus the AirPlay path it arrived on.  Redrawn from the log feed itself (see
+// feed()), so the header can never be a generation behind the terminal.
+// Throttled to 1 Hz: a busy socket delivers several batches a second and
+// /api/status is a full JSON dump.
 var codecEl=document.getElementById('codec');
 function codec_label(s){
   if(!s||!s.codec)return null;
   var nm=s.codec==='AppleLossless'?'ALAC':s.codec;
   var hz=s.codec_rate?(s.codec_rate/1000).toFixed(s.codec_rate%1000?1:0)+' kHz':'';
+  var bd=s.codec_bits?s.codec_bits+' bit':'';
+  var ch=s.codec_channels===1?'mono':(s.codec_channels===2?'stereo':'');
   var path=s.codec_path==='buffered'?'AP2':'AP1';
-  return [nm,hz,path].filter(Boolean).join(' · ');
+  return [nm,hz,bd,ch,path].filter(Boolean).join(' · ');
 }
-function poll_codec(){
+var codecAt=0;
+function codec_tick(force){
+  if(!codecEl)return;
+  var now=Date.now();
+  if(!force&&now-codecAt<1000)return;
+  codecAt=now;
   fetch('/api/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(s){
     var t=codec_label(s);
     codecEl.textContent=t||'—';
     codecEl.className='badge'+(t?' on':'');
   }).catch(function(){codecEl.textContent='—';codecEl.className='badge';});
 }
-poll_codec();setInterval(poll_codec,5000);
+codec_tick(true);
 </script></body></html>
