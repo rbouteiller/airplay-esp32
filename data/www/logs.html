@@ -154,6 +154,19 @@ function history_lines(text){
   }
   return out;
 }
+function rebuild(res){
+  // Rebuild either from the snapshot or, with none, from the ring the socket
+  // replayed from its oldest byte -- which is also what keeps the boot lines
+  // of a restart: they are in the stream, and an empty view has no keys left
+  // to mistake them for the previous run's.  Never keep keys that describe a
+  // run this connection could not load.
+  clear_log();
+  seen={}; seenKeys=[];
+  carry='';
+  if(res&&res.s==='ok')seed_history(res.text);
+  bootReady=true;
+  flush_pending();
+}
 function resync(g,tries){
   bootReady=false;
   fetch('/api/log/history?tail=131072',{cache:'no-store'}).then(function(r){
@@ -164,8 +177,14 @@ function resync(g,tries){
     // pressure, which can, and a dropped request certainly can.
     if(r.status>=400&&r.status<500)return {s:'none'};
     if(!r.ok)return {s:'retry'};
+    // A successful fetch only promises headers: the body can still fail to
+    // arrive, and that rejection has to land in the same place as a rejected
+    // request -- otherwise the chain stops here, bootReady stays false, and
+    // every line the socket sends is held for good.
     return r.text().then(function(t){
       return history_lines(t).length?{s:'ok',text:t}:{s:'none'};
+    },function(){
+      return {s:'retry'};
     });
   },function(){
     return {s:'retry'};
@@ -177,17 +196,12 @@ function resync(g,tries){
       setTimeout(function(){ if(g===gen)resync(g,tries-1); },2000);
       return;
     }
-    // Rebuild either from the snapshot or, with none, from the ring the socket
-    // replayed from its oldest byte -- which is also what keeps the boot lines
-    // of a restart: they are in the stream, and an empty view has no keys left
-    // to mistake them for the previous run's.  Never keep keys that describe a
-    // run this connection could not load.
-    clear_log();
-    seen={}; seenKeys=[];
-    carry='';
-    if(res.s==='ok')seed_history(res.text);
-    bootReady=true;
-    flush_pending();
+    rebuild(res);
+  }).catch(function(){
+    // Nothing above is expected to throw, but a view that waits forever on a
+    // promise that died is worse than one rebuilt from the ring: whatever the
+    // chain did, stop holding the socket.
+    if(g===gen)rebuild(null);
   });
 }
 function feed(text){
