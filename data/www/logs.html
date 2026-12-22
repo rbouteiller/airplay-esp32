@@ -137,24 +137,49 @@ function line_key(line,up){return up+'|'+line;}
 // after a restart.  So the view is rebuilt from history on every connection, and
 // no reboot has to be inferred from the stream, from uptime arithmetic or from a
 // sample that may fail.
-function resync(g){
+// A response is only a snapshot when it actually carries log lines.  The
+// endpoint answers 403 for an untrusted client and 500 when it cannot allocate
+// the copy, and with an empty 200 when the history ring was never allocated --
+// all of which a plain fetch() resolves.  Drawing those would replace the view
+// with an error string or with nothing; the socket's own replay is the better
+// truth in that case, so the snapshot is validated before it is used.
+function history_lines(text){
+  var parts=text.split('\n');
+  var tail=parts.pop();
+  if(tail.length)parts.push(tail);
+  var out=[];
+  for(var i=0;i<parts.length;i++){
+    var line=parts[i].replace(/\r$/,'');
+    if(line_uptime(line)>=0)out.push(line);
+  }
+  return out;
+}
+function resync(g,tries){
   bootReady=false;
   fetch('/api/log/history?tail=131072',{cache:'no-store'}).then(function(r){
+    if(!r.ok)throw new Error('history '+r.status);
     return r.text();
   }).then(function(t){
-    if(g!==gen)return false;
-    // Replace the view only once the snapshot is in hand: a failed request
-    // leaves what is on screen untouched, and flush_pending() then feeds the
-    // chunks that arrived meanwhile into it.
+    if(g!==gen)return null;
+    return history_lines(t).length?t:null;
+  }).catch(function(){
+    return null;
+  }).then(function(t){
+    if(g!==gen)return;
+    if(t===null&&tries>0){
+      // A dropped request or a busy 500 is worth another ask before giving up.
+      setTimeout(function(){ if(g===gen)resync(g,tries-1); },2000);
+      return;
+    }
+    // Rebuild either from the snapshot or, with none, from the ring the socket
+    // replayed from its oldest byte -- which is also what keeps the boot lines
+    // of a restart: they are in the stream, and an empty view has no keys left
+    // to mistake them for the previous run's.  Never keep keys that describe a
+    // run this connection could not load.
     clear_log();
     seen={}; seenKeys=[];
     carry='';
-    seed_history(t);
-    return true;
-  }).catch(function(){
-    return false;
-  }).then(function(){
-    if(g!==gen)return;
+    if(t!==null)seed_history(t);
     bootReady=true;
     flush_pending();
   });
@@ -195,7 +220,7 @@ function connect(){
   // out to be: the first load, a retry, or the one after a reboot.
   pending=[];
   carry='';
-  resync(g);
+  resync(g,2);
   // Drop the half line held from the old socket: the new connection starts at
   // a different ring position, so gluing its first chunk onto that fragment
   // would splice two unrelated pieces of text together.

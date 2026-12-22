@@ -4,8 +4,8 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 
 | File | Version | Target | Size | SHA-256 |
 |---|---|---|---|---|
-| `airplay2-receiver-0.3.8-Astra-esp32c5.bin` | `0.3.8-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `784EAF8B073EE9EAF52C5D1EB4DE4F029592AC01F49DD9F17C53E6E747B1AC85` |
-| `airplay2-receiver-0.3.8-Astra-factory16m.bin` | `0.3.8-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `80AA0ED65D393AF36BEF9CB3AABEFB389908051051A3BE9F692D027EC20B39A3` |
+| `airplay2-receiver-0.3.9-Astra-esp32c5.bin` | `0.3.9-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `FF04AD20C85AA492CFD1C5A9EA39B98AF8CE67140CE6C040023D8AB99FE12883` |
+| `airplay2-receiver-0.3.9-Astra-factory16m.bin` | `0.3.9-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `E8C1D0E3283DAA59368AFE24EFFAD1185F74C430DE0DDADF1484FCB0E7BB03E2` |
 
 Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfig.defaults.c5wroom16`.
 
@@ -14,7 +14,7 @@ Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfi
 Over the air, from the running device (the WebUI does the same thing):
 
 ```sh
-curl -X POST --data-binary @airplay2-receiver-0.3.8-Astra-esp32c5.bin \
+curl -X POST --data-binary @airplay2-receiver-0.3.9-Astra-esp32c5.bin \
      http://<device-ip>/api/ota/update
 ```
 
@@ -22,7 +22,7 @@ Over USB (replaces the app partition only, keeps NVS settings):
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x20000 airplay2-receiver-0.3.8-Astra-esp32c5.bin
+    write-flash 0x20000 airplay2-receiver-0.3.9-Astra-esp32c5.bin
 ```
 
 On a blank or foreign chip that is not enough: the web pages live in the
@@ -33,7 +33,7 @@ merged, padded to the whole 16 MB of flash, and goes at 0x0:
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x0 airplay2-receiver-0.3.8-Astra-factory16m.bin
+    write-flash 0x0 airplay2-receiver-0.3.9-Astra-factory16m.bin
 ```
 
 Its NVS region (0x9000-0x18FFF) is left as erased flash on purpose. That region
@@ -206,3 +206,25 @@ duplicate -- and that one is in the device's own history, two identical
 lines from `I (1926)` with none duplicated. Restarting the device with the page
 open gives 151 lines from `I (1926)`, all unique, and the newer run continues
 from there.
+
+0.3.9 fixes what 0.3.8 assumed about the snapshot. It treated any resolved
+`fetch` as a history: `/api/log/history` answers 403 for an untrusted client,
+500 when it cannot allocate the copy, and an empty 200 when the history ring was
+never allocated in PSRAM (the firmware says so: "History ring unavailable"), and
+`fetch` resolves for all three. The view was cleared and the error body drawn in
+its place, or cleared to nothing, on every reconnect.
+
+A response is now a snapshot only if it carries at least one line with an uptime
+prefix. A dropped request or a busy 500 is asked again twice, two seconds apart;
+with no usable snapshot the view is rebuilt from the ring the socket replayed
+from its oldest byte instead. That fallback is also what keeps the boot lines of
+a restart when history cannot be fetched: an empty view has no keys, so the new
+run's lines cannot be mistaken for the previous run's and dropped. And no
+connection keeps keys describing a run it could not load -- which is what made a
+failed reload after a reboot swallow the repeated boot lines.
+
+Measured on the device: 628 lines from `I (1926)` on load, none duplicated;
+`/api/system/restart` with the page open gives 156 lines from `I (1926)`, all
+unique. A 7-case node test of the merge -- first load, reconnect with backlog,
+500 `No memory`, 403 `Forbidden`, empty 200, one dropped request, two sockets
+dying mid-reload -- passes with no duplicates and no error text in the view.
