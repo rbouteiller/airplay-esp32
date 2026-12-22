@@ -135,6 +135,17 @@ menu "Airplay ESP Configuration"
             2.4 GHz AP for the same SSID is available, fall back to 2.4 GHz
             for a more reliable link. Lower (more negative) values make the
             receiver stick to 5 GHz even at weak signal.
+    config WIFI_TX_POWER_DBM
+        int "Default maximum Wi-Fi transmit power (dBm)"
+        range 2 20
+        default 20
+        help
+            Cap on the radio's transmit power until one is set in the web
+            interface.  Each transmission at full power pulls a current spike
+            from the 3.3 V rail; a DAC powered from that rail can pick it up
+            as crackle.  With a strong signal (RSSI better than about -60 dBm)
+            10-12 dBm costs nothing.  20 is the radio's maximum.
+
     endmenu
 
     # Not user-visible: the log viewer's WebSocket turns other sites away

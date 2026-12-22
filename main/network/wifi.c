@@ -311,6 +311,58 @@ static void wifi_init_base(void) {
   s_wifi_initialized = true;
 }
 
+/* ---- transmit power ---------------------------------------------------- */
+
+#define TX_POWER_MIN_QDBM 8  /* 2 dBm */
+#define TX_POWER_MAX_QDBM 80 /* 20 dBm */
+
+static uint8_t clamp_tx_power(int quarter_dbm) {
+  if (quarter_dbm < TX_POWER_MIN_QDBM) {
+    return TX_POWER_MIN_QDBM;
+  }
+  if (quarter_dbm > TX_POWER_MAX_QDBM) {
+    return TX_POWER_MAX_QDBM;
+  }
+  return (uint8_t)quarter_dbm;
+}
+
+static uint8_t saved_tx_power(void) {
+  uint8_t q = 0;
+  if (settings_get_wifi_tx_power(&q) == ESP_OK) {
+    return clamp_tx_power(q);
+  }
+  return clamp_tx_power(CONFIG_WIFI_TX_POWER_DBM * 4);
+}
+
+static esp_err_t apply_tx_power(uint8_t quarter_dbm) {
+  esp_err_t err = esp_wifi_set_max_tx_power((int8_t)quarter_dbm);
+  int8_t actual = 0;
+  if (err == ESP_OK && esp_wifi_get_max_tx_power(&actual) == ESP_OK) {
+    ESP_LOGI(TAG, "Wi-Fi max TX power %d.%02d dBm", actual / 4,
+             (actual % 4) * 25);
+  } else if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Wi-Fi TX power not set: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+esp_err_t wifi_set_tx_power(uint8_t quarter_dbm) {
+  quarter_dbm = clamp_tx_power(quarter_dbm);
+  esp_err_t err = apply_tx_power(quarter_dbm);
+  if (err == ESP_OK) {
+    err = settings_set_wifi_tx_power(quarter_dbm);
+  }
+  return err;
+}
+
+uint8_t wifi_get_tx_power(void) {
+  int8_t actual = 0;
+  if (esp_wifi_get_max_tx_power(&actual) == ESP_OK && actual > 0) {
+    return (uint8_t)actual;
+  }
+  return saved_tx_power();
+}
+
 void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
   wifi_init_base();
 
@@ -394,6 +446,7 @@ void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &s_ap_config));
   set_ap_bandwidth();
   ESP_ERROR_CHECK(esp_wifi_start());
+  apply_tx_power(saved_tx_power());
 
   ESP_LOGI(TAG, "AP+STA mode started: AP SSID=%s", default_ssid);
   if (has_credentials) {

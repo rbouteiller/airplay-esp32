@@ -176,6 +176,11 @@ int rtsp_send_response(int socket, rtsp_conn_t *conn, int status_code,
   char header[1024];
   int header_len;
   const char *server_hdr = rtsp_server_header(conn);
+  if (status_code >= 300) {
+    // A refusal is often all a sender needs to tear the session down.
+    ESP_LOGW("rtsp", "-> %d %s (CSeq %d)", status_code,
+             status_text ? status_text : "", cseq);
+  }
 
   if (extra_headers && body && body_len > 0) {
     header_len = snprintf(header, sizeof(header),

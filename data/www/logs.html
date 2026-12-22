@@ -20,11 +20,23 @@ body{font-family:-apple-system,system-ui,sans-serif;background:#0d1117;color:#c9
 <a href='/'>&larr; Back</a>
 <h1>System Logs</h1>
 <span id='dot' class='dot'></span>
+<label class='btn-sm' title='Diagnostic lines: every request from the sender, the playout status every second'><input type='checkbox' id='detail' style='vertical-align:middle;margin-right:4px'>Detailed</label>
 <button class='btn-sm' onclick='clear_log()'>Clear</button>
 <button class='btn-sm' id='scroll-btn' onclick='toggle_scroll()'>Auto-scroll: ON</button>
 </div>
 <div id='log'><div id='anchor'></div></div>
 <script>
+(function(){
+  var cb=document.getElementById('detail');
+  fetch('/api/log/detail').then(function(r){return r.json();}).then(function(d){
+    if(d.success)cb.checked=d.detailed;}).catch(function(){});
+  cb.onchange=function(){
+    fetch('/api/log/detail',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({detailed:cb.checked})}).then(function(r){return r.json();})
+      .then(function(d){if(!d.success)cb.checked=!cb.checked;})
+      .catch(function(){cb.checked=!cb.checked;});
+  };
+})();
 var log=document.getElementById('log'),dot=document.getElementById('dot'),anchor=document.getElementById('anchor'),autoScroll=true,maxLines=2000;
 function set_auto(v){autoScroll=v;document.getElementById('scroll-btn').textContent='Auto-scroll: '+(v?'ON':'OFF');}
 function toggle_scroll(){set_auto(!autoScroll);if(autoScroll)log.scrollTop=log.scrollHeight;}

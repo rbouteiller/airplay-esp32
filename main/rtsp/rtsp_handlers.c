@@ -3,6 +3,8 @@
 
 #include "rtsp_handlers.h"
 
+#include "log_detail.h"
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -532,7 +534,16 @@ int rtsp_dispatch(int socket, rtsp_conn_t *conn, const uint8_t *raw_request,
     return -1;
   }
 
-  ESP_LOGD(TAG, "<- %s %s", req.method, req.path);
+  // Detailed logs: every request but the periodic keep-alives, so a log
+  // shows what the sender asked for when a session goes quiet.
+  if (log_detail_enabled() && strcasecmp(req.method, "GET_PARAMETER") != 0 &&
+      !(strcasecmp(req.method, "POST") == 0 &&
+        strstr(req.path, "/feedback") != NULL)) {
+    ESP_LOGI(TAG, "<- %s %s (CSeq %d, %u bytes)", req.method, req.path,
+             req.cseq, (unsigned)req.body_len);
+  } else {
+    ESP_LOGD(TAG, "<- %s %s", req.method, req.path);
+  }
 
   // Extract DACP headers if present (AirPlay 1 only — modern iOS AirPlay 2
   // does not send these; it uses MRP for remote control instead).
@@ -2279,7 +2290,7 @@ static void handle_setpeers(int socket, rtsp_conn_t *conn,
   // re-locks. Resetting mid-stream orphans the pre-buffer (up to ~23 s of
   // audio) with no valid anchor, causing consecutive-early detection to
   // invalidate the anchor and break playback.
-  ESP_LOGI(TAG, "SETPEERS: PTP peers changed, clock will re-lock");
+  LOG_DETAIL(TAG, "SETPEERS: PTP peers changed, clock will re-lock");
 
   rtsp_send_ok(socket, conn, req->cseq);
 }

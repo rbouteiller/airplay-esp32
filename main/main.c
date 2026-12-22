@@ -17,6 +17,7 @@
 #include "playback_events.h"
 #include "ptp_clock.h"
 #include "rtsp_server.h"
+#include "log_detail.h"
 #include "settings.h"
 #include "web_server.h"
 #include "log_stream.h"
@@ -375,6 +376,7 @@ void app_main(void) {
   }
   ESP_ERROR_CHECK(ret);
   ESP_ERROR_CHECK(settings_init());
+  log_detail_init();
   // Which board this is and how it is wired: everything below that touches
   // a pin asks it.
   board_config_init();

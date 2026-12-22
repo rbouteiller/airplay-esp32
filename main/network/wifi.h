@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <stdint.h>
+
 #include "esp_err.h"
 #include "esp_wifi_types.h"
 #include <stdbool.h>
@@ -58,3 +60,12 @@ void wifi_stop(void);
  * Takes effect on the next DHCP transaction.
  */
 void wifi_set_hostname(const char *device_name);
+
+/**
+ * Maximum transmit power, in 0.25 dBm steps (8..80, 2..20 dBm).  Applied at
+ * once and saved; CONFIG_WIFI_TX_POWER_DBM until one is saved.  The radio
+ * rounds to the levels it supports, so the getter may read back a little
+ * lower than what was set.
+ */
+esp_err_t wifi_set_tx_power(uint8_t quarter_dbm);
+uint8_t wifi_get_tx_power(void);
