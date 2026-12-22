@@ -5,7 +5,7 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 | File | Version | Target | Size | SHA-256 |
 |---|---|---|---|---|
 | `airplay2-receiver-0.3.2-Astra-esp32c5.bin` | `0.3.2-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,608 B | `DE636EF899B06531C288D5F5CAB661D436482A3E7D27DAFDBD88E497489E8DB0` |
-| `airplay2-receiver-0.3.2-Astra-full16m.bin` | `0.3.2-Astra` (2026-12-22, **full image, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 8,388,608 B | `730E6E8A88B273A8788C947C02D82CACA4D2EF99B3B43993D2FC00982F21515E` |
+| `airplay2-receiver-0.3.2-Astra-factory16m.bin` | `0.3.2-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `635D78672D0BA2C7D446B90D04703AFC62DB2D4C2AC4F8C3106A0EABAFEAFBCB` |
 | `airplay2-receiver-0.3.1-Astra-esp32c5.bin` | `0.3.1-Astra` (2026-12-22, fixed-point VU, die temperature) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,560 B | `A074E041CA5E62E6445BB2CA2AF5582BFAB32D5F2A8E8E7781366B99814E0856` |
 | `airplay2-receiver-0.3.0-Astra-esp32c5.bin` | `0.3.0-Astra` (2026-12-22, VU meter) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,775,888 B | `6FC2848323F8ACA026ADC6E9494B1F1803BA04CD109B1A1F96AC0800CF2932B8` |
 
@@ -29,14 +29,21 @@ esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
 
 On a blank or foreign chip that is not enough: the web pages live in the
 `storage` partition, not in the app image, so a chip flashed with the app alone
-serves whatever pages it already had (or none). The `-full16m` image is the
+serves whatever pages it already had (or none). The `-factory16m` image is the
 bootloader, partition table, OTA data, app and the SPIFFS image with those pages
-merged, and goes at 0x0:
+merged, padded to the whole 16 MB of flash, and goes at 0x0:
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x0 airplay2-receiver-0.3.2-Astra-full16m.bin
+    write-flash 0x0 airplay2-receiver-0.3.2-Astra-factory16m.bin
 ```
+
+Its NVS region (0x9000-0x18FFF) is left as erased flash on purpose. That region
+is the only place in a working chip that ever holds a WiFi SSID and its
+password, which is why a flash dump of a configured speaker cannot be published.
+From this image a speaker comes up in its own setup access point and joins a
+network when someone types the credentials into the web UI; nothing about your
+network is in the file, so the same bytes work for anybody.
 
 Full chip erase + partitions: use `build/bootloader/bootloader.bin` at `0x2000`,
 `build/partition_table/partition-table.bin` at `0x8000`,
