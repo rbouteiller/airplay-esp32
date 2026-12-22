@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.22.1)
 #
 # A local/board build can pin the whole string instead, which also skips the
 # git tagging below:
-#   idf.py -DFIRMWARE_VER=0.3.0-Octopus build
+#   idf.py -DFIRMWARE_VER=0.3.0-Astra build
 set(FIRMWARE_VER "" CACHE STRING
     "Pin the firmware version verbatim (skips version.txt and the git suffix)")
 

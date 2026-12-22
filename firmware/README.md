@@ -4,7 +4,7 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 
 | File | Version | Target | Size | SHA-256 |
 |---|---|---|---|---|
-| `airplay2-receiver-0.3.0-Octopus-esp32c5.bin` | `0.3.0-Octopus` (2026-12-22, VU meter) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,775,888 B | `36A5D39F7BF46DBCFE8BAB5AAC1B2B90794DC7427E9E8600BB1006BD85816A9D` |
+| `airplay2-receiver-0.3.0-Astra-esp32c5.bin` | `0.3.0-Astra` (2026-12-22, VU meter) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,775,888 B | `6FC2848323F8ACA026ADC6E9494B1F1803BA04CD109B1A1F96AC0800CF2932B8` |
 
 Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfig.defaults.c5wroom16`.
 
@@ -13,7 +13,7 @@ Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfi
 Over the air, from the running device (the WebUI does the same thing):
 
 ```sh
-curl -X POST --data-binary @airplay2-receiver-0.3.0-Octopus-esp32c5.bin \
+curl -X POST --data-binary @airplay2-receiver-0.3.0-Astra-esp32c5.bin \
      http://<device-ip>/api/ota/update
 ```
 
@@ -21,7 +21,7 @@ Over USB (replaces the app partition only, keeps NVS settings):
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x20000 airplay2-receiver-0.3.0-Octopus-esp32c5.bin
+    write-flash 0x20000 airplay2-receiver-0.3.0-Astra-esp32c5.bin
 ```
 
 Full chip erase + partitions: use `build/bootloader/bootloader.bin` at `0x2000`,
