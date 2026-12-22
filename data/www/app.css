@@ -13,6 +13,14 @@ body{font-family:-apple-system,system-ui,sans-serif;background:linear-gradient(1
 .cols{columns:3 380px;column-gap:16px}
 .cols>.card{break-inside:avoid;margin-bottom:16px}
 .cols>.card.wide{column-span:all}
+/* The speaker page pairs one form with one monitor beside it: the form keeps
+   its natural width, the monitor takes everything left over, and the two fill
+   the row exactly. Anything narrower than this stacks, as on a phone. */
+.pair{display:grid;grid-template-columns:minmax(320px,380px) minmax(0,1fr);gap:16px;align-items:start}
+.pair>.wide{grid-column:1/-1}
+@media (max-width:899px){
+  .pair{grid-template-columns:minmax(0,1fr)}
+}
 /* Old links such as /config#audio land on a card. */
 .card[id]{scroll-margin-top:16px}
 .card h2{font-size:16px;font-weight:600;margin-bottom:16px;color:#e94560}
@@ -22,8 +30,15 @@ body{font-family:-apple-system,system-ui,sans-serif;background:linear-gradient(1
 .form-group:last-child{margin-bottom:0}
 .form-group>label{display:block;font-size:12px;color:#888;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.5px}
 .row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-input[type=text],input[type=password],select{width:100%;padding:11px 12px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#fff;font-size:14px}
-.row select,.row input[type=text]{flex:1;width:auto;min-width:160px}
+input[type=text],input[type=password],input[type=number],select{width:100%;padding:11px 12px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#fff;font-size:14px}
+.row select,.row input[type=text],.row input[type=number]{flex:1;width:auto;min-width:160px}
+input[type=number]{-moz-appearance:textfield}
+input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+/* Small inline tag: the live codec, the AirPlay path, the link speed. */
+.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;line-height:1.4;
+  white-space:nowrap;color:#999;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.04);
+  font-variant-numeric:tabular-nums}
+.badge.on{color:#ff7a8f;border-color:rgba(233,69,96,0.55);background:rgba(233,69,96,0.14)}
 select option{background:#16213e}
 select:disabled,input:disabled{opacity:0.5;cursor:not-allowed}
 input:focus,select:focus{outline:none;border-color:#e94560}
@@ -77,3 +92,30 @@ input:focus,select:focus{outline:none;border-color:#e94560}
   body{padding:12px}
   .card{padding:16px}
 }
+
+/* Load card: a minute of once-a-second samples drawn as one polyline per
+   series against a labelled grid, the way a performance monitor looks. Nothing
+   here is a chart library: sixty points and a stretchable viewBox is all it
+   needs, and the labels are plain HTML beside the plot so they stay the size
+   the browser renders text at. */
+.mon{display:flex;gap:8px;background:rgba(0,0,0,0.25);border-radius:8px;padding:10px 10px 4px;margin-bottom:10px}
+.mon-y{display:flex;flex-direction:column;justify-content:space-between;font-size:10px;color:#777;
+  text-align:right;min-width:36px;font-variant-numeric:tabular-nums}
+.mon-body{flex:1;min-width:0}
+.mon svg{display:block;width:100%;height:150px}
+.mon line.g{stroke:rgba(255,255,255,0.07);stroke-width:1;vector-effect:non-scaling-stroke}
+.mon line.g.major{stroke:rgba(255,255,255,0.18)}
+.mon line.low{stroke:rgba(233,69,96,0.5);stroke-width:1;stroke-dasharray:4 4;vector-effect:non-scaling-stroke}
+.mon polyline{fill:none;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;
+  vector-effect:non-scaling-stroke}
+.mon polyline.cpu{stroke:#e94560}
+.mon polyline.pool{stroke:#4cc9f0}
+.mon polyline.ram{stroke:#f2c14e}
+.mon-x{display:flex;justify-content:space-between;font-size:10px;color:#777;margin-top:2px;
+  font-variant-numeric:tabular-nums}
+.legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:11px;color:#999;margin-bottom:12px}
+.legend i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.legend i.cpu{background:#e94560}
+.legend i.pool{background:#4cc9f0}
+.legend i.ram{background:#f2c14e}
+.legend i.low{background:repeating-linear-gradient(90deg,rgba(233,69,96,0.8) 0 3px,transparent 3px 6px)}

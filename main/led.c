@@ -330,11 +330,19 @@ static void error_led_set(bool on) {
 static led_strip_handle_t s_rgb_strip = NULL;
 static led_mode_t s_rgb_mode = LED_OFF;
 
+static void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b);
+static void rgb_led_clear(void);
+
+static void rgb_sweep_task(void *arg);
+
 static void rgb_led_init(void) {
   led_strip_config_t strip_cfg = {
       .strip_gpio_num = CONFIG_LED_RGB_GPIO,
       .max_leds = 1,
       .led_model = LED_MODEL_WS2812,
+      // This board's LED die order is R-G-B, not the usual WS2812 G-R-B.
+      // Verified by a boot-time sweep: asking for red lit green with GRB.
+      .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_RGB,
       .flags.invert_out = false,
   };
   led_strip_rmt_config_t rmt_cfg = {
@@ -351,6 +359,7 @@ static void rgb_led_init(void) {
 
   led_strip_clear(s_rgb_strip);
   ESP_LOGI(TAG, "RGB LED initialized on GPIO %d", CONFIG_LED_RGB_GPIO);
+  xTaskCreate(rgb_sweep_task, "rgb_sweep", 3072, NULL, 3, NULL);
 }
 
 static void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b) {
@@ -393,35 +402,21 @@ static void rgb_led_set_vu(float norm, float bass_ratio) {
     return;
   }
 
-  if (norm <= 0.0f || s_brightness == 0) {
+  (void)bass_ratio;
+
+  if (s_brightness == 0) {
     rgb_led_clear();
     return;
   }
 
+  // The gamma curve is applied once in audio_feed() so both outputs share it.
   uint8_t val = (uint8_t)(norm * (float)s_brightness);
-  if (val < 1) {
-    val = 1;
+  if (val < 8) {
+    val = 8; // keep a faint amber glow during silent passages
   }
 
-  // Map to HSV hue: 170 (blue, quiet) -> 85 (green, medium) -> 0 (red, loud)
-  uint16_t hue = (uint16_t)(170.0f * (1.0f - norm));
-
-  // Shift towards purple/magenta when bassy
-  if (bass_ratio > 0.3f) {
-    hue = (uint16_t)(hue + (uint16_t)(bass_ratio * 60.0f));
-    if (hue > 255) {
-      hue = 255;
-    }
-  }
-
-  // High saturation, reduce slightly at very high energy for warm white
-  uint8_t sat = 255;
-  if (norm > 0.85f) {
-    sat = (uint8_t)(255 - (uint8_t)((norm - 0.85f) / 0.15f * 80.0f));
-  }
-
-  led_strip_set_pixel_hsv(s_rgb_strip, 0, hue, sat, val);
-  led_strip_refresh(s_rgb_strip);
+  // Amber (255, 90, 0) scaled by val.
+  rgb_led_set_color(val, (uint8_t)((uint16_t)val * 90 / 255), 0);
 }
 
 #else
@@ -446,6 +441,12 @@ static void rgb_led_set_vu(float norm, float bass_ratio) {
 // ============================================================================
 // RTSP Event Handler
 // ============================================================================
+
+// Pause indicator colour (0x00RRGGBB). Dim green: the dimmest clearly visible
+// level after brightness scaling, distinct from standby red and playing amber.
+#ifndef LED_RGB_PAUSED_RGB_COLOR
+#define LED_RGB_PAUSED_RGB_COLOR 0x003300
+#endif
 
 typedef enum {
   STATE_STANDBY,
@@ -473,13 +474,12 @@ static void render_state(led_state_t state) {
     status_led_set_mode(get_status_mode_paused());
     rgb_led_set_mode(get_rgb_mode_paused());
     if (get_rgb_mode_paused() == LED_STEADY) {
-#ifdef CONFIG_LED_RGB_COLOR_PAUSED
-      uint32_t c = CONFIG_LED_RGB_COLOR_PAUSED;
+      // Dim green pause indicator. Overrides CONFIG_LED_RGB_COLOR_PAUSED (the
+      // upstream default 0x000033 is a dark blue that reads as "no reaction");
+      // G=0x33 scaled by brightness 60 lands at ~12, the dimmest visible level.
+      uint32_t c = LED_RGB_PAUSED_RGB_COLOR;
       rgb_led_set_color(scale_bright((c >> 16) & 0xFF),
                         scale_bright((c >> 8) & 0xFF), scale_bright(c & 0xFF));
-#else
-      rgb_led_set_color(0, 0, scale_bright(0x33));
-#endif
     }
     error_led_set(false);
     break;
@@ -521,6 +521,24 @@ static void apply_state(led_state_t state) {
   render_state(state);
 }
 
+// Boot-time channel probe: RED, GREEN, BLUE, WHITE, 2 s each. Runs after the
+// initial standby render and restores it on exit (previously it cleared the
+// LED and nothing redrew it, leaving the board dark until the first event).
+static void rgb_sweep_task(void *arg) {
+  (void)arg;
+  static const uint8_t cols[4][3] = {
+      {80, 0, 0}, {0, 80, 0}, {0, 0, 80}, {80, 80, 80}};
+  static const char *names[4] = {"RED", "GREEN", "BLUE", "WHITE"};
+  for (int i = 0; i < 4; i++) {
+    rgb_led_set_color(cols[i][0], cols[i][1], cols[i][2]);
+    ESP_LOGW(TAG, "SWEEP step %d: ask %s", i + 1, names[i]);
+    vTaskDelay(pdMS_TO_TICKS(2000));
+  }
+  ESP_LOGW(TAG, "SWEEP done, restoring state %d", s_current_state);
+  render_state(s_current_state);
+  vTaskDelete(NULL);
+}
+
 static void on_playback_event(playback_source_t source, playback_event_t event,
                               const playback_event_data_t *data,
                               void *user_data) {
@@ -550,6 +568,25 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
 
 #define SILENCE_THRESH     200
 #define UPDATE_INTERVAL_US (1000000 / 30) // ~30 Hz
+
+// VU shaping.  This used to be a hard-coded 200 / 16000 RMS window with a fixed
+// ^0.25 curve; both are now tunable so the meter can be matched to the material
+// and to the listening level without a reflash.
+static int s_vu_floor_db10 = -443; // 200/32768  = -44.3 dBFS
+static int s_vu_ceil_db10 = -62;   // 16000/32768 = -6.2 dBFS
+static int s_vu_gamma_x100 = 25;   // 0.25
+static float s_vu_floor_rms = 200.0f;
+static float s_vu_span_rms = 15800.0f;
+
+// tenths of dBFS -> RMS on the int16 scale, plus the derived span
+static void vu_recompute(void) {
+  s_vu_floor_rms = 32768.0f * powf(10.0f, (float)s_vu_floor_db10 / 200.0f);
+  const float ceil_rms = 32768.0f * powf(10.0f, (float)s_vu_ceil_db10 / 200.0f);
+  s_vu_span_rms = ceil_rms - s_vu_floor_rms;
+  if (s_vu_span_rms < 1.0f) {
+    s_vu_span_rms = 1.0f;
+  }
+}
 
 static int64_t s_last_update_us = 0;
 
@@ -602,10 +639,15 @@ static void audio_feed(const int16_t *pcm16, const int32_t *pcm32,
   }
 
   float norm = 0.0f;
-  if (rms >= SILENCE_THRESH) {
-    norm = (rms - SILENCE_THRESH) / (16000.0f - SILENCE_THRESH);
+  if (rms >= s_vu_floor_rms) {
+    norm = (rms - s_vu_floor_rms) / s_vu_span_rms;
     if (norm > 1.0f) {
       norm = 1.0f;
+    }
+    // The curve used to be baked into each renderer as sqrt(sqrt()); applying
+    // it once here keeps the status LED and the RGB strip on the same shaping.
+    if (s_vu_gamma_x100 != 100) {
+      norm = powf(norm, (float)s_vu_gamma_x100 / 100.0f);
     }
   }
 
@@ -637,6 +679,14 @@ void led_init(void) {
     s_brightness = saved;
   }
 
+  if (settings_get_led_vu(&s_vu_floor_db10, &s_vu_ceil_db10, &s_vu_gamma_x100) ==
+      ESP_OK) {
+    vu_recompute();
+  }
+  ESP_LOGI(TAG, "  VU shaping: floor %d.%ddBFS, ceiling %d.%ddBFS, gamma %.2f",
+           s_vu_floor_db10 / 10, abs(s_vu_floor_db10 % 10), s_vu_ceil_db10 / 10,
+           abs(s_vu_ceil_db10 % 10), (double)s_vu_gamma_x100 / 100.0);
+
   status_led_init();
   error_led_init();
   rgb_led_init();
@@ -648,6 +698,27 @@ void led_init(void) {
   apply_state(STATE_STANDBY);
 
   ESP_LOGI(TAG, "LED subsystem initialized");
+}
+
+esp_err_t led_set_vu_params(int floor_db10, int ceil_db10, int gamma_x100) {
+  esp_err_t err = settings_set_led_vu(floor_db10, ceil_db10, gamma_x100);
+  if (err != ESP_OK) {
+    return err;
+  }
+  s_vu_floor_db10 = floor_db10;
+  s_vu_ceil_db10 = ceil_db10;
+  s_vu_gamma_x100 = gamma_x100;
+  vu_recompute();
+  ESP_LOGI(TAG, "VU shaping: floor %d.%ddBFS, ceiling %d.%ddBFS, gamma %.2f",
+           floor_db10 / 10, abs(floor_db10 % 10), ceil_db10 / 10,
+           abs(ceil_db10 % 10), (double)gamma_x100 / 100.0);
+  return ESP_OK;
+}
+
+void led_get_vu_params(int *floor_db10, int *ceil_db10, int *gamma_x100) {
+  if (floor_db10) *floor_db10 = s_vu_floor_db10;
+  if (ceil_db10) *ceil_db10 = s_vu_ceil_db10;
+  if (gamma_x100) *gamma_x100 = s_vu_gamma_x100;
 }
 
 void led_set_error(bool error) {

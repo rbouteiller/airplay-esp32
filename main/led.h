@@ -48,3 +48,13 @@ esp_err_t led_set_brightness(uint8_t brightness);
  * Get current LED brightness (0–255).
  */
 uint8_t led_get_brightness(void);
+
+/**
+ * Set the VU meter shaping.  @p floor_db10 and @p ceil_db10 are the RMS levels
+ * (tenths of dBFS) that map to just-visible and full-scale, @p gamma_x100 is the
+ * curve strength (25 = ^0.25, 100 = linear).  Persists to NVS.
+ */
+esp_err_t led_set_vu_params(int floor_db10, int ceil_db10, int gamma_x100);
+
+/** Read back the active VU shaping. */
+void led_get_vu_params(int *floor_db10, int *ceil_db10, int *gamma_x100);

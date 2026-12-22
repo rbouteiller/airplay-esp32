@@ -7,7 +7,7 @@
 <script src='/shell.js'></script>
 <main class='page'>
 <h1>Speaker</h1>
-<div class='cols'>
+<div class='pair'>
 <div class='card wide' id='setup-card' hidden><h2>Set up the network</h2>
 <p class='hint' style='margin:0 0 14px'>This speaker is not on a network yet. Join it to your Wi-Fi to play to it.</p>
 <a class='btn btn-primary' href='/network'>Set up Wi-Fi</a></div>
@@ -16,6 +16,20 @@
 <div class='row'><input type='text' id='dev-name' maxlength='64' placeholder='My Speaker'>
 <button class='btn btn-primary' id='name-btn' onclick='saveName()'>Save</button></div>
 <p class='hint'>What AirPlay, Bluetooth and Sendspin show. It changes on the network after a restart.</p></div>
+<div class='form-group'><label for='ap-model'>Picker icon</label>
+<div class='row'><select id='ap-model' onchange='onModelPick()'>
+<option value=''>Default (AirPort Express in v1, HomePod mini in v2)</option>
+<option value='AudioAccessory5,1'>HomePod mini</option>
+<option value='AudioAccessory1,1'>HomePod</option>
+<option value='AudioAccessory6,1'>HomePod (2nd gen)</option>
+<option value='AirPort4,107'>AirPort Express (1st gen)</option>
+<option value='AirPort10,115'>AirPort Express (2nd gen)</option>
+<option value='AppleTV3,2'>Apple TV</option>
+<option value='AppleTV6,2'>Apple TV 4K</option>
+<option value='__custom'>Custom…</option>
+</select></div>
+<input type='text' id='ap-model-custom' maxlength='32' placeholder='e.g. AudioAccessory5,1' hidden>
+<p class='hint'>The model string the sender looks up to choose the artwork in its AirPlay list. Apple TV values make iOS treat this as a video receiver. Applies immediately, no restart.</p></div>
 <div class='form-group'><label for='airplay-mode'>AirPlay</label>
 <div class='row'><select id='airplay-mode' onchange='saveAirplayMode()'>
 <option value='0'>Multi-room (v2)</option>
@@ -42,247 +56,61 @@
 <div id='ss-msg' class='msg'></div></div>
 </div>
 </div>
-<div class='card' id='audio'><h2>Audio</h2>
-<div class='form-group' id='chan-group'><label for='chan-mode' id='chan-label'>Output channel</label>
-<div class='row'><select id='chan-mode' onchange='saveChannel()'>
-<option value='0'>Stereo</option>
-<option value='1'>Left only</option>
-<option value='2'>Right only</option>
-<option value='3'>Mono (L+R)</option>
-</select></div>
-<p class='hint' id='chan-hint'>Which channel this speaker plays. Two speakers can make a stereo pair, one playing left and one right.</p></div>
-<p class='hint' id='chan-fixed' hidden>The amplifier wiring fixes which channel each output plays; the Equaliser routes them.</p>
-<div class='form-group' id='amp-box' hidden>
-<div class='form-group' id='pbtl-group' hidden><label for='pbtl-mode' id='pbtl-label'>Amplifier wiring</label>
-<div class='row'><select id='pbtl-mode' onchange='saveWiring("pbtl")'>
-<option value='0'>Stereo (BTL)</option>
-<option value='1'>Bridged mono (PBTL)</option>
-</select></div>
-<p class='hint' id='pbtl-hint' hidden>Fixed by this board's configuration.</p></div>
-<div class='form-group' id='dual-group' hidden><label for='dual-mode'>Second amplifier wiring</label>
-<div class='row'><select id='dual-mode' onchange='saveWiring("dual")'>
-<option value='1'>Bridged mono (PBTL)</option>
-<option value='0'>Stereo (BTL)</option>
-</select></div></div>
-<p class='hint' id='wiring-hint'>Must match how the speakers are wired. A change asks before it is saved and takes effect after a restart; rewire with the power off.</p>
-</div>
-<div class='form-group' id='pd-group' hidden><label for='pd-volts'>USB-C supply</label>
-<div class='row'><select id='pd-volts' onchange='saveVolts()'></select></div>
-<p class='hint'>Lower it if the speaker cannot take the power: about 3, 9, 15, 22 or 39&nbsp;W into 4&nbsp;&Omega; at 5 to 20&nbsp;V.</p></div>
-<div class='form-group' id='gain-group' hidden><label for='gain-db'>Digital gain</label>
-<div class='row'><select id='gain-db' onchange='saveGain()'></select></div>
-<p class='hint' id='gain-hint'></p></div>
-<div class='form-group' id='again-group' hidden><label for='again-db'>Analog gain</label>
-<div class='row'><select id='again-db' onchange='saveAnalog()'></select></div>
-<p class='hint' id='again-hint'></p></div>
-<div class='actions' id='eq-links'></div>
-</div>
-<div class='card'><h2>Firmware</h2>
+<div class='card' id='load'><h2>Load</h2>
 <div class='kv' style='margin-bottom:14px'>
-<div class='full'><label>Running</label><span id='i-fw'>-</span></div>
+<div><label>CPU</label><span id='u-cpu'>-</span></div>
+<div><label>Internal RAM</label><span id='u-ram'>-</span></div>
+<div><label>PSRAM</label><span id='u-psram'>-</span></div>
+<div><label>Playout pool</label><span id='u-pipe'>-</span></div>
+<div><label>Worst idle gap</label><span id='u-stall'>-</span></div>
 </div>
-<div class='file-row'><input type='file' id='fw-file' accept='.bin' hidden>
-<button class='btn btn-secondary' onclick='$("fw-file").click()'>Choose file</button>
-<span class='file-name' id='fw-name'>No file selected</span></div>
-<div class='actions'><button class='btn btn-primary' id='ota-btn' onclick='startOTA()' disabled>Install and restart</button></div>
-<div class='progress' id='ota-bar' hidden><div></div></div>
-<div id='ota-msg' class='msg'></div>
-<p class='hint'>The app image (<code>.bin</code>) only. The web pages live in a separate partition that this does not update.</p>
+<div class='mon'>
+<div class='mon-y'><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0</span></div>
+<div class='mon-body'>
+<svg viewBox='0 0 600 150' preserveAspectRatio='none' aria-hidden='true'>
+<line class='g' x1='0' y1='37.5' x2='600' y2='37.5'></line>
+<line class='g' x1='0' y1='75' x2='600' y2='75'></line>
+<line class='g' x1='0' y1='112.5' x2='600' y2='112.5'></line>
+<line class='g' x1='150' y1='0' x2='150' y2='150'></line>
+<line class='g' x1='300' y1='0' x2='300' y2='150'></line>
+<line class='g' x1='450' y1='0' x2='450' y2='150'></line>
+<line class='g major' x1='0' y1='149' x2='600' y2='149'></line>
+<polyline class='pool' id='u-pool-line' points=''></polyline>
+<polyline class='cpu' id='u-line' points=''></polyline>
+</svg>
+<div class='mon-x'><span>-60 s</span><span>-45 s</span><span>-30 s</span><span>-15 s</span><span>now</span></div>
 </div>
-<div class='card'><h2>Device</h2>
-<div class='kv'>
-<div><label>Uptime</label><span id='i-up'>-</span></div>
-<div><label>Free memory</label><span id='i-heap'>-</span></div>
-<div><label>Last reset</label><span id='i-reset'>-</span></div>
-<div id='i-supply-row' hidden><label>Supply</label><span id='i-supply'>-</span></div>
 </div>
-<div class='actions'><button class='btn btn-danger' onclick='Shell.restart()'>Restart</button></div>
+<div class='legend'>
+<span><i class='cpu'></i>CPU</span>
+<span><i class='pool'></i>Playout pool</span>
+<span>both in per cent of their maximum</span>
 </div>
-<div class='card'><h2>LED</h2>
-<div class='form-group'><label for='led'>Brightness</label>
-<div class='slider-row'><input type='range' id='led' min='0' max='255' value='128'><span id='led-pct'>50%</span></div></div>
+<div class='mon'>
+<div class='mon-y'><span id='u-ram-hi'>-</span><span id='u-ram-mid'>-</span><span>0</span></div>
+<div class='mon-body'>
+<svg viewBox='0 0 600 150' preserveAspectRatio='none' aria-hidden='true'>
+<line class='g' x1='0' y1='75' x2='600' y2='75'></line>
+<line class='g' x1='150' y1='0' x2='150' y2='150'></line>
+<line class='g' x1='300' y1='0' x2='300' y2='150'></line>
+<line class='g' x1='450' y1='0' x2='450' y2='150'></line>
+<line class='g major' x1='0' y1='149' x2='600' y2='149'></line>
+<line class='low' id='u-ram-low' x1='0' y1='149' x2='600' y2='149'></line>
+<polyline class='ram' id='u-ram-line' points=''></polyline>
+</svg>
+<div class='mon-x'><span>-60 s</span><span>-45 s</span><span>-30 s</span><span>-15 s</span><span>now</span></div>
 </div>
-</div></main>
+</div>
+<div class='legend'>
+<span><i class='ram'></i>Internal RAM free, auto-scaled to the top label</span>
+<span><i class='low'></i>low-water mark since boot</span>
+</div>
+<p class='hint'>CPU is the share of the core that was not idle, sampled once a second; the pool line is how full the decoded-audio pool is, which is what a dropout actually runs out of. Internal RAM's low-water mark, not its current figure, is the other thing a dropout is made of. The idle gap is the longest stretch of that second in which the idle task never got a single pass — evenly spread work keeps it small, one continuous block does not, so it separates “the core was busy” from “the core was taken away”. The same numbers go to the serial log once a second under the <code>util</code> tag, and can be switched off in <a href='/settings'>Settings</a>.</p>
+</div>
+</div>
+</main>
 <script>
 var $=function(id){return document.getElementById(id);};
-function msg(id,txt,type){var e=$(id);e.className='msg '+type;e.textContent=txt;}
-
-/* ---- audio ---- */
-var chanLocked=false,dualDevices=1;
-var wiring={pbtl:false,dual:true};
-var WARN={
-  pbtl:{1:'Bridge the primary amplifier?\n\nIt is reconfigured as PBTL mono: its OUT_A and OUT_B terminals must be bridged together and wired to a single driver.\n\nPower off and rewire.',
-        0:'Unbridge the primary amplifier?\n\nIt runs as a stereo BTL pair, driving two separate speakers.\n\nIf OUT_A and OUT_B are still bridged for PBTL you MUST un-bridge them first — leaving them shorted drives the two outputs against each other and can damage the amplifier and its output filters.'},
-  dual:{1:'Bridge the second amplifier?\n\nIt is reconfigured as PBTL mono: its OUT_A and OUT_B terminals must be bridged together and wired to a single driver.\n\nPower off and rewire.',
-        0:'Unbridge the second amplifier?\n\nIt runs as a stereo BTL pair, driving two separate speakers.\n\nIf OUT_A and OUT_B are still bridged for PBTL you MUST un-bridge them first — leaving them shorted drives the two outputs against each other and can damage the amplifier and its output filters.'}
-};
-
-/* With two amps the DAC configuration fixes the routing, so per-output
-   channel selection has no meaning. */
-function applyChan(){
-  var fixed=chanLocked||dualDevices>1;
-  $('chan-group').hidden=fixed;
-  $('chan-fixed').hidden=!fixed;
-}
-async function loadChannel(){
-  try{var d=await Shell.get('/api/audio/channel');
-    $('chan-mode').value=String(d.mode);chanLocked=!!d.locked;
-    /* When the DSP crosses the two outputs over into one speaker there is
-       no stereo to pass through, so the choice is which input feeds it. */
-    if(d.dsp){var o=$('chan-mode').options;
-      $('chan-label').textContent='Input channel';
-      o[0].text='Both (L+R)/2';o[3].text='Both (L+R)/2';
-      $('chan-hint').textContent='Which input channel feeds the speaker.';}}
-  catch(e){console.warn('Could not load the channel mode',e);}
-  applyChan();
-}
-async function saveChannel(){
-  var sel=$('chan-mode');
-  try{var d=await Shell.post('/api/audio/channel',{mode:Number(sel.value)});
-    if(!d.success)throw new Error(d.error);
-    /* The firmware may keep stereo whatever was asked for. */
-    if(typeof d.mode==='number')sel.value=String(d.mode);
-    chanLocked=!!d.locked;applyChan();
-    Shell.tick(sel,true);}
-  catch(e){Shell.tick(sel,false,e.message);}
-}
-
-/* The supply and the two gains. The supply and the analog gain are the
-   board's to choose until set by hand; the analog gain matches the supply.
-   The digital gain caps full volume. */
-function showGain(g){
-  var h='',v;
-  for(v=0;v>=g.min_db;v-=0.5)
-    h+="<option value='"+v+"'>"+Shell.db(v)+'</option>';
-  $('gain-db').innerHTML=h;
-  $('gain-db').value=String(g.db);
-  $('gain-hint').textContent='The level full volume reaches. The EQ page'+
-    ' shows the room its boosts leave.';
-  $('gain-group').hidden=false;
-  showAnalog(g);
-}
-function showAnalog(g){
-  var rec={},h='',v,auto=g.analog_auto,known=g.clean_db!==undefined,hint;
-  (g.recommended||[]).forEach(function(r){rec[r.db]=r.volts;});
-  h+="<option value='auto'>Automatic"+(auto?' ('+Shell.db(g.analog_db)+')':'')+
-     '</option>';
-  for(v=0;v>=g.analog_min_db;v-=0.5)
-    h+="<option value='"+v+"'>"+Shell.db(v)+
-       (rec[v]?' (clean on '+rec[v]+' V)':'')+'</option>';
-  $('again-db').innerHTML=h;
-  $('again-db').value=auto?'auto':String(g.analog_db);
-  if(auto&&known){
-    hint='Automatic: matches the '+g.supply_mv/1000+' V supply.';
-    if(g.clean_db<g.analog_min_db)hint+=' That is below what the amplifier'+
-      ' can match, so loud passages clip.';
-  }else if(auto)hint='Automatic: the board cannot read its supply, so it'+
-    ' plays at its default.';
-  else{
-    hint='Set by hand. Automatic matches the supply.';
-    if(known&&g.db+g.analog_db>g.clean_db)hint+=' With the digital gain'+
-      ' above '+Shell.db(g.clean_db)+' in all, loud passages clip on '+
-      g.supply_mv/1000+' V.';
-  }
-  $('again-hint').textContent=hint;
-  $('again-group').hidden=false;
-}
-/* What the board is getting and what the charger offers go in the choices
-   themselves. */
-function showSupply(p){
-  var offered={},h='',now=p.supply_mv>0?p.supply_mv/1000:0,auto;
-  (p.offers||[]).forEach(function(o){offered[o.volts]=o.ma;});
-  /* Firmware from before the automatic choice does not report one. */
-  if(p.auto!==undefined){
-    auto=now?' ('+now+' V'+(p.attached&&!p.pd?', no USB-PD':'')+')':
-         ' (supply unknown)';
-    h+="<option value='auto'>Automatic"+(p.auto?auto:'')+'</option>';
-  }
-  (p.choices||[]).slice().reverse().forEach(function(c){
-    var t=c+' V';
-    if(p.pd)t+=offered[c]?' — '+(offered[c]/1000).toFixed(1)+' A':' (not offered)';
-    /* A charger that cannot give the voltage asked for gives less. */
-    if(!p.auto&&c===p.volts&&now&&now!==c)t+=', getting '+now+' V';
-    h+="<option value='"+c+"'>"+t+'</option>';
-  });
-  $('pd-volts').innerHTML=h;
-  $('pd-volts').value=p.auto?'auto':String(p.volts);
-  $('pd-group').hidden=false;
-}
-async function loadPower(pd){
-  try{showGain(await Shell.get('/api/audio/digital-gain'));}
-  catch(e){console.warn('Could not load the digital gain',e);}
-  if(!pd)return;
-  try{showSupply(await Shell.get('/api/power/usb-pd'));}
-  catch(e){
-    /* A board whose trigger is not answering still reports its choices. */
-    if(e.data&&e.data.choices)showSupply(e.data);
-    else console.warn('Could not load the USB-C supply',e);}
-}
-async function saveGain(){
-  var sel=$('gain-db');
-  try{showGain(await Shell.post('/api/audio/digital-gain',
-                                {db:Number(sel.value)}));
-    Shell.tick(sel,true);}
-  catch(e){Shell.tick(sel,false,e.message);loadPower(false);}
-}
-async function saveAnalog(){
-  var sel=$('again-db'),v=sel.value;
-  try{showGain(await Shell.post('/api/audio/digital-gain',
-                                v==='auto'?{analog_auto:true}:
-                                {analog_db:Number(v)}));
-    Shell.tick(sel,true);}
-  catch(e){Shell.tick(sel,false,e.message);loadPower(false);}
-}
-async function saveVolts(){
-  var sel=$('pd-volts'),v=sel.value;
-  sel.disabled=true;
-  try{showSupply(await Shell.post('/api/power/usb-pd',
-                                  v==='auto'?{auto:true}:{volts:Number(v)}));
-    Shell.tick(sel,true);}
-  catch(e){Shell.tick(sel,false,e.message);}
-  sel.disabled=false;
-  /* An automatic analog gain follows the new supply. */
-  loadPower(false);
-}
-
-async function loadWiring(){
-  try{var p=await Shell.get('/api/audio/pbtl');
-    wiring.pbtl=!!p.pbtl;$('pbtl-mode').value=p.pbtl?'1':'0';
-    $('pbtl-mode').disabled=!!p.forced;$('pbtl-hint').hidden=!p.forced;
-    $('pbtl-group').hidden=false;$('amp-box').hidden=false;}
-  catch(e){console.warn('Could not load the primary amplifier wiring',e);}
-  try{var d=await Shell.get('/api/audio/dual');
-    if(d.success&&d.devices>1){dualDevices=d.devices;wiring.dual=!!d.pbtl;
-      $('dual-mode').value=d.pbtl?'1':'0';
-      $('dual-group').hidden=false;$('amp-box').hidden=false;
-      $('pbtl-label').textContent='Primary amplifier wiring';}}
-  catch(e){console.warn('Could not load the second amplifier wiring',e);}
-  /* Nothing to rewire when the board fixes the only amplifier. */
-  $('wiring-hint').hidden=$('pbtl-mode').disabled&&$('dual-group').hidden;
-  applyChan();
-}
-async function saveWiring(which){
-  var sel=$(which+'-mode'),v=Number(sel.value),pbtl=v===1;
-  var undo=function(){sel.value=wiring[which]?'1':'0';};
-  if(pbtl===wiring[which])return;
-  if(!confirm(WARN[which][v])){undo();return;}
-  try{var d=await Shell.post('/api/audio/'+which,{pbtl:pbtl});
-    if(!d.success)throw new Error(d.error);
-    wiring[which]=pbtl;Shell.tick(sel,true,'Saved; rewire, then restart');
-    Shell.refresh();}
-  catch(e){undo();Shell.tick(sel,false,e.message);}
-}
-
-Shell.info().then(async function(i){
-  await loadChannel();
-  /* Only a TAS58xx build registers the wiring; asking anyway logs a
-     warning on the device for every page load. */
-  if(i.dual_supported)await loadWiring();
-  loadLinks(i);
-  /* Only a TAS58xx build has a digital gain, and only a USB-C board a
-     supply. */
-  if(i.dual_supported)await loadPower(i.usb_pd_supported);
-}).catch(function(){});
 
 /* ---- playback ---- */
 var airplayV1=false,sendspinOn=false;
@@ -296,6 +124,31 @@ async function saveName(){
   catch(e){Shell.tick(b,false,e.message);}
 }
 $('dev-name').addEventListener('keydown',function(e){if(e.key==='Enter')saveName();});
+
+function showModelCustom(show){
+  var e=$('ap-model-custom');
+  e.hidden=!show;
+  if(show)e.focus();
+}
+function onModelPick(){
+  var sel=$('ap-model');
+  if(sel.value==='__custom'){showModelCustom(true);return;}
+  showModelCustom(false);
+  saveModel(sel.value);
+}
+async function saveModel(value){
+  var sel=$('ap-model');
+  var v=(value!==undefined)?value:sel.value;
+  if(v==='__custom'){
+    v=$('ap-model-custom').value.trim();
+    if(!v){showModelCustom(true);Shell.tick(sel,false,'Enter a model');return;}
+  }
+  try{var d=await Shell.post('/api/airplay/model',{model:v});
+    if(!d.success)throw new Error(d.error);
+    Shell.tick(sel,true,'Applied');Shell.refresh();}
+  catch(e){Shell.tick(sel,false,e.message);}
+}
+$('ap-model-custom').addEventListener('keydown',function(e){if(e.key==='Enter')saveModel($('ap-model-custom').value);});
 
 async function saveAirplayMode(){
   var sel=$('airplay-mode'),v1=sel.value==='1';
@@ -341,7 +194,18 @@ async function resetIdentity(){
 }
 
 Shell.info().then(async function(i){
+  $('setup-card').hidden=!!(i.wifi_connected||i.eth_connected);
   $('dev-name').placeholder=i.device_name||'';
+  // Reflect what is actually advertised: presets select directly, anything
+  // else falls back to the custom row so the real string stays visible.
+  fetch('/api/airplay/model',{cache:'no-store'}).then(function(r){return r.json();}).then(function(m){
+    if(!m||!m.model)return;
+    var sel=$('ap-model'),known=false;
+    for(var i=0;i<sel.options.length;i++){
+      if(sel.options[i].value===m.model){sel.value=m.model;known=true;break;}
+    }
+    if(!known){sel.value='__custom';$('ap-model-custom').value=m.model;showModelCustom(true);}
+  }).catch(function(){});
   try{var d=await Shell.get('/api/airplay/mode');
     airplayV1=!!d.v1;$('airplay-mode').value=d.v1?'1':'0';}
   catch(e){console.warn('Could not load the AirPlay mode',e);}
@@ -353,73 +217,71 @@ Shell.info().then(async function(i){
     catch(e){console.warn('Could not load the Sendspin setting',e);}}
 }).catch(function(){});
 
-
-/* ---- device ---- */
-function uptime(s){if(s==null)return '-';var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
-  return (d?d+'d ':'')+(d||h?h+'h ':'')+m+'m';}
-function a(href,text){var e=Shell.el('a','btn btn-secondary',text);e.href=href;return e;}
-
-function showInfo(i){
-  $('setup-card').hidden=!!(i.wifi_connected||i.eth_connected);
-  $('i-fw').textContent=i.firmware_version||'-';
-  $('i-up').textContent=uptime(i.uptime_s);
-  $('i-heap').textContent=Math.round(i.free_heap/1024)+' KB';
-  $('i-reset').textContent=i.reset_reason||'-';
-  /* Only a TAS58xx board that can read its supply reports one. */
-  $('i-supply-row').hidden=!(i.supply_mv>0);
-  if(i.supply_mv>0)$('i-supply').textContent=(i.supply_mv/1000).toFixed(1)+' V';
+/* ---- load ----
+   The card reads /api/status like the strip does, so there is no second poll,
+   and the graph is the device's own minute of samples rather than the six
+   points a five-second poll would have collected. */
+function msg(id,txt,type){var e=$(id);e.className='msg '+type;e.textContent=txt;}
+function pctOf(pm){return Math.round((pm||0)/10)+'%';}
+function size(b){
+  if(b==null)return '-';
+  return b>=1048576?(b/1048576).toFixed(1)+' MB':Math.round(b/1024)+' KB';
 }
-
-function loadLinks(i){
-  var links=$('eq-links');links.textContent='';
-  if(i.eq_supported||i.sub_supported)links.appendChild(a('/bq','Equaliser'));
-  if(i.hf1_supported||i.hf3_supported)links.appendChild(a('/hf','HybridFlow tuning'));
+/* A y-axis top that reads as a number a person would pick: 128, 160, 200. */
+function niceTop(v){
+  if(!(v>0))return 1;
+  var p=Math.pow(10,Math.floor(Math.log10(v))),m=v/p;
+  var s=m<=1?1:m<=2?2:m<=5?5:10;
+  return s*p;
 }
-
-Shell.info().then(showInfo).catch(function(){});
-setInterval(function(){
-  if(document.hidden)return;
-  Shell.get('/api/system/info').then(function(d){showInfo(d.info);}).catch(function(){});
-},30000);
-
-/* ---- system ---- */
-
-$('fw-file').onchange=function(){var f=this.files[0];
-  $('fw-name').textContent=f?f.name+' ('+Math.round(f.size/1024)+' KB)':'No file selected';
-  $('ota-btn').disabled=!f;};
-/* XMLHttpRequest rather than fetch, for the upload progress. */
-function startOTA(){
-  var f=$('fw-file').files[0];if(!f)return;
-  if(!confirm('Install '+f.name+' and restart?\n\nPlayback stops while it installs.'))return;
-  $('ota-btn').disabled=true;
-  var bar=$('ota-bar');bar.hidden=false;
-  msg('ota-msg','Uploading…','info');
-  var x=new XMLHttpRequest();
-  x.open('POST','/api/ota/update');
-  x.setRequestHeader('Content-Type','application/octet-stream');
-  x.upload.onprogress=function(e){
-    if(e.lengthComputable)bar.firstChild.style.width=(100*e.loaded/e.total).toFixed(1)+'%';};
-  x.onload=function(){
-    if(x.status===200){msg('ota-msg','Installed. Restarting…','ok');
-      Shell.waitForRestart('Installed; restarting… the page reloads when the device is back.');}
-    else{msg('ota-msg','Not installed: '+(x.responseText||('HTTP '+x.status)),'err');
-      $('ota-btn').disabled=false;}};
-  /* The device restarts as soon as it has answered, which can cut the
-     connection before the answer arrives. */
-  x.onerror=function(){msg('ota-msg','The connection closed; the device may be restarting.','info');
-    Shell.waitForRestart();};
-  x.send(f);
+/* One polyline for a whole series: x is the sample's place in the minute, y is
+   its share of `full`. Fewer than two points draw nothing rather than a dot at
+   the origin, which would read as a real zero. */
+function poly(arr,full){
+  var n=arr?arr.length:0,pts=[],i,x,y;
+  if(n<2||!(full>0))return '';
+  for(i=0;i<n;i++){
+    x=i*600/(n-1);
+    y=150-Math.max(0,Math.min(full,arr[i]))*150/full;
+    if(y<0)y=0;if(y>150)y=150;
+    pts.push(x.toFixed(1)+','+y.toFixed(1));
+  }
+  return pts.join(' ');
 }
+function drawLoad(u){
+  $('u-cpu').textContent=pctOf(u.cpu)+(u.cpu_peak>u.cpu+50?' · peak '+pctOf(u.cpu_peak):'');
+  $('u-ram').textContent=size(u.ram)+' · low '+size(u.ram_min);
+  $('u-psram').textContent=size(u.psram);
+  /* The denominator is the pool cut for the current codec: 192 slots of 1024
+     samples for AAC, 558 of 352 for the realtime ALAC path.  Same 768 KB pool,
+     so the slot count alone would look like a jump; the suffix says which. */
+  $('u-pipe').textContent=u.pipe_capacity>0?
+    u.pipe+'/'+u.pipe_capacity+' ('+Math.round(100*u.pipe/u.pipe_capacity)+'%)'+
+    (u.pipe_spf?' · '+u.pipe_spf+'spf':''):'-';
+  /* The longest stretch of that second in which the idle task never ran. Small
+     and steady means the load is spread out; one big number means the core was
+     taken away in a single block, which is a different fault. */
+  $('u-stall').textContent=u.stall_ms==null?'-':
+    (u.stall_ms?u.stall_ms+' ms'+(u.stalls>1?' ×'+u.stalls:''):'none');
 
-var led=$('led');
-function ledPct(){$('led-pct').textContent=Math.round(led.value/255*100)+'%';}
-led.oninput=ledPct;
-led.onchange=async function(){
-  try{var d=await Shell.post('/api/led/brightness',{brightness:Number(led.value)});
-    if(!d.success)throw new Error(d.error);Shell.tick($('led-pct'),true);}
-  catch(e){Shell.tick($('led-pct'),false,e.message);}
-};
-Shell.get('/api/led/brightness').then(function(d){
-  if(d.success){led.value=d.brightness;ledPct();}}).catch(function(){});
+  $('u-line').setAttribute('points',poly(u.hist,1000));
+  $('u-pool-line').setAttribute('points',
+    u.pipe_capacity>0||(u.hist_pipe&&u.hist_pipe.length)?poly(u.hist_pipe,1000):'');
+
+  /* The RAM plot is scaled to what the last minute actually used, so a hundred
+     kilobytes of drift is visible instead of a flat line under a 320 KB axis. */
+  var ram=u.hist_ram||[],i,peak=0;
+  for(i=0;i<ram.length;i++)if(ram[i]>peak)peak=ram[i];
+  var low=u.ram_min?Math.round(u.ram_min/1024):0;
+  if(low>peak)peak=low;
+  var top=niceTop(peak*1.2);
+  $('u-ram-hi').textContent=Math.round(top)+' KB';
+  $('u-ram-mid').textContent=Math.round(top/2)+' KB';
+  $('u-ram-line').setAttribute('points',poly(ram,top));
+  var y=150-Math.min(low,top)*150/top;
+  $('u-ram-low').setAttribute('y1',y.toFixed(1));
+  $('u-ram-low').setAttribute('y2',y.toFixed(1));
+}
+Shell.onStatus(function(s){if(s.util)drawLoad(s.util);});
 
 </script></body></html>

@@ -3,9 +3,9 @@
 
 /**
  * @file board.c
- * @brief Seeed XIAO ESP32-C5 board implementation
+ * @brief ESP32-C5-WROOM-1-N16R8 board implementation
  *
- * Minimal implementation for the Seeed Studio XIAO ESP32-C5 with an external
+ * Minimal implementation for the ESP32-C5-WROOM-1-N16R8 with an external
  * I2S DAC. No board-specific initialization required.
  */
 
@@ -13,7 +13,7 @@
 
 #include "esp_log.h"
 
-static const char TAG[] = "XIAO-ESP32C5";
+static const char TAG[] = "ESP32-C5";
 
 static bool s_board_initialized = false;
 

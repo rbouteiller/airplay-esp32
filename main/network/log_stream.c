@@ -21,18 +21,30 @@
 #include "freertos/task.h"
 
 #include <stdarg.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
 /* Ring buffer size — must be power of two for masking. */
 #define LOG_RING_SIZE 8192
 #define LOG_RING_MASK (LOG_RING_SIZE - 1)
+/* Rolling history.  The 8 KB ring above only feeds the live WebSocket and is
+ * drained by the browser, so it cannot answer "what happened just before I
+ * heard that glitch".  This second ring is never consumed: with the 1 Hz
+ * playout line plus occasional driver chatter it holds roughly 10 to 30
+ * minutes, and /api/log/history serves its tail on demand. */
+#define LOG_HISTORY_SIZE (512 * 1024)
 
 #define BROADCAST_TASK_STACK  4096
 #define BROADCAST_INTERVAL_MS 100
 #define MAX_SEND_CHUNK        1024
 
 static char *s_ring;
+/* Rolling history ring; written by the log hook, read only by the HTTP handler.
+ * s_hist_total is monotonic, so the oldest byte still held is
+ * s_hist_total - min(s_hist_total, LOG_HISTORY_SIZE). */
+static char *s_hist;
+static size_t s_hist_total;
 static volatile size_t s_head; /* next write position  */
 static volatile size_t s_tail; /* next read position   */
 static SemaphoreHandle_t s_mutex;
@@ -60,6 +72,13 @@ static void ring_write(const char *data, size_t len) {
   }
 }
 
+static void hist_write(const char *data, size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    s_hist[s_hist_total % LOG_HISTORY_SIZE] = data[i];
+    s_hist_total++;
+  }
+}
+
 static size_t ring_read(char *buf, size_t max) {
   size_t avail = ring_used();
   if (avail > max) {
@@ -80,8 +99,10 @@ static int log_vprintf_hook(const char *fmt, va_list args) {
   /* Always print to UART first. */
   int ret = s_orig_vprintf(fmt, args);
 
-  /* Format into a stack buffer and push to ring. */
-  char buf[256];
+  /* Format into a stack buffer and push to ring.  The stall diagnostics run
+   * well past 256 bytes, and a truncated line has no newline: it then glues
+   * itself onto the following line and the history becomes unreadable. */
+  char buf[512];
   va_list copy;
   va_copy(copy, args);
   int len = vsnprintf(buf, sizeof(buf), fmt, copy);
@@ -89,10 +110,15 @@ static int log_vprintf_hook(const char *fmt, va_list args) {
 
   if (len > 0) {
     if ((size_t)len >= sizeof(buf)) {
-      len = sizeof(buf) - 1;
+      len = sizeof(buf) - 2;
+      buf[len++] = '\n';
+      buf[len] = '\0';
     }
     if (xSemaphoreTake(s_mutex, 0) == pdTRUE) {
       ring_write(buf, (size_t)len);
+      if (s_hist) {
+        hist_write(buf, (size_t)len);
+      }
       xSemaphoreGive(s_mutex);
     }
     /* If the mutex is held we silently drop — better than blocking a log call.
@@ -225,6 +251,92 @@ static void broadcast_task(void *arg) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Rolling history                                                    */
+/* ------------------------------------------------------------------ */
+
+#define LOG_HIST_DEFAULT_TAIL (128 * 1024)
+
+/* Serve the tail of the history ring as text.  The copy is taken under the
+ * same short mutex the log hook uses and then sent with the lock released, so a
+ * 128 KB response never stalls the task that is trying to log. */
+static esp_err_t log_history_handler(httpd_req_t *req) {
+  if (!web_request_trusted(req)) {
+    httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Forbidden");
+    return ESP_FAIL;
+  }
+
+  size_t want = LOG_HIST_DEFAULT_TAIL;
+  char query[64];
+  char val[16];
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+      httpd_query_key_value(query, "tail", val, sizeof(val)) == ESP_OK) {
+    long t = strtol(val, NULL, 10);
+    if (t > 0) {
+      want = (size_t)t;
+    }
+  }
+
+  char *copy = NULL;
+  if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+    const size_t avail =
+        s_hist_total < LOG_HISTORY_SIZE ? s_hist_total : LOG_HISTORY_SIZE;
+    if (want > avail) {
+      want = avail;
+    }
+    if (want > 0 && s_hist) {
+      copy = heap_caps_malloc(want, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if (!copy) {
+        copy = malloc(want);
+      }
+      if (copy) {
+        size_t src = (s_hist_total - want) % LOG_HISTORY_SIZE;
+        for (size_t i = 0; i < want; i++) {
+          copy[i] = s_hist[src];
+          src++;
+          if (src == LOG_HISTORY_SIZE) {
+            src = 0;
+          }
+        }
+      }
+    }
+    xSemaphoreGive(s_mutex);
+  }
+
+  if (!copy && want > 0) {
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No memory");
+    return ESP_FAIL;
+  }
+
+  /* Start on a line boundary so the page never shows a torn first line. */
+  size_t off = 0;
+  if (copy) {
+    while (off < want && copy[off] != '\n') {
+      off++;
+    }
+    if (off < want) {
+      off++;
+    }
+  }
+
+  httpd_resp_set_type(req, "text/plain; charset=utf-8");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+  esp_err_t err = ESP_OK;
+  const size_t chunk = 4096;
+  for (size_t pos = off; pos < want; pos += chunk) {
+    const size_t n = (want - pos) < chunk ? (want - pos) : chunk;
+    err = httpd_resp_send_chunk(req, copy + pos, n);
+    if (err != ESP_OK) {
+      break;
+    }
+  }
+  if (err == ESP_OK) {
+    httpd_resp_send_chunk(req, NULL, 0);
+  }
+  free(copy);
+  return err;
+}
+/* ------------------------------------------------------------------ */
 /*  Public API                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -245,6 +357,17 @@ esp_err_t log_stream_init(void) {
   }
 
   s_head = s_tail = 0;
+
+  /* History ring: PSRAM only.  512 KB off the internal heap would starve the
+   * decoder, and it is read at most once per page load. */
+#ifdef CONFIG_SPIRAM
+  s_hist = heap_caps_malloc(LOG_HISTORY_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+  if (s_hist) {
+    s_hist_total = 0;
+  } else {
+    ESP_LOGW("log_stream", "History ring unavailable; /api/log/history will be empty");
+  }
 
   /* Hook into esp_log — keep the original so UART output continues. */
   s_orig_vprintf = esp_log_set_vprintf(log_vprintf_hook);
@@ -281,6 +404,11 @@ esp_err_t log_stream_register(httpd_handle_t server) {
              esp_err_to_name(err));
     return err;
   }
+
+  httpd_uri_t hist_uri = {.uri = "/api/log/history",
+                           .method = HTTP_GET,
+                           .handler = log_history_handler};
+  httpd_register_uri_handler(server, &hist_uri);
 
   task_create_spiram(broadcast_task, "log_ws", BROADCAST_TASK_STACK, NULL, 3,
                      NULL, NULL);

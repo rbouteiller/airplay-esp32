@@ -2,23 +2,31 @@
 <meta charset='UTF-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
 <title>System Logs</title>
+<link rel='stylesheet' href='/app.css'>
 <style>
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,system-ui,sans-serif;background:#0d1117;color:#c9d1d9;height:100vh;display:flex;flex-direction:column;overflow:hidden}
-.toolbar{background:#161b22;padding:10px 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid #30363d}
+/* Only what the shared stylesheet does not cover: this page is a full-height
+   console rather than a column of cards.  Colours, buttons and the codec chip
+   all come from app.css so the page matches the rest of the WebUI. */
+body{height:100vh;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.toolbar{display:flex;align-items:center;gap:10px;padding:10px 16px;flex:none;
+  background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.1)}
 .toolbar h1{font-size:16px;font-weight:600;flex:1}
-.toolbar a{color:#58a6ff;text-decoration:none;font-size:13px}
-.dot{width:10px;height:10px;border-radius:50%;background:#f85149}
+.toolbar a{color:#999;text-decoration:none;font-size:13px}
+.toolbar a:hover{color:#fff}
+.dot{width:10px;height:10px;border-radius:50%;background:#f85149;flex:none}
 .dot.ok{background:#3fb950}
-.btn-sm{padding:6px 12px;border:1px solid #30363d;border-radius:6px;background:#21262d;color:#c9d1d9;font-size:12px;cursor:pointer}
-.btn-sm:hover{background:#30363d}
-#log{flex:1;min-height:0;overflow-y:auto;padding:12px 16px;font-family:'SF Mono',Consolas,monospace;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-all}
-.a30{color:#484f58}.a31{color:#f85149}.a32{color:#3fb950}.a33{color:#d29922}.a34{color:#58a6ff}.a35{color:#bc8cff}.a36{color:#39c5cf}.a37{color:#c9d1d9}
+.btn-sm{padding:6px 12px;border:1px solid rgba(255,255,255,0.14);border-radius:8px;
+  background:rgba(255,255,255,0.08);color:#fff;font-size:12px;cursor:pointer}
+.btn-sm:hover{background:rgba(255,255,255,0.18)}
+#log{flex:1;min-height:0;overflow-y:auto;padding:12px 16px;font-family:'SF Mono',Consolas,monospace;
+  font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-all}
+.a30{color:#5a6072}.a31{color:#ff7b72}.a32{color:#56d364}.a33{color:#e3b341}.a34{color:#79c0ff}.a35{color:#d2a8ff}.a36{color:#56d4dd}.a37{color:#cfd4e0}
 .a90{color:#6e7681}.a91{color:#ff7b72}.a92{color:#56d364}.a93{color:#e3b341}.a94{color:#79c0ff}.a95{color:#d2a8ff}.a96{color:#56d4dd}.a97{color:#f0f6fc}
 </style></head><body>
 <div class='toolbar'>
 <a href='/'>&larr; Back</a>
 <h1>System Logs</h1>
+<span id='codec' class='badge' title='Codec being decoded and the AirPlay path it arrived on'>&mdash;</span>
 <span id='dot' class='dot'></span>
 <button class='btn-sm' onclick='clear_log()'>Clear</button>
 <button class='btn-sm' id='scroll-btn' onclick='toggle_scroll()'>Auto-scroll: ON</button>
@@ -89,5 +97,33 @@ function connect(){
   ws.onclose=function(){dot.classList.remove('ok');setTimeout(connect,2000);};
   ws.onmessage=function(e){colorize(e.data);};
 }
-connect();
+// Pull the rolling history first: the WebSocket only carries lines from the
+// moment it connects, so without this the page opens blank and whatever
+// glitch you just heard is already out of reach.  The device keeps the last
+// few hundred KB of log and serves its tail here.
+fetch('/api/log/history?tail=131072',{cache:'no-store'}).then(function(r){
+  return r.text();
+}).then(function(t){
+  if(t)colorize(t);
+  connect();
+}).catch(function(){connect();});
+// Codec badge: the app reports the codec the live stream is decoding plus the
+// AirPlay path it arrived on.  Polled rather than pushed -- it changes only on
+// SETUP/TEARDOWN, and polling keeps working when the log socket is reconnecting.
+var codecEl=document.getElementById('codec');
+function codec_label(s){
+  if(!s||!s.codec)return null;
+  var nm=s.codec==='AppleLossless'?'ALAC':s.codec;
+  var hz=s.codec_rate?(s.codec_rate/1000).toFixed(s.codec_rate%1000?1:0)+' kHz':'';
+  var path=s.codec_path==='buffered'?'AP2':'AP1';
+  return [nm,hz,path].filter(Boolean).join(' · ');
+}
+function poll_codec(){
+  fetch('/api/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(s){
+    var t=codec_label(s);
+    codecEl.textContent=t||'—';
+    codecEl.className='badge'+(t?' on':'');
+  }).catch(function(){codecEl.textContent='—';codecEl.className='badge';});
+}
+poll_codec();setInterval(poll_codec,5000);
 </script></body></html>

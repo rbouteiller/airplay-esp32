@@ -15,8 +15,13 @@
 #define AUDIO_V2_MAX_CHANNELS 2
 /* I2S render quantum. This is not a storage-block size. */
 #define AUDIO_V2_BLOCK_SAMPLES 352
-/* Largest storage block the slot pool is sized for. */
-#define AUDIO_PCM_BLOCK_MAX_SAMPLES 1024
+/* Largest storage block the slot pool is sized for.  Slots are offsets into
+ * one contiguous pool, so this only bounds what a single packet may decode
+ * into; it costs no memory.  4096 is what a high-res ALAC encoder packetises
+ * (Apple's encoder is fixed at 4096 samples for 44.1/48 kHz), and refusing it
+ * made such a sender fail outright: "frame=4096 does not fit the slot stride",
+ * RECORD answered 500. */
+#define AUDIO_PCM_BLOCK_MAX_SAMPLES 4096
 /* AirPlay 2 buffered AAC: one decoded AAC frame is exactly 1024 samples. */
 #define AUDIO_TIMELINE_FRAME_SAMPLES 1024U
 /* AirPlay 1 realtime ALAC: one decoded packet is 352 samples. */
@@ -127,6 +132,13 @@ bool audio_timeline_set_frame_samples(audio_timeline_t *timeline,
                                       uint32_t frame_samples);
 size_t audio_timeline_count(audio_timeline_t *timeline);
 
+/* True when the pool holds nothing: no READY block, no open reservation, no
+ * slot being copied out.  On such a pool a re-cut is a pure stride change --
+ * nothing to discard, no straggler to wait for.  That is the state right after
+ * stream start, where the realtime SETUP (352) and the buffered SETUP (1024)
+ * arrive back to back and the first one only exists to be replaced. */
+bool audio_timeline_is_idle(audio_timeline_t *timeline);
+
 /* Drop every READY block of `epoch` that extends past `rtp`, keeping earlier
  * blocks and the RTP origin intact.  This is the AirPlay 2 deferred
  * FLUSHBUFFERED primitive: the outgoing track plays out to the cut point while
@@ -150,6 +162,15 @@ bool audio_timeline_is_nearly_full(audio_timeline_t *timeline);
  * outgoing audio has drained.  Producers should wait rather than discard. */
 bool audio_timeline_phase_blocked(audio_timeline_t *timeline, uint32_t epoch,
                                   uint32_t rtp_start);
+
+/* Addressing origin currently in force for `epoch`.  False when nothing has
+ * been stored yet, in which case the next reserve adopts whatever arrives. */
+bool audio_timeline_get_base(audio_timeline_t *timeline, uint32_t epoch,
+                             uint32_t *base_rtp);
+/* Exclusive end of the newest READY block held for `epoch`.  False when the
+ * epoch holds nothing. */
+bool audio_timeline_get_newest_end(audio_timeline_t *timeline, uint32_t epoch,
+                                   uint32_t *newest_end_rtp);
 
 void audio_timeline_set_playback_floor(audio_timeline_t *timeline,
                                        uint32_t epoch, uint32_t floor_rtp);

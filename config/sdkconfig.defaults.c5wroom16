@@ -1,0 +1,52 @@
+# =============================================================================
+# ESP32-C5-WROOM-1-N16R8 (custom board)
+# 16 MB flash, 8 MB PSRAM, console on UART0 (GPIO11/12) for the FTDI adapter.
+# I2S pins taken from the factory firmware dump of this exact board:
+#   BCK = GPIO8, WS/LRCK = GPIO10, DO/DATA = GPIO9
+# =============================================================================
+CONFIG_BOARD_ESP32C5_XIAO=y
+
+# Flash layout (16 MB part; the partition table only uses the first 8 MB,
+# which is identical to the factory layout)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
+
+# PSRAM (8 MB)
+CONFIG_SPIRAM=y
+
+# Single-core scheduler
+CONFIG_FREERTOS_UNICORE=y
+
+# Console over UART0 so the FTDI adapter on GPIO11/12 sees the log
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=n
+
+# Prefer the 5 GHz band when the network is available on both bands.
+CONFIG_WIFI_PREFER_5GHZ=y
+
+# I2S pins for this board — aligned with the factory firmware on this module
+# (recovered from the flash dump: mclk=4, bclk=8, ws=10, dout=9, din=unused)
+CONFIG_I2S_SCK_IO=4
+CONFIG_I2S_BCK_IO=8
+CONFIG_I2S_WS_IO=10
+CONFIG_I2S_DO_IO=9
+
+# LEDs — the board has a single addressable WS2812 on GPIO24 and no plain
+# status/error LEDs (confirmed by the factory firmware's own log:
+#   "led: Status LED GPIO: -1 / Error LED GPIO: -1 / RGB LED GPIO: 24")
+# The XIAO preset would otherwise drive GPIO27, which is a strapping pin.
+CONFIG_LED_STATUS_GPIO=-1
+CONFIG_LED_ERROR_GPIO=-1
+CONFIG_LED_RGB_GPIO=24
+
+# No battery monitor on this board
+CONFIG_BAT_CHANNEL=-1
+
+# LED behaviour matching the stock firmware: red steady while idle (power
+# indicator), VU colour sweep (blue when quiet) while playing.
+CONFIG_LED_RGB_STANDBY_STEADY=y
+CONFIG_LED_RGB_COLOR_STANDBY=0x800000
+# Timeline depth = latency on the AP2 buffered path (see main/Kconfig.projbuild)
+CONFIG_AUDIO_TIMELINE_BLOCKS=128
+CONFIG_AP2_AUDIO_BUFFER_KB=512
+

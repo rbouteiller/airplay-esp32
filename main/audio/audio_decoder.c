@@ -7,7 +7,9 @@
 
 #include "audio_decoder.h"
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #include "alac_magic_cookie.h"
 #include "decoder/impl/esp_aac_dec.h"
@@ -30,11 +32,84 @@ struct audio_decoder {
   void *alac_decoder;
   void *aac_decoder;
   uint8_t alac_magic_cookie[ALAC_MAGIC_COOKIE_SIZE];
+  // ALAC emits one PCM sample per (bit_depth / 8) bytes, so a 24-bit frame
+  // needs half again the room of the int16 PCM buffer the pipeline offers.
+  // Decode into this scratch and fold down to int16 afterwards.
+  uint8_t *alac_scratch;
+  size_t alac_scratch_bytes;
   uint8_t *aac_frame_buffer;
   size_t aac_frame_buffer_size;
 };
 
 static const char *TAG = "audio_dec";
+
+// Whole frame of 32-bit samples in PSRAM; falls back to internal DRAM when the
+// SPIRAM heap is exhausted.
+static bool alac_scratch_reserve(audio_decoder_t *decoder, size_t bytes) {
+  if (decoder->alac_scratch) {
+    heap_caps_free(decoder->alac_scratch);
+    decoder->alac_scratch = NULL;
+    decoder->alac_scratch_bytes = 0;
+  }
+
+  uint8_t *scratch = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+  if (!scratch) {
+    scratch = heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
+  }
+  if (!scratch) {
+    ESP_LOGE(TAG, "ALAC scratch alloc failed: %u B", (unsigned)bytes);
+    return false;
+  }
+
+  decoder->alac_scratch = scratch;
+  decoder->alac_scratch_bytes = bytes;
+  return true;
+}
+
+static void alac_log_decode_error(esp_audio_err_t err,
+                                  const esp_audio_dec_out_frame_t *frame,
+                                  const esp_audio_dec_info_t *info) {
+  static int64_t s_last_us;
+  const int64_t now_us = esp_timer_get_time();
+  if (now_us - s_last_us < 2000000) {
+    return;
+  }
+  s_last_us = now_us;
+  ESP_LOGW(TAG,
+           "ALAC decode failed: err=%d needed=%u have=%u bits=%u ch=%u frame=%u",
+           (int)err, (unsigned)frame->needed_size, (unsigned)frame->len,
+           (unsigned)info->bits_per_sample, (unsigned)info->channel,
+           (unsigned)info->frame_size);
+}
+
+static void alac_log_first_frame(size_t bytes_per_sample,
+                                 const esp_audio_dec_out_frame_t *frame,
+                                 const esp_audio_dec_info_t *info,
+                                 const uint8_t *pcm, size_t pcm_len) {
+  static bool s_logged;
+  if (s_logged) {
+    return;
+  }
+  s_logged = true;
+  ESP_LOGI(TAG,
+           "ALAC decoded: %u B, %u B/sample, bits=%u ch=%u frame=%u",
+           (unsigned)frame->decoded_size, (unsigned)bytes_per_sample,
+           (unsigned)info->bits_per_sample, (unsigned)info->channel,
+           (unsigned)info->frame_size);
+
+  // Byte order of the decoded PCM is not documented anywhere; dump enough of
+  // the first frame to tell big-endian from little-endian offline.
+  char hex[3 * 32 + 1];
+  const size_t dump = pcm_len < 32 ? pcm_len : 32;
+  size_t pos = 0;
+  for (size_t i = 0; i < dump; i++) {
+    static const char digits[] = "0123456789abcdef";
+    hex[pos++] = digits[pcm[i] >> 4];
+    hex[pos++] = digits[pcm[i] & 0x0F];
+  }
+  hex[pos] = '\0';
+  ESP_LOGI(TAG, "ALAC pcm head: %s", hex);
+}
 
 // Reopen the AAC decoder to reset its internal state after a corrupt frame.
 // The codec's state machine can get stuck after certain errors (e.g. error 20)
@@ -171,6 +246,12 @@ void audio_decoder_destroy(audio_decoder_t *decoder) {
     decoder->aac_decoder = NULL;
   }
 
+  if (decoder->alac_scratch) {
+    heap_caps_free(decoder->alac_scratch);
+    decoder->alac_scratch = NULL;
+    decoder->alac_scratch_bytes = 0;
+  }
+
   if (decoder->aac_frame_buffer) {
     free(decoder->aac_frame_buffer);
     decoder->aac_frame_buffer = NULL;
@@ -215,29 +296,106 @@ int audio_decoder_decode(audio_decoder_t *decoder, const uint8_t *input,
       return -1;
     }
 
+    const int alac_channels =
+        channels > 0
+            ? channels
+            : (decoder->format.channels > 0 ? decoder->format.channels
+                                            : MAX_FALLBACK_CHANNELS);
+    const size_t scratch_want = (size_t)output_capacity_samples *
+                                (size_t)alac_channels * sizeof(uint32_t);
+    if (decoder->alac_scratch_bytes < scratch_want &&
+        !alac_scratch_reserve(decoder, scratch_want)) {
+      return -1;
+    }
+
     esp_audio_dec_in_raw_t raw = {.buffer = (uint8_t *)input,
                                   .len = (uint32_t)input_len,
                                   .consumed = 0,
                                   .frame_recover = ESP_AUDIO_DEC_RECOVERY_NONE};
-    esp_audio_dec_out_frame_t frame = {
-        .buffer = (uint8_t *)output,
-        .len = (uint32_t)(output_capacity_samples * channels * sizeof(int16_t)),
-        .decoded_size = 0};
+    esp_audio_dec_out_frame_t frame = {.buffer = decoder->alac_scratch,
+                                       .len = (uint32_t)decoder->alac_scratch_bytes,
+                                       .decoded_size = 0};
     esp_audio_dec_info_t dec_info = {0};
 
     esp_audio_err_t err =
         esp_alac_dec_decode(decoder->alac_decoder, &raw, &frame, &dec_info);
     if (err != ESP_AUDIO_ERR_OK) {
+      alac_log_decode_error(err, &frame, &dec_info);
       return -1;
     }
 
-    int dec_channels = dec_info.channel > 0 ? dec_info.channel : channels;
+    int dec_channels = dec_info.channel > 0 ? dec_info.channel : alac_channels;
     if (dec_channels <= 0) {
       dec_channels = MAX_FALLBACK_CHANNELS;
     }
 
-    size_t decoded_samples =
-        frame.decoded_size / (dec_channels * sizeof(int16_t));
+    // ALAC frames carry no header, so the sample width only exists in the magic
+    // cookie the decoder was opened with.  dec_info.frame_size comes back as 0
+    // for this codec, so the bit depth is the only reliable source here.
+    const size_t frames =
+        dec_info.frame_size > 0 ? (size_t)dec_info.frame_size : 0;
+    const size_t bit_depth =
+        dec_info.bits_per_sample > 0
+            ? dec_info.bits_per_sample
+            : (decoder->alac_magic_cookie[5] > 0
+                   ? decoder->alac_magic_cookie[5]
+                   : 16U);
+    size_t bytes_per_sample =
+        bit_depth > 16U ? (bit_depth + 7U) / 8U : sizeof(int16_t);
+    if (bytes_per_sample > sizeof(uint32_t)) {
+      bytes_per_sample = sizeof(uint32_t);
+    }
+    // Cross-check against what the codec actually wrote: a mismatch means the
+    // cookie and the stream disagree, and reading on would produce noise.
+    if (frames > 0 && frame.decoded_size > 0 &&
+        frame.decoded_size != frames * (size_t)dec_channels * bytes_per_sample) {
+      ESP_LOGW(TAG,
+               "ALAC frame size mismatch: wrote %u B, expected %u B "
+               "(frame=%u ch=%u bits=%u)",
+               (unsigned)frame.decoded_size,
+               (unsigned)(frames * (size_t)dec_channels * bytes_per_sample),
+               (unsigned)frames, (unsigned)dec_channels, (unsigned)bit_depth);
+      return -1;
+    }
+
+    // Never read past what the codec wrote, and never write past the caller's
+    // int16 buffer.
+    size_t sample_count = frame.decoded_size / bytes_per_sample;
+    const size_t output_capacity_total =
+        output_capacity_samples * (size_t)dec_channels;
+    if (sample_count > output_capacity_total) {
+      sample_count = output_capacity_total;
+    }
+
+    // The codec emits big-endian PCM, so the int16 view is the high half of
+    // every sample (16-bit drops straight through, 24- and 32-bit lose the
+    // low bytes).
+    const uint8_t *src = decoder->alac_scratch;
+    switch (bytes_per_sample) {
+      case 2:
+        for (size_t i = 0; i < sample_count; i++) {
+          output[i] = (int16_t)(((uint16_t)src[2 * i] << 8) | src[2 * i + 1]);
+        }
+        break;
+      case 3:
+        for (size_t i = 0; i < sample_count; i++) {
+          output[i] = (int16_t)(((uint16_t)src[3 * i] << 8) | src[3 * i + 1]);
+        }
+        break;
+      case 4:
+        for (size_t i = 0; i < sample_count; i++) {
+          output[i] = (int16_t)(((uint16_t)src[4 * i] << 8) | src[4 * i + 1]);
+        }
+        break;
+      default:
+        alac_log_decode_error(ESP_AUDIO_ERR_FAIL, &frame, &dec_info);
+        return -1;
+    }
+
+    alac_log_first_frame(bytes_per_sample, &frame, &dec_info, src,
+                         frame.decoded_size);
+
+    size_t decoded_samples = sample_count / (size_t)dec_channels;
     if (decoded_samples > output_capacity_samples) {
       decoded_samples = output_capacity_samples;
     }

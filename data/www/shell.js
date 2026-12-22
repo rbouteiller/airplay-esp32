@@ -48,20 +48,27 @@ var CSS=
 '.sh-tick{font-size:12px;margin-left:10px;white-space:nowrap}'+
 '.sh-tick.ok{color:#3fb950}.sh-tick.err{color:#ff7b72;white-space:normal}'+
 '.sh-drawer{position:fixed;left:0;right:0;bottom:0;height:42vh;z-index:30;'+
-  'display:none;flex-direction:column;background:#0d1117;color:#c9d1d9;'+
-  'border-top:1px solid #30363d;font:12px -apple-system,system-ui,sans-serif}'+
+  'display:none;flex-direction:column;background:#16213e;color:#cfd4e0;'+
+  'border-top:1px solid rgba(255,255,255,0.12);font:12px -apple-system,system-ui,sans-serif}'+
 'html.sh-logs .sh-drawer{display:flex}'+
 'html.sh-logs body{padding-bottom:calc(42vh + 20px)}'+
 '.sh-dh{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:6px 10px;'+
-  'background:#161b22;border-bottom:1px solid #30363d}'+
-'.sh-dh b{font-size:13px;font-weight:600;margin-right:4px}'+
+  'background:rgba(255,255,255,0.04);border-bottom:1px solid rgba(255,255,255,0.08)}'+
+'.sh-dh b{font-size:13px;font-weight:600;margin-right:4px;color:#fff}'+
 '.sh-dh .sh-gap{flex:1}'+
 '.sh-dh select,.sh-dh input,.sh-dh button,.sh-dh a{width:auto;min-width:0;margin:0;'+
-  'padding:4px 8px;border:1px solid #30363d;'+
-  'border-radius:6px;background:#21262d;color:#c9d1d9;font:12px -apple-system,system-ui,sans-serif;'+
+  'padding:4px 8px;border:1px solid rgba(255,255,255,0.14);'+
+  'border-radius:6px;background:rgba(255,255,255,0.06);color:#cfd4e0;font:12px -apple-system,system-ui,sans-serif;'+
   'text-decoration:none;cursor:pointer}'+
 '.sh-dh input{width:150px;cursor:text}'+
-'.sh-dh button.on{background:#1f6feb;border-color:#1f6feb;color:#fff}'+
+'.sh-dh button.on{background:#e94560;border-color:#e94560;color:#fff}'+
+/* The live codec, shown here as well as on the full-screen log page: it is the
+   answer to "what is it decoding right now", which is not worth leaving the
+   page to read. */
+'.sh-codec{padding:3px 9px;border-radius:999px;font-size:12px;white-space:nowrap;'+
+  'color:#8e93a3;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.04);'+
+  'font-variant-numeric:tabular-nums}'+
+'.sh-codec.on{color:#ff7a8f;border-color:rgba(233,69,96,0.55);background:rgba(233,69,96,0.14)}'+
 '.sh-dl{flex:1;min-height:0;overflow-y:auto;padding:6px 10px;'+
   "font:12px/1.5 'SF Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-all}"+
 '.sh-dl div[hidden]{display:none}'+
@@ -162,7 +169,7 @@ var devSub=el('span',null,' ');
 dev.appendChild(devName);dev.appendChild(devSub);
 nav.appendChild(dev);
 var links={};
-[['/','Speaker'],['/network','Network'],['/bq','Equaliser']]
+[['/','Speaker'],['/settings','Settings'],['/network','Network'],['/bq','Equaliser']]
 .forEach(function(p){
   var a=el('a',p[0]===here?'on':null,p[1]);
   a.href=p[0];
@@ -310,12 +317,21 @@ function refresh(){
     throw e;
   });
 }
+/* The speaker page plots one sample per second, so it asks for a sample a
+   second and the graph walks forward instead of jumping five at a time. Every
+   other page only needs the name/rssi/volume strip, and 5 s is plenty there.
+   A /api/status call costs about 12 ms of the device's core, so 1 Hz is ~1.2 %
+   of it — affordable, and it is only paid while that page is visible. */
+function pollDelay(){
+  if(legacy)return 30000;
+  return document.getElementById('load')?1000:5000;
+}
 function schedule(){
   clearTimeout(pollTimer);
   if(document.hidden||restarting)return;
   pollTimer=setTimeout(function(){
     refresh().then(schedule,schedule);
-  },legacy?30000:5000);
+  },pollDelay());
 }
 document.addEventListener('visibilitychange',function(){
   if(!document.hidden&&!restarting)refresh().then(schedule,schedule);
@@ -373,6 +389,8 @@ function tick(target,ok,text){
 var drawer=el('div','sh-drawer');
 var dh=el('div','sh-dh');
 var dDot=el('i','sh-dot');
+var codecChip=el('span','sh-codec','—');
+codecChip.title='Current codec and AirPlay path';
 var lvlSel=el('select');
 [['5','All levels'],['3','Info and up'],['2','Warnings and up'],['1','Errors only']]
 .forEach(function(o){var op=el('option',null,o[1]);op.value=o[0];lvlSel.appendChild(op);});
@@ -383,7 +401,7 @@ var followBtn=el('button','on','Follow');followBtn.type='button';
 var clearBtn=el('button',null,'Clear');clearBtn.type='button';
 var fullA=el('a',null,'Full screen');fullA.href='/logs';
 var closeBtn=el('button',null,'✕');closeBtn.type='button';closeBtn.title='Close';
-dh.appendChild(el('b',null,'Logs'));dh.appendChild(dDot);
+dh.appendChild(el('b',null,'Logs'));dh.appendChild(dDot);dh.appendChild(codecChip);
 dh.appendChild(lvlSel);dh.appendChild(tagIn);dh.appendChild(el('span','sh-gap'));
 dh.appendChild(followBtn);dh.appendChild(clearBtn);dh.appendChild(fullA);
 dh.appendChild(closeBtn);
@@ -473,6 +491,26 @@ function openLogs(open){
   window.dispatchEvent(new Event('resize'));
 }
 logsBtn.onclick=function(){openLogs(!root.classList.contains('sh-logs'));};
+
+// Codec chip.  Polled, not pushed: it only changes on SETUP/TEARDOWN, and polling
+// keeps working while the log socket reconnects.
+function codecLabel(s){
+  if(!s||!s.codec)return null;
+  var nm=s.codec==='AppleLossless'?'ALAC':s.codec;
+  var hz=s.codec_rate?(s.codec_rate/1000).toFixed(s.codec_rate%1000?1:0)+' kHz':'';
+  var path=s.codec_path==='buffered'?'AP2':'AP1';
+  return [nm,hz,path].filter(Boolean).join(' · ');
+}
+function pollCodec(){
+  fetch('/api/status',{cache:'no-store'}).then(function(r){return r.json();})
+    .then(function(s){
+      var t=codecLabel(s);
+      codecChip.textContent=t||'—';
+      codecChip.className='sh-codec'+(t?' on':'');
+    }).catch(function(){codecChip.textContent='—';codecChip.className='sh-codec';});
+}
+pollCodec();
+setInterval(function(){if(root.classList.contains('sh-logs'))pollCodec();},5000);
 closeBtn.onclick=function(){openLogs(false);};
 clearBtn.onclick=function(){lines=[];dl.textContent='';};
 followBtn.onclick=function(){

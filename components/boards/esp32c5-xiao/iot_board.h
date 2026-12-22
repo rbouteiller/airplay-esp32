@@ -6,8 +6,8 @@
 #include "board_common.h"
 #include "sdkconfig.h"
 
-#define BOARD_NAME        "Seeed XIAO ESP32-C5"
-#define BOARD_DESCRIPTION "Seeed Studio XIAO ESP32-C5 with external I2S DAC"
+#define BOARD_NAME        "ESP32-C5-WROOM-1-N16R8"
+#define BOARD_DESCRIPTION "ESP32-C5-WROOM-1-N16R8 (16 MB flash, 8 MB PSRAM) with external I2S DAC"
 
 // I2S configuration
 #define BOARD_I2S_SCK_GPIO CONFIG_I2S_SCK_IO

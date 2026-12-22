@@ -105,6 +105,11 @@ esp_err_t settings_get_device_name(char *name, size_t len);
  */
 esp_err_t settings_set_device_name(const char *name);
 
+/** AirPlay device model override (mDNS m/model). Empty means build default. */
+#define MAX_AIRPLAY_MODEL_LEN 32
+esp_err_t settings_get_airplay_model(char *model, size_t len);
+esp_err_t settings_set_airplay_model(const char *model);
+
 /**
  * Derive a DNS/DHCP-safe hostname from a device name.
  *
@@ -188,6 +193,35 @@ esp_err_t settings_get_led_brightness(uint8_t *brightness);
  * Save LED brightness (0–255) to persistent storage.
  */
 esp_err_t settings_set_led_brightness(uint8_t brightness);
+
+/**
+ * Get the VU meter shaping: floor and ceiling in tenths of dBFS, and a gamma
+ * multiplier of 100 (25 = 0.25).  Defaults reproduce the original hard-coded
+ * 200/16000 RMS window with a 0.25 curve.
+ */
+esp_err_t settings_get_led_vu(int *floor_db10, int *ceil_db10, int *gamma_x100);
+
+/** Save the VU meter shaping. Values are expected to be already clamped. */
+esp_err_t settings_set_led_vu(int floor_db10, int ceil_db10, int gamma_x100);
+
+// ---- AirPlay latency tunables ----
+//
+// On the buffered AAC path the sender fills the timeline and keeps it full, so
+// the depth limit *is* the end-to-end delay.  These three are runtime knobs
+// because finding the shallowest depth that still survives this link takes
+// listening, not a 12-minute rebuild.
+
+/** Timeline depth limit in milliseconds of PCM (300–4460). */
+esp_err_t settings_get_timeline_depth_ms(int32_t *depth_ms);
+esp_err_t settings_set_timeline_depth_ms(int32_t depth_ms);
+
+/** Pre-roll the scheduler wants before it starts playing (40–500 ms). */
+esp_err_t settings_get_preroll_ms(int32_t *preroll_ms);
+esp_err_t settings_set_preroll_ms(int32_t preroll_ms);
+
+/** Audio buffer size advertised to the sender in SETUP (32–1024 KB). */
+esp_err_t settings_get_ap2_buffer_kb(int32_t *kb);
+esp_err_t settings_set_ap2_buffer_kb(int32_t kb);
 
 // ---- Output channel mode ----
 

@@ -226,6 +226,23 @@ static bool timeline_slots_idle(audio_timeline_t *t) {
   return idle;
 }
 
+/* Empty pool: nothing READY, nothing reserved, nothing borrowed.  Called from
+ * the re-cut path, so it walks descriptors only. */
+bool audio_timeline_is_idle(audio_timeline_t *t) {
+  if (!t || !t->desc) {
+    return true;
+  }
+  portENTER_CRITICAL(&t->lock);
+  bool idle = (t->count == 0U && t->writing_count == 0U);
+  for (uint16_t i = 0; idle && i < t->max_capacity; ++i) {
+    if (t->desc[i].used || t->desc[i].writing || t->desc[i].reading) {
+      idle = false;
+    }
+  }
+  portEXIT_CRITICAL(&t->lock);
+  return idle;
+}
+
 bool audio_timeline_set_frame_samples(audio_timeline_t *t,
                                       uint32_t frame_samples) {
   if (!t || !t->desc || frame_samples == 0U ||
@@ -379,6 +396,47 @@ bool audio_timeline_phase_blocked(audio_timeline_t *t, uint32_t epoch,
       (t->count != 0U || t->writing_count != 0U);
   portEXIT_CRITICAL(&t->lock);
   return blocked;
+}
+
+bool audio_timeline_get_base(audio_timeline_t *t, uint32_t epoch,
+                             uint32_t *base_rtp) {
+  if (!t || !t->desc || !base_rtp) {
+    return false;
+  }
+  bool ok = false;
+  portENTER_CRITICAL(&t->lock);
+  if (t->base_valid && t->base_epoch == epoch) {
+    *base_rtp = t->base_rtp;
+    ok = true;
+  }
+  portEXIT_CRITICAL(&t->lock);
+  return ok;
+}
+
+bool audio_timeline_get_newest_end(audio_timeline_t *t, uint32_t epoch,
+                                   uint32_t *newest_end_rtp) {
+  if (!t || !t->desc || !newest_end_rtp) {
+    return false;
+  }
+  bool found = false;
+  uint32_t newest = 0;
+  portENTER_CRITICAL(&t->lock);
+  for (uint16_t i = 0; i < t->capacity; ++i) {
+    const audio_timeline_desc_t *d = &t->desc[i];
+    if (!d->used || d->epoch != epoch) {
+      continue;
+    }
+    const uint32_t end = d->rtp_start + t->frame_samples;
+    if (!found || rtp_diff(end, newest) > 0) {
+      newest = end;
+      found = true;
+    }
+  }
+  portEXIT_CRITICAL(&t->lock);
+  if (found) {
+    *newest_end_rtp = newest;
+  }
+  return found;
 }
 
 bool audio_timeline_wait_for_space(audio_timeline_t *t, uint32_t timeout_ms) {
