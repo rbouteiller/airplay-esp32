@@ -237,6 +237,11 @@ static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
     return ESP_FAIL;
   }
   httpd_resp_set_type(req, content_type);
+  // These pages are replaced in place over /api/fs/upload, so they must not sit
+  // in a browser cache: without a freshness header the browser is free to reuse
+  // an old index.html for as long as it likes, and an upload then looks like it
+  // did nothing.
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   if (gzipped) {
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
   }
