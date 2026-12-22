@@ -4,8 +4,8 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 
 | File | Version | Target | Size | SHA-256 |
 |---|---|---|---|---|
-| `airplay2-receiver-0.3.3-Astra-esp32c5.bin` | `0.3.3-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `0CD1C34F69FB4A8ABE935ADBEFA3AF5BF223D28981080CD79CC718B8265D7323` |
-| `airplay2-receiver-0.3.3-Astra-factory16m.bin` | `0.3.3-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `B0353F4D5C570DAF0F88BB6FFD2369FAB3D211742B26CE0DCA715C114A973659` |
+| `airplay2-receiver-0.3.4-Astra-esp32c5.bin` | `0.3.4-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `10159BB6BEEE802CF04299AA19A96EE9517ED67758664CFC0125B8BCE43C3031` |
+| `airplay2-receiver-0.3.4-Astra-factory16m.bin` | `0.3.4-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `6AC97EB191A9ED891C365C8E4BC1C4586E3C635F6BC93B26CFF08463F8FDC6F5` |
 
 Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfig.defaults.c5wroom16`.
 
@@ -14,7 +14,7 @@ Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfi
 Over the air, from the running device (the WebUI does the same thing):
 
 ```sh
-curl -X POST --data-binary @airplay2-receiver-0.3.3-Astra-esp32c5.bin \
+curl -X POST --data-binary @airplay2-receiver-0.3.4-Astra-esp32c5.bin \
      http://<device-ip>/api/ota/update
 ```
 
@@ -22,7 +22,7 @@ Over USB (replaces the app partition only, keeps NVS settings):
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x20000 airplay2-receiver-0.3.3-Astra-esp32c5.bin
+    write-flash 0x20000 airplay2-receiver-0.3.4-Astra-esp32c5.bin
 ```
 
 On a blank or foreign chip that is not enough: the web pages live in the
@@ -33,7 +33,7 @@ merged, padded to the whole 16 MB of flash, and goes at 0x0:
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x0 airplay2-receiver-0.3.3-Astra-factory16m.bin
+    write-flash 0x0 airplay2-receiver-0.3.4-Astra-factory16m.bin
 ```
 
 Its NVS region (0x9000-0x18FFF) is left as erased flash on purpose. That region
@@ -94,3 +94,11 @@ reload instead of whenever the browser feels like it.
   the board defaults. They were only ever set in the local, git-ignored
   `sdkconfig`; a fresh clone got IDF 6.x's default of `n` for reassembly and
   dropped fragmented ALAC frames before the decoder saw them.
+
+0.3.4 fixes the history merge on the log page, which 0.3.3 got wrong: it
+compared a WebSocket message against a history line, but a message there is a
+ring chunk of up to 1024 bytes — several lines, or half of one — so nothing
+matched and the overlapping backlog was drawn twice. The merge now compares the
+uptime in the line prefix (`I (2457300) ...`), which is unique and ordered, and
+holds a partial trailing line until the rest of it arrives. A much smaller
+number means the device rebooted, so those lines are kept.

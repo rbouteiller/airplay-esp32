@@ -91,39 +91,60 @@ function colorize(text){
   if(follow)log.scrollTop=log.scrollHeight;
   else if(trimmed)log.scrollTop=Math.max(0,log.scrollTop-trimmed);
 }
-// Open the socket first and hold its lines, then pull the rolling history and
-// merge.  Doing it the other way round leaves a hole: every line emitted
+// Open the socket first and hold what it sends, then pull the rolling history
+// and merge.  Doing it the other way round leaves a hole: every line emitted
 // between the history snapshot and the socket opening belongs to neither, and
-// those are exactly the lines around a glitch you just heard.  The device keeps
-// the last few hundred KB of log and serves its tail here.
-var pending=[], live=false;
+// those are exactly the lines around a glitch you just heard.
+//
+// The merge cannot compare text.  A WebSocket message here is a ring chunk of
+// up to 1024 bytes -- several lines, or half of one -- so "does this message
+// equal a history line" never matches, and the overlapping backlog would be
+// shown twice.  What is unique and ordered is the uptime in the line prefix
+// ("I (38583963) ..."): drop anything at or below the newest uptime already
+// drawn.  A much smaller number means the device rebooted, so take it.
+var pending=[], live=false, carry='', lastUptime=-1;
+function line_uptime(line){
+  var m=/^[A-Z] \((\d+)\)/.exec(line);
+  return m?Number(m[1]):-1;
+}
+function feed(text){
+  var parts=(carry+text).split('\n');
+  carry=parts.pop();            // no trailing newline yet: keep the tail
+  if(!parts.length)return;
+  var keep=[];
+  for(var i=0;i<parts.length;i++){
+    var line=parts[i].replace(/\r$/,'');
+    var up=line_uptime(line);
+    if(up>=0){
+      if(lastUptime>=0&&up<=lastUptime&&lastUptime-up<2000)continue;
+      lastUptime=up;
+    }
+    keep.push(line);
+  }
+  if(keep.length)colorize(keep.join('\n')+'\n');
+}
 function connect(){
   var ws=new WebSocket('ws://'+location.host+'/ws/logs');
   ws.onopen=function(){dot.classList.add('ok');};
   ws.onclose=function(){dot.classList.remove('ok');setTimeout(connect,2000);};
   ws.onmessage=function(e){
-    if(live)colorize(e.data);
+    if(live)feed(e.data);
     else pending.push(e.data);
   };
 }
-function merge_history(t){
-  var hist=(t||'').split('\n'), seen={};
-  // History and the buffered socket lines overlap by however much arrived in
-  // the window between the two; drop that leading overlap so nothing is shown
-  // twice, then flush the rest in arrival order.
-  hist.slice(-200).forEach(function(l){seen[l.replace(/\s+$/,'')]=1;});
-  var i=0;
-  while(i<pending.length&&seen[String(pending[i]).replace(/\s+$/,'')])i++;
-  pending.slice(i).forEach(function(chunk){colorize(chunk);});
-  pending=[];live=true;
+function replay(){
+  live=true;
+  var queued=pending;
+  pending=[];
+  queued.forEach(feed);
 }
 connect();
 fetch('/api/log/history?tail=131072',{cache:'no-store'}).then(function(r){
   return r.text();
 }).then(function(t){
-  if(t)colorize(t);
-  merge_history(t);
-}).catch(function(){merge_history('');});
+  if(t)feed(t);
+  replay();
+}).catch(function(){replay();});
 // Codec badge: the app reports the codec the live stream is decoding plus the
 // AirPlay path it arrived on.  Polled rather than pushed -- it changes only on
 // SETUP/TEARDOWN, and polling keeps working when the log socket is reconnecting.
