@@ -19,6 +19,9 @@ static const char *TAG = "audio_v2";
  * shorter slice keeps the decode task responsive to epoch changes even if the
  * consumer never signals. */
 #define AUDIO_V2_PUSH_WAIT_SLICE_MS 50U
+/* Blocks of a new phase in a row, nothing playing, before it replaces what is
+ * held: ~0.2 s of AAC, far more than a seek's stray backlog. */
+#define AUDIO_V2_PHASE_SWITCH_RUN 8U
 
 /* Startup watchdog: first report, then the interval between repeats. */
 #define START_STALL_AFTER_US  3000000LL
@@ -210,6 +213,33 @@ bool audio_engine_v2_set_anchor(audio_engine_v2_t *engine, uint32_t anchor_rtp,
   bool ok = audio_clock_map_set(
       &engine->clock_map, (uint32_t)engine->format.sample_rate, anchor_rtp,
       anchor_network_ns, playout_offset_ns);
+  if (ok && engine->scheduler.state != AUDIO_SCHED_PLAYING) {
+    /* The anchor says which stream is wanted.  Starting to cast while a song
+     * is already playing, a phone sends a burst of blocks from somewhere
+     * else entirely first (on the board: 23 blocks 1.8 hours of RTP away),
+     * then the stream itself.  Whichever came first fixed the timeline's
+     * phase, so the real stream was turned away block after block and the
+     * start waited forever on audio that was being dropped.  Blocks nowhere
+     * near the anchor are not its stream: they go. */
+    audio_timeline_diag_t diag;
+    const int32_t window = 10 * (int32_t)engine->format.sample_rate;
+    if (audio_timeline_get_diag(&engine->timeline, engine->scheduler.epoch,
+                                anchor_rtp, &diag) &&
+        diag.count > 0U && diag.has_oldest && diag.has_newest) {
+      const int32_t oldest_from_anchor =
+          (int32_t)(diag.oldest_rtp - anchor_rtp);
+      const int32_t newest_from_anchor =
+          (int32_t)(diag.newest_end_rtp - anchor_rtp);
+      if (oldest_from_anchor > window || newest_from_anchor < -window) {
+        ESP_LOGW(TAG,
+                 "Dropping %u held blocks: rtp %" PRIu32 "..%" PRIu32
+                 " is nowhere near the anchor at %" PRIu32,
+                 (unsigned)diag.count, diag.oldest_rtp, diag.newest_end_rtp,
+                 anchor_rtp);
+        audio_timeline_clear(&engine->timeline);
+      }
+    }
+  }
   if (ok) {
     if (engine->scheduler.state == AUDIO_SCHED_WAIT_ANCHOR) {
       engine->scheduler.state = AUDIO_SCHED_PREROLL;
@@ -436,19 +466,27 @@ bool audio_engine_v2_push_pcm_wait(audio_engine_v2_t *engine, uint32_t epoch,
         (engine->scheduler.state == AUDIO_SCHED_WAIT_ANCHOR ||
          engine->scheduler.state == AUDIO_SCHED_IDLE)) {
       const size_t held = audio_timeline_count(&engine->timeline);
-      if (held > 8U) {
-        ESP_LOGW(TAG,
-                 "Dropping rtp=%" PRIu32
-                 ": another phase than the %u blocks held",
-                 first_rtp, (unsigned)held);
+      /* A stray block or two of another phase is the odd one out, but a
+       * steady run of them is the stream, and what is held is the stray
+       * burst that got in ahead of it (see audio_engine_v2_set_anchor()):
+       * nothing plays yet, so switching costs nothing. */
+      if (held > 8U && ++engine->phase_drop_run < AUDIO_V2_PHASE_SWITCH_RUN) {
+        if (engine->phase_drop_run == 1U) {
+          ESP_LOGW(TAG,
+                   "Dropping rtp=%" PRIu32
+                   ": another phase than the %u blocks held",
+                   first_rtp, (unsigned)held);
+        }
         return false;
       }
       ESP_LOGW(TAG, "Dropping %u blocks of another phase ahead of rtp=%" PRIu32,
                (unsigned)held, first_rtp);
       audio_timeline_clear(&engine->timeline);
+      engine->phase_drop_run = 0;
     }
     if (!audio_timeline_phase_blocked(&engine->timeline, epoch, first_rtp) &&
         audio_timeline_free_slots(&engine->timeline) > 0U) {
+      engine->phase_drop_run = 0;
       return audio_engine_v2_push_pcm(engine, epoch, first_rtp, pcm, samples,
                                       channels);
     }

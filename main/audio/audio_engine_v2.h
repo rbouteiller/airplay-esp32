@@ -67,6 +67,9 @@ typedef struct {
    * clipped, or the track itself is clipped.  Render only. */
   uint64_t clipped_samples;
   uint64_t clipped_samples_logged;
+  /* Blocks of a new RTP phase turned away in a row while nothing plays (see
+   * audio_engine_v2_push_pcm_wait()).  Decode task only. */
+  uint32_t phase_drop_run;
 
   /* Short publication gate shared by epoch changes and PCM insertion. */
   portMUX_TYPE publish_lock;
