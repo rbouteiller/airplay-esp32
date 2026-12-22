@@ -6,8 +6,6 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 |---|---|---|---|---|
 | `airplay2-receiver-0.3.2-Astra-esp32c5.bin` | `0.3.2-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,608 B | `DE636EF899B06531C288D5F5CAB661D436482A3E7D27DAFDBD88E497489E8DB0` |
 | `airplay2-receiver-0.3.2-Astra-factory16m.bin` | `0.3.2-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `635D78672D0BA2C7D446B90D04703AFC62DB2D4C2AC4F8C3106A0EABAFEAFBCB` |
-| `airplay2-receiver-0.3.1-Astra-esp32c5.bin` | `0.3.1-Astra` (2026-12-22, fixed-point VU, die temperature) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,560 B | `A074E041CA5E62E6445BB2CA2AF5582BFAB32D5F2A8E8E7781366B99814E0856` |
-| `airplay2-receiver-0.3.0-Astra-esp32c5.bin` | `0.3.0-Astra` (2026-12-22, VU meter) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,775,888 B | `6FC2848323F8ACA026ADC6E9494B1F1803BA04CD109B1A1F96AC0800CF2932B8` |
 
 Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfig.defaults.c5wroom16`.
 
@@ -57,11 +55,18 @@ fragment reassembly is on (without it every large ALAC datagram was dropped),
 RGB LED became a standard-ballistics VU meter with switchable flat/K/A
 weighting.
 
-0.3.1 moves that weighting to fixed point (the C5 has no FPU, so it was costing
-9% of the core) and reports the die temperature - `util.temp_c` plus
-`util.hist_temp` on `/api/status`, drawn as a fourth trace on the monitor.
+The meter runs in fixed point. The C5 is RV32IMAC with no FPU, so the
+per-sample flat/K/A weighting was a stream of libgcc soft-float calls — 9% of
+the core back on an active stream once the coefficients are Q28 and the state
+carries 14 bits below one int16 LSB. The die temperature comes from the sensor
+in the package, every five seconds, as `util.temp_c` and `util.hist_temp` on
+`/api/status`.
 
-0.3.2 is the same firmware with the pages it ships brought up to date: the
+Earlier builds (0.3.0, 0.3.1) are not kept here: both are superseded by these
+bytes, and a firmware directory with three near-identical 1.8 MB images in it
+invites flashing the wrong one.
+
+0.3.2 also brings the pages it ships up to date: the
 monitor is one grid carrying CPU, die temperature and free RAM over the minute,
 the detail plots fold out behind a button, PSRAM reads in kilobytes, and the
 static files answer `Cache-Control: no-store` so an upload over `/api/fs/upload`
