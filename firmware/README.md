@@ -4,8 +4,8 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 
 | File | Version | Target | Size | SHA-256 |
 |---|---|---|---|---|
-| `airplay2-receiver-0.3.9-Astra-esp32c5.bin` | `0.3.9-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `FF04AD20C85AA492CFD1C5A9EA39B98AF8CE67140CE6C040023D8AB99FE12883` |
-| `airplay2-receiver-0.3.9-Astra-factory16m.bin` | `0.3.9-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `E8C1D0E3283DAA59368AFE24EFFAD1185F74C430DE0DDADF1484FCB0E7BB03E2` |
+| `airplay2-receiver-0.3.10-Astra-esp32c5.bin` | `0.3.10-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `A8BCD2B80760AC58E06EE49EDAF6606FA8DE7BF758E4E43621AD308E012BB81F` |
+| `airplay2-receiver-0.3.10-Astra-factory16m.bin` | `0.3.10-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `717E521B3420A23A4455E43669F20AA5BF6D715DFDBC32CE61ACC1C5BA3B2EDA` |
 
 Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfig.defaults.c5wroom16`.
 
@@ -14,7 +14,7 @@ Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfi
 Over the air, from the running device (the WebUI does the same thing):
 
 ```sh
-curl -X POST --data-binary @airplay2-receiver-0.3.9-Astra-esp32c5.bin \
+curl -X POST --data-binary @airplay2-receiver-0.3.10-Astra-esp32c5.bin \
      http://<device-ip>/api/ota/update
 ```
 
@@ -22,7 +22,7 @@ Over USB (replaces the app partition only, keeps NVS settings):
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x20000 airplay2-receiver-0.3.9-Astra-esp32c5.bin
+    write-flash 0x20000 airplay2-receiver-0.3.10-Astra-esp32c5.bin
 ```
 
 On a blank or foreign chip that is not enough: the web pages live in the
@@ -33,7 +33,7 @@ merged, padded to the whole 16 MB of flash, and goes at 0x0:
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x0 airplay2-receiver-0.3.9-Astra-factory16m.bin
+    write-flash 0x0 airplay2-receiver-0.3.10-Astra-factory16m.bin
 ```
 
 Its NVS region (0x9000-0x18FFF) is left as erased flash on purpose. That region
@@ -228,3 +228,24 @@ Measured on the device: 628 lines from `I (1926)` on load, none duplicated;
 unique. A 7-case node test of the merge -- first load, reconnect with backlog,
 500 `No memory`, 403 `Forbidden`, empty 200, one dropped request, two sockets
 dying mid-reload -- passes with no duplicates and no error text in the view.
+
+0.3.10 stops asking again the questions that have already been answered. 0.3.9
+treated every unusable response as temporary: two retries, two seconds apart,
+before falling back. But a 4xx answers something about this client and an empty
+200 answers something about the history ring itself -- the firmware allocates
+the ring once at startup and warns when it cannot -- and neither can turn into a
+snapshot four seconds later. While those retries ran, `bootReady` was false and
+the socket's chunks were held back, so every load and every reconnect on such a
+device stalled for seconds before showing the replay it already had.
+
+The three answers are now told apart. A 403 is not retried and an empty 200 is
+not retried; a 500 (the copy failing under memory pressure) and a dropped
+request are, because those can clear. The fallback path itself is unchanged:
+with no snapshot, the view is rebuilt from the ring the socket replayed, and no
+connection keeps keys describing a run it could not load.
+
+Measured on the device: 0.3.10 loads 0.3.9's numbers unchanged -- history from
+`I (1926)` with no duplication, restart with the page open continuous from
+`I (1926)` -- and the 7-case node test now also asserts how many times the
+history is asked for: three times for a 500, once for a 403, once for an empty
+200, twice for one dropped request.
