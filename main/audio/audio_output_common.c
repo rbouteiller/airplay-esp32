@@ -117,6 +117,12 @@ __attribute__((weak)) uint32_t audio_output_get_underruns(void) {
   return 0;
 }
 
+__attribute__((weak)) bool
+audio_output_take_health(audio_output_health_t *health) {
+  (void)health;
+  return false;
+}
+
 __attribute__((weak)) audio_channel_mode_t
 audio_output_cycle_channel_mode(void) {
   return AUDIO_CHANNEL_STEREO;

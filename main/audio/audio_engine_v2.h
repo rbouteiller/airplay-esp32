@@ -63,6 +63,10 @@ typedef struct {
   /* Fades the stream in and out where the scheduler starts and stops it, so
    * a pause, skip or seek does not click.  Render (playback task) only. */
   audio_declick_t declick;
+  /* Samples of rendered stream audio at full scale (+/-32767): the decoder
+   * clipped, or the track itself is clipped.  Render only. */
+  uint64_t clipped_samples;
+  uint64_t clipped_samples_logged;
 
   /* Short publication gate shared by epoch changes and PCM insertion. */
   portMUX_TYPE publish_lock;

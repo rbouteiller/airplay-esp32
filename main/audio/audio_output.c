@@ -135,12 +135,41 @@ static bool IRAM_ATTR audio_output_on_send_q_ovf(i2s_chan_handle_t handle,
   return false;
 }
 
+/* Starvation margin, measured on every refill (playback task only). */
+static uint32_t s_health_min_queued = UINT32_MAX; /* frames */
+static uint32_t s_health_max_gap_us;
+static int64_t s_health_last_write_us;
+
+static inline void health_before_write(void) {
+  int64_t at_us = 0;
+  uint32_t queued = 0;
+  if (output_cursor_depth(&s_cursor, s_output_rate, esp_timer_get_time, &at_us,
+                          &queued) &&
+      queued < s_health_min_queued) {
+    s_health_min_queued = queued;
+  }
+  const int64_t now = esp_timer_get_time();
+  if (s_health_last_write_us > 0) {
+    const int64_t gap = now - s_health_last_write_us;
+    if (gap > 0 && (uint64_t)gap > s_health_max_gap_us) {
+      s_health_max_gap_us =
+          gap > (int64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)gap;
+    }
+  }
+}
+
+static inline void health_after_write(void) {
+  s_health_last_write_us = esp_timer_get_time();
+}
+
 /* The playback task's only way to the driver: whole descriptors. */
 static bool write_descs(void *ctx, const void *data, size_t bytes) {
   (void)ctx;
   size_t written = 0;
+  health_before_write();
   const esp_err_t err =
       i2s_channel_write(tx_handle, data, bytes, &written, portMAX_DELAY);
+  health_after_write();
   if (err == ESP_OK && written == bytes) {
     output_cursor_wrote(&s_cursor, (uint32_t)(written / OUT_FRAME_BYTES));
     return true;
@@ -660,7 +689,10 @@ void audio_output_start(void) {
   playback_running = true;
   output_cursor_writer_started(&s_cursor);
   audio_delay_reset();
-  xTaskCreatePinnedToCore(playback_task, "audio_play", 4096, NULL,
+  s_health_last_write_us = 0;
+  s_health_min_queued = UINT32_MAX;
+  s_health_max_gap_us = 0;
+  xTaskCreatePinnedToCore(playback_task, "audio_play", 5120, NULL,
                           AUDIO_PLAYBACK_TASK_PRIORITY, &playback_task_handle,
                           PLAYBACK_CORE);
 }
@@ -903,6 +935,21 @@ uint32_t audio_output_get_common_delay_us(void) {
   const uint32_t samples =
       (uint32_t)(((uint64_t)us * rate + 500000U) / 1000000U);
   return (uint32_t)(((uint64_t)samples * 1000000U + rate / 2U) / rate);
+}
+
+bool audio_output_take_health(audio_output_health_t *health) {
+  if (!health || s_spdif) {
+    return false;
+  }
+  const uint32_t rate = s_output_rate ? s_output_rate : OUTPUT_RATE;
+  health->min_queue_us =
+      s_health_min_queued == UINT32_MAX
+          ? 0U
+          : (uint32_t)(((uint64_t)s_health_min_queued * 1000000ULL) / rate);
+  health->max_gap_us = s_health_max_gap_us;
+  s_health_min_queued = UINT32_MAX;
+  s_health_max_gap_us = 0;
+  return true;
 }
 
 /* With two amplifiers the DAC configuration already fixes the routing, so a

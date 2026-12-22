@@ -6,6 +6,8 @@
 #include <inttypes.h>
 #include <string.h>
 
+#include "audio_output.h"
+#include "audio_rt_log.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -46,6 +48,8 @@ esp_err_t audio_engine_v2_init(audio_engine_v2_t *engine,
   audio_scheduler_init(&engine->scheduler, preroll_samples, 1000000LL);
   engine->playing = false;
   audio_declick_reset(&engine->declick);
+  /* The playback task logs through this, never through the console. */
+  audio_rt_log_init();
   engine->initialized = true;
   audio_scheduler_begin_epoch(&engine->scheduler,
                               audio_epoch_get(&engine->epoch), 0);
@@ -500,10 +504,18 @@ size_t audio_engine_v2_render(audio_engine_v2_t *engine,
   audio_declick_process(&engine->declick, out, produced,
                         (uint8_t)engine->format.channels,
                         engine->scheduler.state == AUDIO_SCHED_PLAYING);
+  if (engine->scheduler.state == AUDIO_SCHED_PLAYING) {
+    const size_t n = produced * (size_t)engine->format.channels;
+    uint32_t clipped = 0;
+    for (size_t i = 0; i < n; i++) {
+      clipped += (out[i] >= 32767 || out[i] <= -32767) ? 1U : 0U;
+    }
+    engine->clipped_samples += clipped;
+  }
 
   if (state_before != AUDIO_SCHED_PLAYING &&
       engine->scheduler.state == AUDIO_SCHED_PLAYING) {
-    ESP_LOGI(
+    audio_rt_logi(
         TAG,
         "start decision: epoch=%" PRIu32 " wanted=%" PRIu32 " start=%" PRIu32
         " delta=%" PRId32 " blocks=%u attempts=%" PRIu64 " fallback=%" PRIu64,
@@ -560,19 +572,75 @@ size_t audio_engine_v2_render(audio_engine_v2_t *engine,
     const uint32_t new_trims =
         engine->scheduler.drift_servo_trims - engine->drift_servo_trims_logged;
     engine->drift_servo_trims_logged = engine->scheduler.drift_servo_trims;
-    ESP_LOGI(TAG,
-             "playout: raw=%s%" PRIu32 ".%03" PRIu32 " ms span=%" PRId32
-             " us filt=%s%" PRIu32 ".%03" PRIu32 " ms (%" PRId32
-             " smp) drift=%" PRId32 " ppm trims=%" PRIu32 "/s (%" PRIu32
-             ") steps=%" PRIu32 " buffered=%u concealed=%" PRIu64
-             " holes=%" PRIu64 " (+%" PRIu64 ")",
-             raw_us < 0 ? "-" : "", raw_abs_us / 1000U, raw_abs_us % 1000U,
-             span_us, filtered_us < 0 ? "-" : "", filtered_abs_us / 1000U,
-             filtered_abs_us % 1000U, filtered_samples,
-             engine->scheduler.estimated_drift_ppm, new_trims,
-             engine->scheduler.drift_servo_trims, engine->scheduler.drift_steps,
-             (unsigned)audio_timeline_count(&engine->timeline),
-             engine->concealed_samples, engine->conceal_events, new_conceals);
+    /* Output health: underruns are the DAC running dry (heard as a click),
+     * dma_min how close the window came to one, gap_max the longest the
+     * playback task was away from the ring. */
+    static uint32_t s_underruns_logged;
+    const uint32_t underruns = audio_output_get_underruns();
+    const uint32_t new_underruns = underruns - s_underruns_logged;
+    s_underruns_logged = underruns;
+    audio_output_health_t health = {0};
+    const bool have_health = audio_output_take_health(&health);
+
+    /* Measured every second, printed every second only with detailed logs
+     * on, or when something went wrong (the DAC ran dry, audio was lost,
+     * the playout was stepped).  Otherwise one line every 10 s sums up. */
+    static struct {
+      uint32_t lines;
+      uint32_t trims;
+      uint64_t conceals;
+      uint32_t underruns;
+      uint32_t dma_min_us;
+      uint32_t gap_max_us;
+      uint32_t steps_logged;
+      int64_t last_print_us;
+    } w = {.dma_min_us = UINT32_MAX};
+    w.lines++;
+    w.trims += new_trims;
+    w.conceals += new_conceals;
+    w.underruns += new_underruns;
+    if (have_health) {
+      if (health.min_queue_us < w.dma_min_us) {
+        w.dma_min_us = health.min_queue_us;
+      }
+      if (health.max_gap_us > w.gap_max_us) {
+        w.gap_max_us = health.max_gap_us;
+      }
+    }
+    const bool eventful = new_underruns > 0U || new_conceals > 0U ||
+                          engine->scheduler.drift_steps != w.steps_logged;
+    if (eventful || now_us - w.last_print_us >= 10000000LL) {
+      const uint32_t dma_min_us =
+          w.dma_min_us == UINT32_MAX ? 0U : w.dma_min_us;
+      /* Formatted here, printed by a low-priority task: this is the I2S
+       * playback task, which must not wait on the console. */
+      audio_rt_logi(
+          TAG,
+          "playout: raw=%s%" PRIu32 ".%03" PRIu32 " ms span=%" PRId32
+          " us filt=%s%" PRIu32 ".%03" PRIu32 " ms (%" PRId32
+          " smp) drift=%" PRId32 " ppm trims=+%" PRIu32 " (%" PRIu32
+          ") steps=%" PRIu32 " buffered=%u concealed=%" PRIu64 " holes=%" PRIu64
+          " (+%" PRIu64 ") xruns=%" PRIu32 " (+%" PRIu32 ") dma_min=%" PRIu32
+          ".%" PRIu32 " ms gap_max=%" PRIu32 ".%" PRIu32 " ms clip=%" PRIu64
+          " (+%" PRIu64 ") over %" PRIu32 " s",
+          raw_us < 0 ? "-" : "", raw_abs_us / 1000U, raw_abs_us % 1000U,
+          span_us, filtered_us < 0 ? "-" : "", filtered_abs_us / 1000U,
+          filtered_abs_us % 1000U, filtered_samples,
+          engine->scheduler.estimated_drift_ppm, w.trims,
+          engine->scheduler.drift_servo_trims, engine->scheduler.drift_steps,
+          (unsigned)audio_timeline_count(&engine->timeline),
+          engine->concealed_samples, engine->conceal_events, w.conceals,
+          underruns, w.underruns, dma_min_us / 1000U,
+          (dma_min_us % 1000U) / 100U, w.gap_max_us / 1000U,
+          (w.gap_max_us % 1000U) / 100U, engine->clipped_samples,
+          engine->clipped_samples - engine->clipped_samples_logged, w.lines);
+      engine->clipped_samples_logged = engine->clipped_samples;
+      const int64_t keep_print_us = now_us;
+      memset(&w, 0, sizeof(w));
+      w.dma_min_us = UINT32_MAX;
+      w.steps_logged = engine->scheduler.drift_steps;
+      w.last_print_us = keep_print_us;
+    }
   }
   return produced;
 }
