@@ -44,7 +44,15 @@
 //   I2S_DMA_DESC_NUM × I2S_DMA_FRAME_NUM
 // which at OUTPUT_RATE gives the hardware pipeline delay in µs.
 // Keep these in sync with the i2s_chan_config_t initialisation below.
-#define I2S_DMA_DESC_NUM  8
+// The ESP32-S3 has the internal RAM for a deeper ring: 12 x 256 frames is
+// ~70 ms at 44.1 kHz instead of ~46 ms, more margin before a stall of the
+// playback task (a Wi-Fi burst, a flash write) empties it and the DAC clicks.
+// The timing model reads the live depth, so sync is unaffected.
+#if CONFIG_IDF_TARGET_ESP32S3
+#define I2S_DMA_DESC_NUM 12
+#else
+#define I2S_DMA_DESC_NUM 8
+#endif
 #define I2S_DMA_FRAME_NUM 256
 
 // Sample words on the I2S line, by the board config's "i2s.bits". 16-bit

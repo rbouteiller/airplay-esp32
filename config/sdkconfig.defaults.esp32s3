@@ -36,3 +36,11 @@ CONFIG_LV_FONT_MONTSERRAT_14=y
 CONFIG_LV_FONT_MONTSERRAT_16=y
 CONFIG_LV_FONT_MONTSERRAT_24=y
 CONFIG_LV_FONT_DEFAULT_MONTSERRAT_14=y
+
+# Keep lwIP's tcpip thread (priority 18) on core 0 beside the Wi-Fi task.
+# Left free to run on either core, it lands on core 1 whenever Wi-Fi is busy
+# on core 0 -- exactly when a skip, a seek or a volume sweep brings a burst
+# of traffic -- and preempts the I2S playback task (priority 9) there for as
+# long as the burst lasts.  If that outlasts the DMA ring, the DAC runs dry
+# and clicks.  The UAC build already pins it for the same reason.
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
