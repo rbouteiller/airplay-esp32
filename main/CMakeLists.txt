@@ -2,6 +2,7 @@ set( SRC_FILES
     "main.c"
     "alac_magic_cookie.c"
     "settings.c"
+    "log_detail.c"
     "audio/audio_receiver.c"
     "audio/audio_stream.c"
     "audio/audio_stream_realtime.c"

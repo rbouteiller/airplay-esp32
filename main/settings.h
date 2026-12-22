@@ -223,6 +223,10 @@ esp_err_t settings_set_sendspin_enabled(bool enabled);
 esp_err_t settings_get_wifi_tx_power(uint8_t *quarter_dbm);
 esp_err_t settings_set_wifi_tx_power(uint8_t quarter_dbm);
 
+/** Detailed (diagnostic) logs on or off; off when never saved. */
+esp_err_t settings_get_log_detail(bool *on);
+esp_err_t settings_set_log_detail(bool on);
+
 esp_err_t settings_get_led_brightness(uint8_t *brightness);
 
 /**

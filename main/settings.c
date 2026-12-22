@@ -46,6 +46,7 @@ static const char *TAG = "settings";
 #define NVS_KEY_CH_TRIM        "ch_trim"
 #define NVS_KEY_SENDSPIN       "ss_en"
 #define NVS_KEY_WIFI_TX_POWER  "wifi_txp"
+#define NVS_KEY_LOG_DETAIL     "log_detail"
 
 #define MAX_WIFI_SSID_LEN     32
 #define MAX_WIFI_PASSWORD_LEN 64
@@ -1318,7 +1319,7 @@ esp_err_t settings_set_sendspin_enabled(bool enabled) {
 #endif
 
 /* ================================================================== */
-/*  Wi-Fi transmit power                                               */
+/*  Wi-Fi transmit power, detailed logs                                */
 /* ================================================================== */
 
 static esp_err_t get_u8(const char *key, uint8_t *out) {
@@ -1364,4 +1365,18 @@ esp_err_t settings_set_wifi_tx_power(uint8_t quarter_dbm) {
              (quarter_dbm % 4U) * 25U);
   }
   return err;
+}
+
+esp_err_t settings_get_log_detail(bool *on) {
+  if (!on) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  uint8_t v = 0;
+  esp_err_t err = get_u8(NVS_KEY_LOG_DETAIL, &v);
+  *on = err == ESP_OK && v != 0;
+  return err;
+}
+
+esp_err_t settings_set_log_detail(bool on) {
+  return set_u8(NVS_KEY_LOG_DETAIL, on ? 1U : 0U);
 }

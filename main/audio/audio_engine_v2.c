@@ -8,6 +8,7 @@
 
 #include "audio_output.h"
 #include "audio_rt_log.h"
+#include "log_detail.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -647,7 +648,8 @@ size_t audio_engine_v2_render(audio_engine_v2_t *engine,
     }
     const bool eventful = new_underruns > 0U || new_conceals > 0U ||
                           engine->scheduler.drift_steps != w.steps_logged;
-    if (eventful || now_us - w.last_print_us >= 10000000LL) {
+    if (log_detail_enabled() || eventful ||
+        now_us - w.last_print_us >= 10000000LL) {
       const uint32_t dma_min_us =
           w.dma_min_us == UINT32_MAX ? 0U : w.dma_min_us;
       /* Formatted here, printed by a low-priority task: this is the I2S

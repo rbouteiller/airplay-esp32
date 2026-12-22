@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "web_server.h"
+#include "log_detail.h"
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -708,6 +709,36 @@ static esp_err_t wifi_txpower_post_handler(httpd_req_t *req) {
   } else {
     cJSON_AddBoolToObject(response, "success", false);
     cJSON_AddStringToObject(response, "error", "Expected {\"dbm\": 2-20}");
+  }
+  cJSON_Delete(json);
+  send_json(req, response);
+  return ESP_OK;
+}
+
+static esp_err_t log_detail_get_handler(httpd_req_t *req) {
+  cJSON *json = cJSON_CreateObject();
+  cJSON_AddBoolToObject(json, "detailed", log_detail_enabled());
+  cJSON_AddBoolToObject(json, "success", true);
+  send_json(req, json);
+  return ESP_OK;
+}
+
+static esp_err_t log_detail_post_handler(httpd_req_t *req) {
+  cJSON *json = recv_json(req);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+  cJSON *response = cJSON_CreateObject();
+  cJSON *val = cJSON_GetObjectItem(json, "detailed");
+  if (val && cJSON_IsBool(val)) {
+    const bool saved = log_detail_set(cJSON_IsTrue(val));
+    cJSON_AddBoolToObject(response, "success", saved);
+    cJSON_AddBoolToObject(response, "detailed", log_detail_enabled());
+  } else {
+    cJSON_AddBoolToObject(response, "success", false);
+    cJSON_AddStringToObject(response, "error",
+                            "Expected {\"detailed\": true|false}");
   }
   cJSON_Delete(json);
   send_json(req, response);
@@ -4047,7 +4078,7 @@ esp_err_t web_server_start(uint16_t port) {
   // Slots are allocated up front and httpd_register_uri_handler failures are
   // unchecked, so an undercount silently drops whatever registers last, which
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
-  config.max_uri_handlers = 54; // 48 here + /ws/logs, plus 5 spare
+  config.max_uri_handlers = 56; // 50 here + /ws/logs, plus 5 spare
 #ifdef CONFIG_BT_A2DP_ENABLE
   config.max_uri_handlers += 2; // bluetooth mode get/post
 #endif
@@ -4161,6 +4192,14 @@ esp_err_t web_server_start(uint16_t port) {
                                        .method = HTTP_POST,
                                        .handler = wifi_txpower_post_handler};
   register_uri(&wifi_txpower_post_uri);
+  httpd_uri_t log_detail_get_uri = {.uri = "/api/log/detail",
+                                    .method = HTTP_GET,
+                                    .handler = log_detail_get_handler};
+  register_uri(&log_detail_get_uri);
+  httpd_uri_t log_detail_post_uri = {.uri = "/api/log/detail",
+                                     .method = HTTP_POST,
+                                     .handler = log_detail_post_handler};
+  register_uri(&log_detail_post_uri);
 
   httpd_uri_t channel_mode_get_uri = {.uri = "/api/audio/channel",
                                       .method = HTTP_GET,
