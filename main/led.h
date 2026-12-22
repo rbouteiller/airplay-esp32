@@ -49,12 +49,25 @@ esp_err_t led_set_brightness(uint8_t brightness);
  */
 uint8_t led_get_brightness(void);
 
-/**
- * Set the VU meter shaping.  @p floor_db10 and @p ceil_db10 are the RMS levels
- * (tenths of dBFS) that map to just-visible and full-scale, @p gamma_x100 is the
- * curve strength (25 = ^0.25, 100 = linear).  Persists to NVS.
- */
-esp_err_t led_set_vu_params(int floor_db10, int ceil_db10, int gamma_x100);
+/** Level weighting applied ahead of the VU detector. */
+typedef enum {
+  LED_VU_WEIGHT_FLAT = 0, // the standard VU: flat 35 Hz - 15 kHz, bass-heavy on music
+  LED_VU_WEIGHT_K = 1,    // ITU-R BS.1770 K-weighting: +4 dB above 2 kHz, -2 dB at 40 Hz
+  LED_VU_WEIGHT_A = 2,    // IEC 61672 A-weighting: -19 dB at 100 Hz, bright and mid-forward
+  LED_VU_WEIGHT_COUNT = 3,
+} led_vu_weight_t;
 
-/** Read back the active VU shaping. */
-void led_get_vu_params(int *floor_db10, int *ceil_db10, int *gamma_x100);
+/**
+ * Set the VU meter scale.  @p floor_db10 and @p ceil_db10 are the weighted
+ * average levels (tenths of dBFS) that map to dark and to full brightness; the
+ * meter is a straight dB VU in between, with fixed 300 ms ballistics
+ * (IEC 60268-17).  @p weight is a led_vu_weight_t.  Persists to NVS.
+ */
+esp_err_t led_set_vu_params(int floor_db10, int ceil_db10, int weight);
+
+/** Read back the active VU scale. */
+void led_get_vu_params(int *floor_db10, int *ceil_db10, int *weight);
+
+/** What the meter is showing right now: bar position 0..1 and the dBFS that
+ *  produced it, after weighting.  For reading the scale back over the API. */
+void led_get_meter(float *norm, float *db);

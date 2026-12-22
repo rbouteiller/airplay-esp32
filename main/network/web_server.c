@@ -719,17 +719,21 @@ static esp_err_t metadata_post_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
-// ---- LED VU shaping -------------------------------------------------------
-// floor/ceiling are tenths of dBFS, gamma is x100.  These were hard-coded
-// (200/16000 RMS, ^0.25) until they were made tunable at runtime.
+// ---- LED VU scale -----------------------------------------------------------
+// floor/ceiling are tenths of dBFS on a straight dB VU; weight picks the level
+// weighting (0 flat, 1 K, 2 A).  The 300 ms ballistics are fixed in firmware.
 static esp_err_t led_vu_get_handler(httpd_req_t *req) {
-  int floor_db10 = -443, ceil_db10 = -62, gamma = 25;
-  led_get_vu_params(&floor_db10, &ceil_db10, &gamma);
+  int floor_db10 = -300, ceil_db10 = 0, weight = 1;
+  led_get_vu_params(&floor_db10, &ceil_db10, &weight);
 
   cJSON *json = cJSON_CreateObject();
   cJSON_AddNumberToObject(json, "floor_db10", floor_db10);
   cJSON_AddNumberToObject(json, "ceil_db10", ceil_db10);
-  cJSON_AddNumberToObject(json, "gamma_x100", gamma);
+  cJSON_AddNumberToObject(json, "weight", weight);
+  float norm = 0.0f, db = -100.0f;
+  led_get_meter(&norm, &db);
+  cJSON_AddNumberToObject(json, "norm", norm);
+  cJSON_AddNumberToObject(json, "db10", (int)lroundf(db * 10.0f));
   cJSON_AddBoolToObject(json, "success", true);
   char *json_str = cJSON_Print(json);
   httpd_resp_set_type(req, "application/json");
@@ -795,33 +799,34 @@ static esp_err_t led_vu_post_handler(httpd_req_t *req) {
     return ESP_FAIL;
   }
 
-  int floor_db10 = -443, ceil_db10 = -62, gamma = 25;
-  led_get_vu_params(&floor_db10, &ceil_db10, &gamma);
+  int floor_db10 = -300, ceil_db10 = 0, weight = 1;
+  led_get_vu_params(&floor_db10, &ceil_db10, &weight);
 
   cJSON *v = cJSON_GetObjectItem(json, "floor_db10");
   if (v && cJSON_IsNumber(v)) floor_db10 = (int)v->valuedouble;
   v = cJSON_GetObjectItem(json, "ceil_db10");
   if (v && cJSON_IsNumber(v)) ceil_db10 = (int)v->valuedouble;
-  v = cJSON_GetObjectItem(json, "gamma_x100");
-  if (v && cJSON_IsNumber(v)) gamma = (int)v->valuedouble;
+  v = cJSON_GetObjectItem(json, "weight");
+  if (v && cJSON_IsNumber(v)) weight = (int)v->valuedouble;
   cJSON_Delete(json);
 
-  // Clamp: floor -70..-20 dBFS, ceiling -40..0 dBFS, gamma 0.10..1.00, and keep
+  // Clamp: floor -70..-20 dBFS, ceiling -40..0 dBFS, weight flat/K/A, and keep
   // at least 6 dB of window so the meter can never divide by ~zero.
   if (floor_db10 < -700) floor_db10 = -700;
   if (floor_db10 > -200) floor_db10 = -200;
   if (ceil_db10 < -400) ceil_db10 = -400;
   if (ceil_db10 > 0) ceil_db10 = 0;
   if (ceil_db10 < floor_db10 + 60) ceil_db10 = floor_db10 + 60;
-  if (gamma < 10) gamma = 10;
-  if (gamma > 100) gamma = 100;
+  if (weight < 0) weight = 0;
+  if (weight > 2) weight = 2;
 
-  esp_err_t err = led_set_vu_params(floor_db10, ceil_db10, gamma);
+  esp_err_t err = led_set_vu_params(floor_db10, ceil_db10, weight);
+  led_get_vu_params(&floor_db10, &ceil_db10, &weight);
 
   cJSON *resp = cJSON_CreateObject();
   cJSON_AddNumberToObject(resp, "floor_db10", floor_db10);
   cJSON_AddNumberToObject(resp, "ceil_db10", ceil_db10);
-  cJSON_AddNumberToObject(resp, "gamma_x100", gamma);
+  cJSON_AddNumberToObject(resp, "weight", weight);
   cJSON_AddBoolToObject(resp, "success", err == ESP_OK);
   char *out = cJSON_Print(resp);
   httpd_resp_set_type(req, "application/json");

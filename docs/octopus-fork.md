@@ -75,6 +75,48 @@ Cost: about 8 KB of internal DRAM (`internal_free` 133 KB → 125 KB idle).
   NVS and editable from the WebUI, e.g. `POST /api/audio/latency`
   (`depth_ms`, `preroll_ms`, `ap2_buffer_kb`) and `POST /api/airplay/model`.
 
+## VU meter on the single WS2812
+
+The one RGB LED doubles as a level meter while playing. What upstream had was a
+linear-RMS law with a gamma curve and a permanent floor glow; what is here now
+is a meter that behaves like the instrument it imitates.
+
+* **Ballistics.** IEC 60268-17 / ASA C16.5 movement: 300 ms to 99% of a step,
+  1.1% overshoot, and the same 300 ms on the way down. Implemented as a
+  TPT state-variable filter at `fc = 2.19 Hz`, `zeta = 0.82`, driven by the
+  measured update interval so a late tick bends the response no more than a
+  prompt one. Note `g = tan(pi*fc*T)`: the half-angle prewarp is what makes it
+  300 ms instead of 133 ms.
+* **Scale.** Straight dB, averaged (not peak) detection, floor and ceiling in
+  tenths of dBFS, default -30 / 0. No floor glow: at the floor the die is dark.
+* **Detection.** The rectified average is accumulated over the whole update
+  period and settled at 30 Hz, instead of sampling one buffer out of four.
+* **Weighting.** `POST /api/led/vu {"weight": 0|1|2}` picks flat, K (BS.1770
+  high shelf 1681.97 Hz +3.9998 dB, high pass 38.14 Hz) or A (IEC 61672, six
+  analog poles via the bilinear transform). Coefficients are designed at the
+  actual output rate at runtime and normalised so 1 kHz is 0 dB, which keeps the
+  floor/ceiling endpoints meaning what they say. Flat is what the VU standard
+  specifies; K is the useful default on music, A is there because the curve is
+  a standard people recognise.
+* `GET /api/led/vu` returns `floor_db10`, `ceil_db10`, `weight`, plus `norm`
+  (bar position) and `db10` (the dBFS that produced it), so the scale can be
+  checked from a shell instead of by eye.
+
+Two things worth remembering from building this:
+
+* A cascade of biquads normalised by dividing every numerator by the same
+  `g` ends up `g^n` loud — take the n-th root, or 1 kHz lands 0.44 dB off.
+* The weighting branch must scale int16 samples by 1/32768 like the flat branch
+  does. Miss it and the meter reads 90 dB high, which looks exactly like a
+  threshold bug: the bar sits pegged at full.
+* Cost is not free. ESP32-C5 is RV32IMAC with **no FPU**, so float biquads go
+  through libgcc soft-float: measured on one AAC stream, flat 460‰, K 639‰,
+  A 802‰ of one core. A fixed-point (Q30) biquad would take most of that back.
+
+The boot-time colour sweep (RED, GREEN, BLUE, WHITE, 2 s each, logged with
+uptime) is kept deliberately: a board frozen on one colour hung after that step,
+and a board that never lights up hung before the strip came up.
+
 ## mDNS
 
 The advertised model identifier is configurable (`POST /api/airplay/model`).

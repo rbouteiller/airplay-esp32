@@ -195,14 +195,14 @@ esp_err_t settings_get_led_brightness(uint8_t *brightness);
 esp_err_t settings_set_led_brightness(uint8_t brightness);
 
 /**
- * Get the VU meter shaping: floor and ceiling in tenths of dBFS, and a gamma
+ * Get the VU meter scale: floor and ceiling in tenths of dBFS, and a weighting
  * multiplier of 100 (25 = 0.25).  Defaults reproduce the original hard-coded
  * 200/16000 RMS window with a 0.25 curve.
  */
-esp_err_t settings_get_led_vu(int *floor_db10, int *ceil_db10, int *gamma_x100);
+esp_err_t settings_get_led_vu(int *floor_db10, int *ceil_db10, int *weight);
 
 /** Save the VU meter shaping. Values are expected to be already clamped. */
-esp_err_t settings_set_led_vu(int floor_db10, int ceil_db10, int gamma_x100);
+esp_err_t settings_set_led_vu(int floor_db10, int ceil_db10, int weight);
 
 // ---- AirPlay latency tunables ----
 //

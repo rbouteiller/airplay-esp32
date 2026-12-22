@@ -4,7 +4,7 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 
 | File | Version | Target | Size | SHA-256 |
 |---|---|---|---|---|
-| `airplay2-receiver-0.3.0-Octopus-esp32c5.bin` | `0.3.0-Octopus` | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,764,992 B | `8FAB9440C1D81EC8559494E0DDA5A9A7CFD8CBBFE8FCC4185D96C66E0BE4D59D` |
+| `airplay2-receiver-0.3.0-Octopus-esp32c5.bin` | `0.3.0-Octopus` (2026-12-22, VU meter) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,775,888 B | `36A5D39F7BF46DBCFE8BAB5AAC1B2B90794DC7427E9E8600BB1006BD85816A9D` |
 
 Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfig.defaults.c5wroom16`.
 
@@ -32,4 +32,6 @@ Full chip erase + partitions: use `build/bootloader/bootloader.bin` at `0x2000`,
 
 See [`docs/octopus-fork.md`](../docs/octopus-fork.md). The short version: IPv4
 fragment reassembly is on (without it every large ALAC datagram was dropped),
-24-bit ALAC decodes at all, and the WebUI grew a resource monitor.
+24-bit ALAC decodes at all, the WebUI grew a resource monitor, and the single
+RGB LED became a standard-ballistics VU meter with switchable flat/K/A
+weighting.

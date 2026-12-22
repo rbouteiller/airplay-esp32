@@ -23,12 +23,13 @@ static const char *TAG = "settings";
 #define NVS_KEY_DEVICE_NAME    "device_name"
 #define NVS_KEY_AIRPLAY_MODEL  "ap_model"
 #define NVS_KEY_LED_BRIGHTNESS "led_bright"
-// VU meter shaping, stored in tenths of a dBFS so it reads the same way the
-// audio path is measured.  Floor/ceiling are the RMS levels that map to "just
-// visible" and "full scale"; gamma bends the curve between them.
+// VU meter scale, stored in tenths of a dBFS so it reads the same way the audio
+// path is measured.  Floor/ceiling are the average levels that map to dark and
+// to full brightness; the law between them is a straight dB VU.  The gamma key
+// is kept only so units that stored it still load; nothing reads it any more.
 #define NVS_KEY_LED_VU_FLOOR "led_vu_flr"
 #define NVS_KEY_LED_VU_CEIL  "led_vu_cei"
-#define NVS_KEY_LED_VU_GAMMA "led_vu_gam"
+#define NVS_KEY_LED_VU_WEIGHT "led_vu_wgt"
 #define NVS_KEY_CHANNEL_MODE   "chan_mode"
 #define NVS_KEY_SUB_OFFSET     "sub_off"
 #define NVS_KEY_AMP_GAIN       "amp_gain"
@@ -471,24 +472,24 @@ esp_err_t settings_get_led_brightness(uint8_t *brightness) {
   return err;
 }
 
-esp_err_t settings_get_led_vu(int *floor_db10, int *ceil_db10, int *gamma_x100) {
+esp_err_t settings_get_led_vu(int *floor_db10, int *ceil_db10, int *weight) {
   nvs_handle_t nvs;
   esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
   if (err != ESP_OK) {
     return err;
   }
   int32_t v = 0;
-  *floor_db10 = -443;
-  *ceil_db10 = -62;
-  *gamma_x100 = 25;
+  *floor_db10 = -300;
+  *ceil_db10 = 0;
+  *weight = 1; // K weighting
   if (nvs_get_i32(nvs, NVS_KEY_LED_VU_FLOOR, &v) == ESP_OK) *floor_db10 = (int)v;
   if (nvs_get_i32(nvs, NVS_KEY_LED_VU_CEIL, &v) == ESP_OK) *ceil_db10 = (int)v;
-  if (nvs_get_i32(nvs, NVS_KEY_LED_VU_GAMMA, &v) == ESP_OK) *gamma_x100 = (int)v;
+  if (nvs_get_i32(nvs, NVS_KEY_LED_VU_WEIGHT, &v) == ESP_OK) *weight = (int)v;
   nvs_close(nvs);
   return ESP_OK;
 }
 
-esp_err_t settings_set_led_vu(int floor_db10, int ceil_db10, int gamma_x100) {
+esp_err_t settings_set_led_vu(int floor_db10, int ceil_db10, int weight) {
   nvs_handle_t nvs;
   esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
   if (err != ESP_OK) {
@@ -496,7 +497,7 @@ esp_err_t settings_set_led_vu(int floor_db10, int ceil_db10, int gamma_x100) {
   }
   nvs_set_i32(nvs, NVS_KEY_LED_VU_FLOOR, (int32_t)floor_db10);
   nvs_set_i32(nvs, NVS_KEY_LED_VU_CEIL, (int32_t)ceil_db10);
-  nvs_set_i32(nvs, NVS_KEY_LED_VU_GAMMA, (int32_t)gamma_x100);
+  nvs_set_i32(nvs, NVS_KEY_LED_VU_WEIGHT, (int32_t)weight);
   err = nvs_commit(nvs);
   nvs_close(nvs);
   return err;

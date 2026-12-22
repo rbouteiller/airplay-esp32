@@ -3,6 +3,7 @@
 
 #include "led.h"
 
+#include "audio_output.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -390,30 +391,28 @@ static void rgb_led_set_mode(led_mode_t mode) {
     break;
   }
   case LED_VU:
-    // Handled by led_audio_feed
+    // Handled by led_audio_feed. Dark until then, or the last colour some other
+    // mode left on the die stays lit (the boot sweep used to strand white here).
+    rgb_led_clear();
     break;
   default:
     break;
   }
 }
 
-static void rgb_led_set_vu(float norm, float bass_ratio) {
+static void rgb_led_set_vu(float norm) {
   if (s_rgb_mode != LED_VU || !s_rgb_strip) {
     return;
   }
-
-  (void)bass_ratio;
 
   if (s_brightness == 0) {
     rgb_led_clear();
     return;
   }
 
-  // The gamma curve is applied once in audio_feed() so both outputs share it.
+  // No floor glow: at -30 dBFS the meter is meant to be dark, and the old
+  // 8/255 lift kept it visibly lit however far down the needle sat.
   uint8_t val = (uint8_t)(norm * (float)s_brightness);
-  if (val < 8) {
-    val = 8; // keep a faint amber glow during silent passages
-  }
 
   // Amber (255, 90, 0) scaled by val.
   rgb_led_set_color(val, (uint8_t)((uint16_t)val * 90 / 255), 0);
@@ -432,9 +431,8 @@ static void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b) {
 }
 static void rgb_led_clear(void) {
 }
-static void rgb_led_set_vu(float norm, float bass_ratio) {
+static void rgb_led_set_vu(float norm) {
   (void)norm;
-  (void)bass_ratio;
 }
 #endif
 
@@ -513,28 +511,38 @@ static void render_state(led_state_t state) {
   }
 }
 
+static void vu_reset(void);
+
 static void apply_state(led_state_t state) {
   s_prev_state = s_current_state;
   s_current_state = state;
 
   ESP_LOGI(TAG, "LED state change: %d -> %d", s_prev_state, state);
+  // Any state change puts the needle back at rest; a stream that starts later
+  // must not inherit the position of the one before it.
+  vu_reset();
   render_state(state);
 }
 
-// Boot-time channel probe: RED, GREEN, BLUE, WHITE, 2 s each. Runs after the
-// initial standby render and restores it on exit (previously it cleared the
-// LED and nothing redrew it, leaving the board dark until the first event).
+// Boot-time channel probe: RED, GREEN, BLUE, WHITE, 2 s each. It doubles as a
+// liveness marker - a board frozen on one colour hung somewhere after that
+// step, and a board that never lights up at all hung before the strip was
+// up, so the colour it is stuck on says how far the boot got.
 static void rgb_sweep_task(void *arg) {
   (void)arg;
   static const uint8_t cols[4][3] = {
       {80, 0, 0}, {0, 80, 0}, {0, 0, 80}, {80, 80, 80}};
   static const char *names[4] = {"RED", "GREEN", "BLUE", "WHITE"};
+  ESP_LOGW(TAG, "SWEEP start at %lld ms", esp_timer_get_time() / 1000);
+  vTaskDelay(pdMS_TO_TICKS(500)); // dark beat, so "never lit" is unambiguous
   for (int i = 0; i < 4; i++) {
     rgb_led_set_color(cols[i][0], cols[i][1], cols[i][2]);
-    ESP_LOGW(TAG, "SWEEP step %d: ask %s", i + 1, names[i]);
+    ESP_LOGW(TAG, "SWEEP step %d/4 %s at %lld ms", i + 1, names[i],
+             esp_timer_get_time() / 1000);
     vTaskDelay(pdMS_TO_TICKS(2000));
   }
-  ESP_LOGW(TAG, "SWEEP done, restoring state %d", s_current_state);
+  ESP_LOGW(TAG, "SWEEP done at %lld ms, restoring state %d",
+           esp_timer_get_time() / 1000, s_current_state);
   render_state(s_current_state);
   vTaskDelete(NULL);
 }
@@ -566,29 +574,227 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
 // Audio VU Processing
 // ============================================================================
 
-#define SILENCE_THRESH     200
 #define UPDATE_INTERVAL_US (1000000 / 30) // ~30 Hz
 
-// VU shaping.  This used to be a hard-coded 200 / 16000 RMS window with a fixed
-// ^0.25 curve; both are now tunable so the meter can be matched to the material
-// and to the listening level without a reflash.
-static int s_vu_floor_db10 = -443; // 200/32768  = -44.3 dBFS
-static int s_vu_ceil_db10 = -62;   // 16000/32768 = -6.2 dBFS
-static int s_vu_gamma_x100 = 25;   // 0.25
-static float s_vu_floor_rms = 200.0f;
-static float s_vu_span_rms = 15800.0f;
+// The meter follows the broadcast VU convention (IEC 60268-17 / ASA C16.5):
+//
+//   detector    average-reading, like the moving-coil movement it emulates.
+//               A VU movement responds to the mean of the rectified signal,
+//               not to RMS, and is calibrated so a sine reads its own RMS -
+//               that is what makes 0 dBFS mean "a full-scale sine".  For a
+//               sine, mean|x| = (2/pi)A and RMS = A/sqrt(2), so multiplying
+//               the mean by (pi/2)/sqrt(2) = 1.1107 puts it back on the RMS
+//               scale.  Music reads 1-3 dB low, which is what a real VU does.
+//   scale       straight dB between the floor and the ceiling; the VU scale is
+//               a dB scale, one dB per dB all the way up.
+//   ballistics  a single second-order movement: 300 ms to 99 % of a step with
+//               1-1.5 % overshoot, identical going up and coming down.  A
+//               needle has no separate attack and release, so neither has this.
+//   weighting   flat is what the standard specifies and it is why a flat meter
+//               on music is driven almost entirely by the bass (music carries
+//               10-20 dB more energy below 200 Hz than above 2 kHz).  K and A
+//               are offered for a meter that follows the mids instead.
+#define VU_DAMPING    0.82f      // zeta, 1.1 % overshoot
+#define VU_NATURAL_HZ 2.19f      // 13.76 rad/s, sized for t99 = 300 ms at zeta 0.82
+#define VU_SINE_CAL   1.1107207f // (pi/2) / sqrt(2)
+#define VU_TWO_PI     6.283185307f
+#define VU_DT_MAX     0.05f      // never integrate more than one 50 ms step
 
-// tenths of dBFS -> RMS on the int16 scale, plus the derived span
+// -30 dBFS dark, 0 dBFS full: the floor is the level the player bottoms out at
+// and the ceiling is full scale.  Both stay adjustable at runtime, in dB.
+#define VU_FLOOR_DB10_DEFAULT -300
+#define VU_CEIL_DB10_DEFAULT  0
+#define VU_WEIGHT_DEFAULT     LED_VU_WEIGHT_K
+
+static int s_vu_floor_db10 = VU_FLOOR_DB10_DEFAULT;
+static int s_vu_ceil_db10 = VU_CEIL_DB10_DEFAULT;
+static int s_vu_weight = VU_WEIGHT_DEFAULT;
+static float s_vu_floor_db = -30.0f;
+static float s_vu_span_db = 30.0f;
+
+// Movement state: the two integrators of a topology-preserving state variable
+// filter.  One filter serves both directions, which is what makes the rise and
+// the fall symmetric.
+static float s_vu_ic1 = 0.0f;
+static float s_vu_ic2 = 0.0f;
+
+// ============================================================================
+// Level weighting
+// ============================================================================
+//
+//   K  ITU-R BS.1770: +4 dB high shelf at 1682 Hz (Q 0.707) into a 38 Hz high
+//      pass (Q 0.5).  Relative to 1 kHz: -5.6 dB at 40 Hz, -1.1 dB at 100 Hz,
+//      +3.1 dB at 2 kHz, +4.0 dB above 4 kHz.
+//   A  IEC 61672 A-weighting from its analytic poles: -34.5 dB at 40 Hz,
+//      -19.1 dB at 100 Hz, 0 dB at 1 kHz, +1.2 dB at 2 kHz, -2.5 dB at 10 kHz.
+//      A mid/high meter: bass-only passages fall below a -30 dBFS floor.
+//
+// Both are normalised to 0 dB at 1 kHz so a full-scale sine still tops the meter
+// out and the floor/ceiling numbers keep meaning what they say.
+typedef struct {
+  float b0, b1, b2, a1, a2;
+  float z1, z2;
+} vu_biquad_t;
+
+#define VU_MAX_SECTIONS 4
+static vu_biquad_t s_vu_eq[VU_MAX_SECTIONS];
+static int s_vu_sections = 0;
+static uint32_t s_vu_eq_fs = 0;
+static int s_vu_eq_weight = -1;
+
+static inline float vu_biquad(vu_biquad_t *q, float x) {
+  const float y = q->b0 * x + q->z1;
+  q->z1 = q->b1 * x - q->a1 * y + q->z2;
+  q->z2 = q->b2 * x - q->a2 * y;
+  return y;
+}
+
+// RBJ high shelf.
+static void vu_design_highshelf(vu_biquad_t *q, float fs, float f0,
+                                float gain_db, float qs) {
+  const float A = powf(10.0f, gain_db / 40.0f);
+  const float w0 = VU_TWO_PI * f0 / fs;
+  const float cw = cosf(w0), sw = sinf(w0);
+  const float alpha = sw / (2.0f * qs);
+  const float beta = 2.0f * sqrtf(A) * alpha;
+  const float a0 = (A + 1.0f) - (A - 1.0f) * cw + beta;
+  q->b0 = A * ((A + 1.0f) + (A - 1.0f) * cw + beta) / a0;
+  q->b1 = -2.0f * A * ((A - 1.0f) + (A + 1.0f) * cw) / a0;
+  q->b2 = A * ((A + 1.0f) + (A - 1.0f) * cw - beta) / a0;
+  q->a1 = 2.0f * ((A - 1.0f) - (A + 1.0f) * cw) / a0;
+  q->a2 = ((A + 1.0f) - (A - 1.0f) * cw - beta) / a0;
+  q->z1 = q->z2 = 0.0f;
+}
+
+// RBJ high pass.
+static void vu_design_highpass(vu_biquad_t *q, float fs, float f0, float qs) {
+  const float w0 = VU_TWO_PI * f0 / fs;
+  const float cw = cosf(w0), sw = sinf(w0);
+  const float alpha = sw / (2.0f * qs);
+  const float a0 = 1.0f + alpha;
+  q->b0 = (1.0f + cw) * 0.5f / a0;
+  q->b1 = -(1.0f + cw) / a0;
+  q->b2 = q->b0;
+  q->a1 = -2.0f * cw / a0;
+  q->a2 = (1.0f - alpha) / a0;
+  q->z1 = q->z2 = 0.0f;
+}
+
+// Real analog pole(s) (rad/s) with @p zeros zeros at the origin, mapped by the
+// bilinear transform.  That is exactly the shape the A-weighting poles come in:
+// 129.4 and 76655 occur twice, 676.7 and 4636 once.
+static void vu_design_apole(vu_biquad_t *q, float fs, float pole_rad, int zeros,
+                            int poles) {
+  const float k = pole_rad / (2.0f * fs);
+  const float zp = (1.0f - k) / (1.0f + k);
+  q->a1 = (poles == 2) ? -2.0f * zp : -zp;
+  q->a2 = (poles == 2) ? zp * zp : 0.0f;
+  if (zeros == 2) {
+    q->b0 = 1.0f;
+    q->b1 = -2.0f;
+    q->b2 = 1.0f;
+  } else if (zeros == 1) {
+    q->b0 = 1.0f;
+    q->b1 = -1.0f;
+    q->b2 = 0.0f;
+  } else {
+    // Section with more poles than zeros: the bilinear transform leaves one
+    // double zero at Nyquist per extra pole, and dropping it costs the whole
+    // 16 kHz skirt (-1 dB instead of -13 dB).
+    q->b0 = 1.0f;
+    q->b1 = (poles == 2) ? 2.0f : 1.0f;
+    q->b2 = (poles == 2) ? 1.0f : 0.0f;
+  }
+  q->z1 = q->z2 = 0.0f;
+}
+
+static float vu_eq_gain_at(float fs, float f) {
+  const float w = VU_TWO_PI * f / fs;
+  const float c1 = cosf(w), s1 = -sinf(w);
+  const float c2 = cosf(2.0f * w), s2 = -sinf(2.0f * w);
+  float mag = 1.0f;
+  for (int i = 0; i < s_vu_sections; i++) {
+    const vu_biquad_t *q = &s_vu_eq[i];
+    const float nr = q->b0 + q->b1 * c1 + q->b2 * c2;
+    const float ni = q->b1 * s1 + q->b2 * s2;
+    const float dr = 1.0f + q->a1 * c1 + q->a2 * c2;
+    const float di = q->a1 * s1 + q->a2 * s2;
+    mag *= sqrtf((nr * nr + ni * ni) / (dr * dr + di * di));
+  }
+  return mag;
+}
+
+static const char *const k_weight_names[] = {"flat", "K", "A"};
+
+static void vu_eq_design(uint32_t fs) {
+  if (fs < 8000) {
+    fs = 44100; // output rate not known yet
+  }
+  s_vu_sections = 0;
+  s_vu_eq_fs = fs;
+  s_vu_eq_weight = s_vu_weight;
+
+  if (s_vu_weight == LED_VU_WEIGHT_K) {
+    vu_design_highshelf(&s_vu_eq[0], (float)fs, 1681.974f, 3.999843f, 0.7071752f);
+    vu_design_highpass(&s_vu_eq[1], (float)fs, 38.13547f, 0.5003270f);
+    s_vu_sections = 2;
+  } else if (s_vu_weight == LED_VU_WEIGHT_A) {
+    // s^4 / ((s + 129.4)^2 (s + 676.7) (s + 4636) (s + 76655)^2), split so that
+    // no section carries more than two zeros.
+    vu_design_apole(&s_vu_eq[0], (float)fs, 129.4f, 2, 2);
+    vu_design_apole(&s_vu_eq[1], (float)fs, 676.7f, 1, 1);
+    vu_design_apole(&s_vu_eq[2], (float)fs, 4636.0f, 1, 1);
+    vu_design_apole(&s_vu_eq[3], (float)fs, 76655.0f, 0, 2);
+    s_vu_sections = 4;
+  }
+
+  if (s_vu_sections > 0) {
+    const float g = vu_eq_gain_at((float)fs, 1000.0f);
+    if (g > 0.0f && isfinite(g)) {
+      // Every section carries the same numerator scale, so the cascade ends up
+      // g^n louder: take the n-th root, or 1 kHz lands 0.44 dB (n=2) low.
+      const float inv = powf(g, -1.0f / (float)s_vu_sections);
+      for (int i = 0; i < s_vu_sections; i++) {
+        s_vu_eq[i].b0 *= inv;
+        s_vu_eq[i].b1 *= inv;
+        s_vu_eq[i].b2 *= inv;
+      }
+    }
+  }
+  ESP_LOGI(TAG, "VU weighting %s at %u Hz: %d section(s)",
+           k_weight_names[s_vu_weight], (unsigned)fs, s_vu_sections);
+}
+
+// Rectified average accumulated between updates, so the welded window is the
+// whole update period rather than whichever single buffer landed last.
+static float s_vu_acc = 0.0f;
+static uint32_t s_vu_acc_n = 0;
+
 static void vu_recompute(void) {
-  s_vu_floor_rms = 32768.0f * powf(10.0f, (float)s_vu_floor_db10 / 200.0f);
-  const float ceil_rms = 32768.0f * powf(10.0f, (float)s_vu_ceil_db10 / 200.0f);
-  s_vu_span_rms = ceil_rms - s_vu_floor_rms;
-  if (s_vu_span_rms < 1.0f) {
-    s_vu_span_rms = 1.0f;
+  s_vu_floor_db = (float)s_vu_floor_db10 / 10.0f;
+  const float span = (float)(s_vu_ceil_db10 - s_vu_floor_db10) / 10.0f;
+  s_vu_span_db = span > 0.5f ? span : 0.5f;
+}
+
+// Put the needle back at rest: called on every playback state change so a new
+// stream does not start from the previous one's leftover position.
+static void vu_reset(void) {
+  s_vu_ic1 = 0.0f;
+  s_vu_ic2 = 0.0f;
+  s_vu_acc = 0.0f;
+  s_vu_acc_n = 0;
+  for (int i = 0; i < s_vu_sections; i++) {
+    s_vu_eq[i].z1 = 0.0f;
+    s_vu_eq[i].z2 = 0.0f;
   }
 }
 
 static int64_t s_last_update_us = 0;
+
+// Last values painted, readable over /api/led/vu so the scale can be checked
+// without a scope on the die.
+static float s_vu_shown = 0.0f;
+static float s_vu_shown_db = -100.0f;
 
 // Sample @p i on the int16 scale, from whichever of the two buffers is set.
 static inline int32_t level_at(const int16_t *pcm16, const int32_t *pcm32,
@@ -602,57 +808,82 @@ static void audio_feed(const int16_t *pcm16, const int32_t *pcm32,
     return;
   }
 
-  // Rate limit to ~30 Hz
-  int64_t now = esp_timer_get_time();
-  if (now - s_last_update_us < UPDATE_INTERVAL_US) {
+  if (s_vu_weight != LED_VU_WEIGHT_FLAT) {
+    const uint32_t fs = audio_output_get_sample_rate();
+    if (s_vu_sections == 0 || s_vu_eq_fs != fs || s_vu_eq_weight != s_vu_weight) {
+      vu_eq_design(fs);
+    }
+    for (size_t i = 0; i < stereo_samples; i++) {
+      // Weighted on the channel average: one filter instead of two, and phase
+      // cancellation only shows up on content that is not mono compatible.
+      float m = 0.5f * (float)(level_at(pcm16, pcm32, 2 * i) +
+                               level_at(pcm16, pcm32, 2 * i + 1)) *
+                (1.0f / 32768.0f);
+      for (int sec = 0; sec < s_vu_sections; sec++) {
+        m = vu_biquad(&s_vu_eq[sec], m);
+      }
+      s_vu_acc += fabsf(m);
+    }
+    s_vu_acc_n += (uint32_t)stereo_samples;
+  } else {
+    const size_t total = stereo_samples * 2;
+    for (size_t i = 0; i < total; i++) {
+      const int32_t v = level_at(pcm16, pcm32, i);
+      s_vu_acc += fabsf((float)v * (1.0f / 32768.0f));
+    }
+    s_vu_acc_n += (uint32_t)total;
+  }
+
+  const int64_t now = esp_timer_get_time();
+  const int64_t elapsed = now - s_last_update_us;
+  if (elapsed < UPDATE_INTERVAL_US) {
     return;
   }
   s_last_update_us = now;
 
-  size_t total = stereo_samples * 2;
+  const float mean = s_vu_acc_n ? s_vu_acc / (float)s_vu_acc_n : 0.0f;
+  s_vu_acc = 0.0f;
+  s_vu_acc_n = 0;
 
-  // Compute RMS energy
-  uint64_t sum_sq = 0;
-  for (size_t i = 0; i < total; i++) {
-    int32_t s = level_at(pcm16, pcm32, i);
-    sum_sq += (uint64_t)(s * s);
+  // 1.0 is a full-scale sine once the average is sine-calibrated.
+  const float level = mean * VU_SINE_CAL;
+  const float db = level > 1e-5f ? 20.0f * log10f(level) : -100.0f;
+  float target = (db - s_vu_floor_db) / s_vu_span_db;
+  target = target < 0.0f ? 0.0f : (target > 1.0f ? 1.0f : target);
+
+  // Movement.  The coefficients come from the measured dt, so a late update
+  // bends the response no more than a prompt one would.
+  float dt = (float)elapsed / 1000000.0f;
+  if (dt > VU_DT_MAX) {
+    dt = VU_DT_MAX;
   }
-  float rms = sqrtf((float)sum_sq / (float)total);
+  // TPT state variable filter: g = tan(pi*fc*T), the half-angle prewarp the
+  // bilinear transform needs.  Feeding it tan(2*pi*fc*T) instead doubles the
+  // corner and turns a 300 ms movement into a 133 ms one.
+  const float g = tanf(VU_TWO_PI * VU_NATURAL_HZ * dt * 0.5f);
+  const float k = 2.0f * VU_DAMPING;
+  const float a1 = 1.0f / (1.0f + g * (g + k));
+  const float a2 = g * a1;
+  const float a3 = g * a2;
+  const float v3 = target - s_vu_ic2;
+  const float v1 = a1 * s_vu_ic1 + a2 * v3;
+  const float v2 = s_vu_ic2 + a2 * s_vu_ic1 + a3 * v3;
+  s_vu_ic1 = 2.0f * v1 - s_vu_ic1;
+  s_vu_ic2 = 2.0f * v2 - s_vu_ic2;
 
-  // Simple bass energy estimate
-  uint64_t diff_sum = 0;
-  for (size_t i = 2; i < total; i += 2) {
-    int32_t d = level_at(pcm16, pcm32, i) - level_at(pcm16, pcm32, i - 2);
-    diff_sum += (uint64_t)(d < 0 ? -d : d);
-  }
-  float high_energy = (float)diff_sum / ((float)total / 2.0f);
-
-  float bass_ratio = 0.0f;
-  if (rms > SILENCE_THRESH) {
-    bass_ratio = 1.0f - (high_energy / (rms * 2.0f + 1.0f));
-    if (bass_ratio < 0.0f) {
-      bass_ratio = 0.0f;
-    }
-    if (bass_ratio > 1.0f) {
-      bass_ratio = 1.0f;
-    }
-  }
-
-  float norm = 0.0f;
-  if (rms >= s_vu_floor_rms) {
-    norm = (rms - s_vu_floor_rms) / s_vu_span_rms;
-    if (norm > 1.0f) {
-      norm = 1.0f;
-    }
-    // The curve used to be baked into each renderer as sqrt(sqrt()); applying
-    // it once here keeps the status LED and the RGB strip on the same shaping.
-    if (s_vu_gamma_x100 != 100) {
-      norm = powf(norm, (float)s_vu_gamma_x100 / 100.0f);
-    }
+  // The legal 1.1 % overshoot lives inside the movement; what is shown is
+  // clamped, because the renderers scale the position straight into a duty.
+  float shown = s_vu_ic2;
+  if (!(shown > 0.0f)) { // also catches NaN
+    shown = 0.0f;
+  } else if (shown > 1.0f) {
+    shown = 1.0f;
   }
 
-  status_led_set_vu(norm);
-  rgb_led_set_vu(norm, bass_ratio);
+  s_vu_shown = shown;
+  s_vu_shown_db = db;
+  status_led_set_vu(shown);
+  rgb_led_set_vu(shown);
 }
 
 void led_audio_feed(const int16_t *pcm, size_t stereo_samples) {
@@ -679,13 +910,30 @@ void led_init(void) {
     s_brightness = saved;
   }
 
-  if (settings_get_led_vu(&s_vu_floor_db10, &s_vu_ceil_db10, &s_vu_gamma_x100) ==
+  if (settings_get_led_vu(&s_vu_floor_db10, &s_vu_ceil_db10, &s_vu_weight) ==
       ESP_OK) {
+    // One-time migration: -44.3 / -6.2 dBFS were the stock endpoints of the old
+    // linear-RMS law.  Under the dB law they no longer mean anything sensible,
+    // so a unit still holding them moves to the -30 / 0 dBFS VU scale.
+    if (s_vu_floor_db10 == -443 && s_vu_ceil_db10 == -62) {
+      s_vu_floor_db10 = VU_FLOOR_DB10_DEFAULT;
+      s_vu_ceil_db10 = VU_CEIL_DB10_DEFAULT;
+      settings_set_led_vu(s_vu_floor_db10, s_vu_ceil_db10, s_vu_weight);
+      ESP_LOGW(TAG, "VU: migrated legacy -44.3/-6.2 dBFS endpoints to %d/%d",
+               VU_FLOOR_DB10_DEFAULT, VU_CEIL_DB10_DEFAULT);
+    }
     vu_recompute();
   }
-  ESP_LOGI(TAG, "  VU shaping: floor %d.%ddBFS, ceiling %d.%ddBFS, gamma %.2f",
-           s_vu_floor_db10 / 10, abs(s_vu_floor_db10 % 10), s_vu_ceil_db10 / 10,
-           abs(s_vu_ceil_db10 % 10), (double)s_vu_gamma_x100 / 100.0);
+  if (s_vu_weight < 0 || s_vu_weight >= LED_VU_WEIGHT_COUNT) {
+    s_vu_weight = VU_WEIGHT_DEFAULT;
+  }
+  ESP_LOGI(TAG,
+           "  VU: floor %d.%ddBFS, ceiling %d.%ddBFS, %s weighting, "
+           "ballistics 300 ms to 99%% (zeta %.2f, %.2f Hz)",
+           s_vu_floor_db10 / 10, abs(s_vu_floor_db10 % 10),
+           s_vu_ceil_db10 / 10, abs(s_vu_ceil_db10 % 10),
+           k_weight_names[s_vu_weight], (double)VU_DAMPING,
+           (double)VU_NATURAL_HZ);
 
   status_led_init();
   error_led_init();
@@ -700,25 +948,34 @@ void led_init(void) {
   ESP_LOGI(TAG, "LED subsystem initialized");
 }
 
-esp_err_t led_set_vu_params(int floor_db10, int ceil_db10, int gamma_x100) {
-  esp_err_t err = settings_set_led_vu(floor_db10, ceil_db10, gamma_x100);
+esp_err_t led_set_vu_params(int floor_db10, int ceil_db10, int weight) {
+  if (weight < 0 || weight >= LED_VU_WEIGHT_COUNT) {
+    weight = VU_WEIGHT_DEFAULT;
+  }
+  esp_err_t err = settings_set_led_vu(floor_db10, ceil_db10, weight);
   if (err != ESP_OK) {
     return err;
   }
   s_vu_floor_db10 = floor_db10;
   s_vu_ceil_db10 = ceil_db10;
-  s_vu_gamma_x100 = gamma_x100;
+  s_vu_weight = weight;
   vu_recompute();
-  ESP_LOGI(TAG, "VU shaping: floor %d.%ddBFS, ceiling %d.%ddBFS, gamma %.2f",
+  vu_reset();
+  ESP_LOGI(TAG, "VU: floor %d.%ddBFS, ceiling %d.%ddBFS, %s weighting",
            floor_db10 / 10, abs(floor_db10 % 10), ceil_db10 / 10,
-           abs(ceil_db10 % 10), (double)gamma_x100 / 100.0);
+           abs(ceil_db10 % 10), k_weight_names[weight]);
   return ESP_OK;
 }
 
-void led_get_vu_params(int *floor_db10, int *ceil_db10, int *gamma_x100) {
+void led_get_meter(float *norm, float *db) {
+  if (norm) *norm = s_vu_shown;
+  if (db) *db = s_vu_shown_db;
+}
+
+void led_get_vu_params(int *floor_db10, int *ceil_db10, int *weight) {
   if (floor_db10) *floor_db10 = s_vu_floor_db10;
   if (ceil_db10) *ceil_db10 = s_vu_ceil_db10;
-  if (gamma_x100) *gamma_x100 = s_vu_gamma_x100;
+  if (weight) *weight = s_vu_weight;
 }
 
 void led_set_error(bool error) {

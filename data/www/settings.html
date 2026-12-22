@@ -65,9 +65,15 @@
 <div class='form-group'><label for='vu-ceil'>Meter ceiling (dBFS)</label>
 <div class='row'><input type='number' id='vu-ceil' min='-40' max='0' step='0.5' inputmode='decimal'></div>
 <p class='hint'>Level at which the bar is at full brightness. It must stay at least 6 dB above the floor.</p></div>
-<div class='form-group'><label for='vu-gamma'>Meter response</label>
-<div class='row'><input type='number' id='vu-gamma' min='0.1' max='1' step='0.05' inputmode='decimal'></div>
-<p class='hint'>Gamma on the level curve. Below 1 lifts quiet passages so the bar keeps moving on soft music; 1 is a straight linear meter. The stock firmware used 0.25.</p></div>
+<div class='form-group'><label for='vu-weight'>Meter weighting</label>
+<div class='row'><select id='vu-weight' onchange='saveLEDVU()'>
+<option value='0'>Flat (standard VU)</option>
+<option value='1'>K (BS.1770)</option>
+<option value='2'>A (IEC 61672)</option>
+</select></div>
+<p class='hint'>What the meter listens to. Flat is what the VU standard specifies, and the reason a flat meter on music is driven almost entirely by the bass. K lifts everything above 2 kHz by 4 dB and trims the bottom end; A cuts 19 dB at 100 Hz and makes the bar follow the mids and highs instead.</p></div>
+<div class='form-group'><label>Meter ballistics</label>
+<p class='hint'>Fixed VU movement (IEC 60268-17): 300 ms to 99% of a step with 1.1% overshoot, and the same on the way down as on the way up. Averaging, scale and weighting are the three things left to tune.</p></div>
 <div id='vu-msg' class='msg'></div>
 </div>
 <div class='card' id='firmware'><h2>Firmware</h2>
@@ -374,33 +380,34 @@ led.onchange=async function(){
 Shell.get('/api/led/brightness').then(function(d){
   if(d.success){led.value=d.brightness;ledPct();}}).catch(function(){});
 
-/* LED VU shaping. The bar maps RMS between the floor and the ceiling, then
-   raises the result to the gamma, so the whole meter can be re-fitted to the
-   material without a rebuild. Values apply live and are also saved to NVS. */
+/* LED VU scale. The bar maps the weighted average level in dB between the floor
+   and the ceiling; the 300 ms ballistics live in the firmware. Values apply live
+   and are also saved to NVS. */
 async function loadLEDVU(){
   try{var d=await Shell.get('/api/led/vu');
     if(!d.success)return;
     $('vu-floor').value=(d.floor_db10/10).toFixed(1);
     $('vu-ceil').value=(d.ceil_db10/10).toFixed(1);
-    $('vu-gamma').value=(d.gamma_x100/100).toFixed(2);}
-  catch(e){console.warn('Could not load the VU shaping',e);}
+    $('vu-weight').value=String(d.weight);}
+  catch(e){console.warn('Could not load the VU scale',e);}
 }
 async function saveLEDVU(){
   var body={floor_db10:Math.round(Number($('vu-floor').value)*10),
             ceil_db10:Math.round(Number($('vu-ceil').value)*10),
-            gamma_x100:Math.round(Number($('vu-gamma').value)*100)};
-  if(!isFinite(body.floor_db10)||!isFinite(body.ceil_db10)||!isFinite(body.gamma_x100))return;
+            weight:Number($('vu-weight').value)};
+  if(!isFinite(body.floor_db10)||!isFinite(body.ceil_db10))return;
   try{var d=await Shell.post('/api/led/vu',body);
     if(!d.success)throw new Error('rejected');
     $('vu-floor').value=(d.floor_db10/10).toFixed(1);
     $('vu-ceil').value=(d.ceil_db10/10).toFixed(1);
-    $('vu-gamma').value=(d.gamma_x100/100).toFixed(2);
+    $('vu-weight').value=String(d.weight);
     $('vu-msg').textContent='Applied: '+(d.floor_db10/10).toFixed(1)+' dBFS floor, '+
-      (d.ceil_db10/10).toFixed(1)+' dBFS ceiling, '+d.gamma_x100/100+' gamma.';
-    Shell.tick($('vu-gamma'),true);}
-  catch(e){Shell.tick($('vu-gamma'),false,e.message);}
+      (d.ceil_db10/10).toFixed(1)+' dBFS ceiling, weighting '+
+      ['flat','K','A'][d.weight]+'.';
+    Shell.tick($('vu-weight'),true);}
+  catch(e){Shell.tick($('vu-weight'),false,e.message);}
 }
-['vu-floor','vu-ceil','vu-gamma'].forEach(function(id){$(id).onchange=saveLEDVU;});
+['vu-floor','vu-ceil'].forEach(function(id){$(id).onchange=saveLEDVU;});
 loadLEDVU();
 
 /* ---- logging ----
