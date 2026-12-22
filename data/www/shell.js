@@ -498,8 +498,13 @@ function codecLabel(s){
   if(!s||!s.codec)return null;
   var nm=s.codec==='AppleLossless'?'ALAC':s.codec;
   var hz=s.codec_rate?(s.codec_rate/1000).toFixed(s.codec_rate%1000?1:0)+' kHz':'';
+  // Depth is the cheapest tell when a stream misbehaves: 24 bit on a 16 bit
+  // stream means the cookie and the payload disagree, and the decoder is
+  // reading the wrong stride.
+  var bd=s.codec_bits?s.codec_bits+' bit':'';
+  var ch=s.codec_channels===1?'mono':(s.codec_channels===2?'stereo':'');
   var path=s.codec_path==='buffered'?'AP2':'AP1';
-  return [nm,hz,path].filter(Boolean).join(' · ');
+  return [nm,hz,bd,ch,path].filter(Boolean).join(' · ');
 }
 function pollCodec(){
   fetch('/api/status',{cache:'no-store'}).then(function(r){return r.json();})
