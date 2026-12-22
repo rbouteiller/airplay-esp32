@@ -56,7 +56,7 @@
 <div id='ss-msg' class='msg'></div></div>
 </div>
 </div>
-<div class='card' id='load'><h2>Load</h2>
+<div class='card' id='load'><h2>Load<button class='link' id='detail-btn' onclick='toggleDetail()'>Expand \u25be</button></h2>
 <div class='kv' style='margin-bottom:14px'>
 <div><label>CPU</label><span id='u-cpu'>-</span></div>
 <div><label>Internal RAM</label><span id='u-ram'>-</span></div>
@@ -65,6 +65,33 @@
 <div><label>Worst idle gap</label><span id='u-stall'>-</span></div>
 <div><label>Die temperature</label><span id='u-temp'>-</span></div>
 </div>
+<div class='mon-hd'><span>°C / %</span><span>KB</span></div>
+<div class='mon ov'>
+<div class='mon-y'><span>100</span><span>75</span><span>50</span><span>25</span><span>0</span></div>
+<div class='mon-body'>
+<svg viewBox='0 0 600 150' preserveAspectRatio='none' aria-hidden='true'>
+<line class='g' x1='0' y1='37.5' x2='600' y2='37.5'></line>
+<line class='g' x1='0' y1='75' x2='600' y2='75'></line>
+<line class='g' x1='0' y1='112.5' x2='600' y2='112.5'></line>
+<line class='g' x1='150' y1='0' x2='150' y2='150'></line>
+<line class='g' x1='300' y1='0' x2='300' y2='150'></line>
+<line class='g' x1='450' y1='0' x2='450' y2='150'></line>
+<line class='g major' x1='0' y1='149' x2='600' y2='149'></line>
+<polyline class='ram' id='ov-ram' points=''></polyline>
+<polyline class='temp' id='ov-temp' points=''></polyline>
+<polyline class='cpu' id='ov-cpu' points=''></polyline>
+</svg>
+<div class='mon-x'><span>-60 s</span><span>-45 s</span><span>-30 s</span><span>-15 s</span><span>now</span></div>
+</div>
+<div class='mon-y mon-y2'><span>200</span><span>150</span><span>100</span><span>50</span><span>0</span></div>
+</div>
+<div class='legend ov'>
+<span><span class='t'><i class='cpu'></i>CPU</span><b class='cpu' id='ov-cpu-v'>-</b></span>
+<span><span class='t'><i class='temp'></i>Die temp</span><b class='temp' id='ov-temp-v'>-</b></span>
+<span><span class='t'><i class='ram'></i>Internal RAM free</span><b class='ram' id='ov-ram-v'>-</b></span>
+<span class='nh'>the minute on the grid is the same one the detail plots below expand</span>
+</div>
+<div id='detail' hidden>
 <div class='mon'>
 <div class='mon-y'><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0</span></div>
 <div class='mon-body'>
@@ -122,6 +149,7 @@
 </div>
 <div class='legend'>
 <span><i class='temp'></i>Die temperature, auto-scaled to the top label</span>
+</div>
 </div>
 <p class='hint'>CPU is the share of the core that was not idle, sampled once a second; the pool line is how full the decoded-audio pool is, which is what a dropout actually runs out of. Internal RAM's low-water mark, not its current figure, is the other thing a dropout is made of. The idle gap is the longest stretch of that second in which the idle task never got a single pass — evenly spread work keeps it small, one continuous block does not, so it separates “the core was busy” from “the core was taken away”. The die temperature comes from the sensor inside the package and steps every five seconds; with no margin to spare on this board it is the one number that says how much of the case's warmth is the silicon and how much is everything else. The same numbers go to the serial log once a second under the <code>util</code> tag, and can be switched off in <a href='/settings'>Settings</a>.</p>
 </div>
@@ -266,7 +294,30 @@ function poly(arr,full){
   }
   return pts.join(' ');
 }
+/* The overview puts the three series on one grid: per cent of maximum and degC
+   on the left axis (both are 0-100 quantities here), free kilobytes on the
+   right one.  A diagonal drift of one degC is two pixels on this scale, which
+   is the point of it - the detail plots below keep the window that makes it
+   readable. */
+function drawLive(u){
+  $('ov-cpu').setAttribute('points',poly(u.hist,1000));
+  $('ov-temp').setAttribute('points',poly(u.hist_temp,100));
+  $('ov-ram').setAttribute('points',poly(u.hist_ram,200));
+  $('ov-cpu-v').textContent=pctOf(u.cpu);
+  $('ov-temp-v').textContent=(u.temp_c==null)?'-':u.temp_c.toFixed(1)+' \u00b0C';
+  $('ov-ram-v').textContent=size(u.ram);
+}
+var DETAIL_KEY='load.detail';
+function toggleDetail(force){
+  var d=$('detail'),b=$('detail-btn');
+  var open=(force!==undefined)?force:d.hidden;
+  d.hidden=!open;
+  b.textContent=open?'Collapse \u25b4':'Expand \u25be';
+  try{localStorage.setItem(DETAIL_KEY,open?'1':'0');}catch(e){}
+}
+try{toggleDetail(localStorage.getItem(DETAIL_KEY)==='1');}catch(e){}
 function drawLoad(u){
+  drawLive(u);
   $('u-cpu').textContent=pctOf(u.cpu)+(u.cpu_peak>u.cpu+50?' · peak '+pctOf(u.cpu_peak):'');
   $('u-ram').textContent=size(u.ram)+' · low '+size(u.ram_min);
   $('u-psram').textContent=size(u.psram);

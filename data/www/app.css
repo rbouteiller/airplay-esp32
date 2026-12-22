@@ -121,3 +121,27 @@ input:focus,select:focus{outline:none;border-color:#e94560}
 .legend i.ram{background:#f2c14e}
 .legend i.temp{background:#8ac926}
 .legend i.low{background:repeating-linear-gradient(90deg,rgba(233,69,96,0.8) 0 3px,transparent 3px 6px)}
+
+/* The overview: one grid, three series, two axes. Left is per cent of maximum
+   and degC (both live in 0-100), right is free kilobytes. Taller than the
+   detail plots because it is the one you read at a glance. */
+.mon.ov svg{height:210px}
+.mon.ov{padding:10px 10px 4px}
+.mon-y2{text-align:left;color:rgba(242,193,78,0.6);min-width:34px}
+.mon-hd{display:flex;justify-content:space-between;font-size:10px;color:#777;margin:0 0 5px 0}
+.mon-hd span:last-child{color:rgba(242,193,78,0.6)}
+/* Legend items stack: the name stays grey, the live value sits under it in the
+   line's own colour, so the colour is where the eye already is. */
+.legend.ov{gap:20px;align-items:flex-start;margin-bottom:12px}
+.legend.ov>span{display:flex;flex-direction:column;line-height:1.4}
+.legend.ov .t{color:#999;font-size:11px;white-space:nowrap}
+.legend.ov b{font-size:12px;font-weight:500;padding-left:15px;font-variant-numeric:tabular-nums}
+.legend.ov b.cpu{color:#e94560}
+.legend.ov b.temp{color:#8ac926}
+.legend.ov b.ram{color:#f2c14e}
+.legend.ov .nh{color:#777;align-self:center;margin-left:auto;font-size:11px;max-width:260px}
+/* The card's title row can hold a control, like the float-right links. */
+.card h2 button.link{float:right;background:none;border:none;padding:0;font:inherit;
+  font-size:12px;font-weight:400;color:#888;cursor:pointer}
+.card h2 button.link:hover{color:#fff}
+#detail{margin-top:2px}
