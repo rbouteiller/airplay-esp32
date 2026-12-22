@@ -306,17 +306,25 @@ function codec_label(s){
   var path=s.codec_path==='buffered'?'AP2':'AP1';
   return [nm,hz,bd,ch,path].filter(Boolean).join(' · ');
 }
-var codecAt=0;
+var codecAt=0,codecSeq=0;
 function codec_tick(force){
   if(!codecEl)return;
   var now=Date.now();
   if(!force&&now-codecAt<1000)return;
   codecAt=now;
+  // Only the newest poll may paint.  A rebuild asks again while the previous
+  // dump is still in flight, and the throttle is time-based, so a slow reply
+  // can land after a fresh one and put the old session's label back.
+  var seq=++codecSeq;
   fetch('/api/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(s){
+    if(seq!==codecSeq)return;
     var t=codec_label(s);
     codecEl.textContent=t||'—';
     codecEl.className='badge'+(t?' on':'');
-  }).catch(function(){codecEl.textContent='—';codecEl.className='badge';});
+  }).catch(function(){
+    // A dropped poll says nothing about the stream itself: the last label the
+    // log justified stays, and the next batch asks again a second later.
+  });
 }
 codec_tick(true);
 </script></body></html>
