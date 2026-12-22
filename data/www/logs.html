@@ -96,24 +96,39 @@ function colorize(text){
 // between the history snapshot and the socket opening belongs to neither, and
 // those are exactly the lines around a glitch you just heard.
 //
-// The merge cannot compare text.  A WebSocket message here is a ring chunk of
-// up to 1024 bytes -- several lines, or half of one -- so "does this message
-// equal a history line" never matches, and the overlapping backlog would be
-// shown twice.  What is unique and ordered is the uptime in the line prefix
-// ("I (38583963) ..."): drop anything at or below the newest uptime already
-// drawn.  A much smaller number means the device rebooted, so take it.
+// The merge cannot compare a whole message with a line.  A WebSocket message
+// here is a ring chunk of up to 1024 bytes -- several lines, or half of one --
+// so "does this message equal a history line" never matches, and the
+// overlapping backlog would be shown twice.  What is stable for a line is its
+// uptime plus its text, so that pair is the key: a line already drawn is
+// skipped, anything else is kept.
+//
+// Keying on the uptime alone, dropping everything at or below the newest one
+// seen, lost lines: bursts of messages inside the same millisecond are normal
+// ("I (2046)" appears five times at boot) and only the first of a burst
+// survived.  Comparing the pair also makes a chunk that arrives slightly out of
+// order harmless.
 //
 // This build sets CONFIG_LOG_COLORS, so a captured line really starts with an
 // SGR escape ("\x1b[0;32m") before the level letter; anchoring the pattern at
 // the escape instead of the letter silently never matched and left the overlap
 // in.  Lead escapes are skipped, not stripped from the text, so colorize() still
 // colours the line.
-var pending=[], live=false, carry='', lastUptime=-1;
+var pending=[], live=false, carry='', lastUp=-1;
 var leadSgr=/^(?:\x1b\[[0-9;]*m)+/;
+var seen={}, seenKeys=[];
 function line_uptime(line){
   var m=/^[A-Z] \((\d+)\)/.exec(line.replace(leadSgr,''));
   return m?Number(m[1]):-1;
 }
+function remember(key){
+  if(seen[key])return true;
+  seen[key]=1;
+  seenKeys.push(key);
+  if(seenKeys.length>512)delete seen[seenKeys.shift()];
+  return false;
+}
+function line_key(line,up){return up+'|'+line;}
 function feed(text){
   // A chunk can start in the middle of a line: ring_read() copies bytes and
   // stops at its byte budget, and the ring itself wraps mid-line.  With a carry
@@ -125,16 +140,24 @@ function feed(text){
   carry=parts.pop();            // no trailing newline yet: keep the tail
   if(!parts.length)return;
   var keep=[];
+  // Reboot check, per chunk rather than per line: the ring backlog a fresh
+  // socket replays legitimately starts hundreds of seconds in the past, and a
+  // per-line test would read that as a reboot and throw the dedupe away.  Only
+  // when even the newest line of the chunk is far behind what has been drawn
+  // did the device really restart -- and then the boot sequence repeats almost
+  // verbatim, so the remembered keys have to go.
+  var chunkMax=-1;
+  for(var j=0;j<parts.length;j++){
+    var u2=line_uptime(parts[j].replace(/\r$/,''));
+    if(u2>chunkMax)chunkMax=u2;
+  }
+  if(chunkMax>=0&&lastUp>=0&&chunkMax+5000<lastUp){seen={};seenKeys=[];lastUp=-1;}
   for(var i=0;i<parts.length;i++){
     var line=parts[i].replace(/\r$/,'');
     var up=line_uptime(line);
     if(up>=0){
-      // Anything at or below what is already drawn is the ring backlog that the
-      // history fetch also carried.  No time window: the backlog can reach back
-      // further than any threshold would guess, and a reboot resets the state
-      // through the close handler instead of being sniffed here.
-      if(lastUptime>=0&&up<=lastUptime)continue;
-      lastUptime=up;
+      if(up>lastUp)lastUp=up;
+      if(remember(line_key(line,up)))continue;
     }
     keep.push(line);
   }
@@ -149,10 +172,9 @@ function connect(){
   ws.onclose=function(){
     dot.classList.remove('ok');
     carry='';
-    // The uptime baseline goes too: a reconnect may follow a reboot, after which
-    // every uptime starts again from zero, and a kept baseline would silently
-    // drop all of it.  The cost is one repeated chunk of backlog per reconnect.
-    lastUptime=-1;
+    // The remembered keys stay: a reconnect replays part of the ring backlog,
+    // and that overlap is exactly what they exist to drop.  lastUp also stays,
+    // so the reboot check in feed() still has a baseline to compare against.
     setTimeout(connect,2000);
   };
   ws.onmessage=function(e){
@@ -170,17 +192,19 @@ function replay(){
 // lines, so the newest line is whatever had been written when the request was
 // served.  Show that fragment, but do not leave it in `carry` -- the next socket
 // chunk starts with a line head, and gluing the two would merge two unrelated
-// lines into one and hide the newer one's uptime.  Its uptime still counts, so
-// the same line arriving whole from the backlog is recognised and dropped.
+// lines into one and hide the newer one's uptime.  Every line of the snapshot is
+// remembered, so the same lines arriving whole from the backlog are recognised
+// and dropped.  Its newest uptime becomes the baseline for the reboot check.
 function seed_history(text){
   var parts=text.split('\n');
   var tail=parts.pop();
   if(tail.length)parts.push(tail);
-  // Newest line, whole or cut: either way its uptime is the baseline.  The
-  // snapshot usually ends on a newline, so this must not depend on the tail.
-  for(var i=parts.length-1;i>=0;i--){
-    var up=line_uptime(parts[i].replace(/\r$/,''));
-    if(up>=0){lastUptime=up;break;}
+  for(var i=0;i<parts.length;i++){
+    var line=parts[i].replace(/\r$/,'');
+    var up=line_uptime(line);
+    if(up<0)continue;
+    if(up>lastUp)lastUp=up;
+    remember(line_key(line,up));
   }
   if(parts.length)colorize(parts.join('\n')+'\n');
 }
