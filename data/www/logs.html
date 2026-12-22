@@ -102,12 +102,25 @@ function colorize(text){
 // shown twice.  What is unique and ordered is the uptime in the line prefix
 // ("I (38583963) ..."): drop anything at or below the newest uptime already
 // drawn.  A much smaller number means the device rebooted, so take it.
+//
+// This build sets CONFIG_LOG_COLORS, so a captured line really starts with an
+// SGR escape ("\x1b[0;32m") before the level letter; anchoring the pattern at
+// the escape instead of the letter silently never matched and left the overlap
+// in.  Lead escapes are skipped, not stripped from the text, so colorize() still
+// colours the line.
 var pending=[], live=false, carry='', lastUptime=-1;
+var leadSgr=/^(?:\x1b\[[0-9;]*m)+/;
 function line_uptime(line){
-  var m=/^[A-Z] \((\d+)\)/.exec(line);
+  var m=/^[A-Z] \((\d+)\)/.exec(line.replace(leadSgr,''));
   return m?Number(m[1]):-1;
 }
 function feed(text){
+  // A chunk can start in the middle of a line: ring_read() copies bytes and
+  // stops at its byte budget, and the ring itself wraps mid-line.  With a carry
+  // pending, the first piece completes the line being held; without one it is
+  // the tail of a line the snapshot already showed, and it is kept as its own
+  // piece -- "no head" is also what a continuation line of a multi-line message
+  // looks like, so dropping it would lose real text.
   var parts=(carry+text).split('\n');
   carry=parts.pop();            // no trailing newline yet: keep the tail
   if(!parts.length)return;
@@ -116,7 +129,11 @@ function feed(text){
     var line=parts[i].replace(/\r$/,'');
     var up=line_uptime(line);
     if(up>=0){
-      if(lastUptime>=0&&up<=lastUptime&&lastUptime-up<2000)continue;
+      // Anything at or below what is already drawn is the ring backlog that the
+      // history fetch also carried.  No time window: the backlog can reach back
+      // further than any threshold would guess, and a reboot resets the state
+      // through the close handler instead of being sniffed here.
+      if(lastUptime>=0&&up<=lastUptime)continue;
       lastUptime=up;
     }
     keep.push(line);
@@ -126,7 +143,18 @@ function feed(text){
 function connect(){
   var ws=new WebSocket('ws://'+location.host+'/ws/logs');
   ws.onopen=function(){dot.classList.add('ok');};
-  ws.onclose=function(){dot.classList.remove('ok');setTimeout(connect,2000);};
+  // Drop the half line held from the old socket: the new connection starts at
+  // a different ring position, so gluing its first chunk onto that fragment
+  // would splice two unrelated pieces of text together.
+  ws.onclose=function(){
+    dot.classList.remove('ok');
+    carry='';
+    // The uptime baseline goes too: a reconnect may follow a reboot, after which
+    // every uptime starts again from zero, and a kept baseline would silently
+    // drop all of it.  The cost is one repeated chunk of backlog per reconnect.
+    lastUptime=-1;
+    setTimeout(connect,2000);
+  };
   ws.onmessage=function(e){
     if(live)feed(e.data);
     else pending.push(e.data);
@@ -138,11 +166,29 @@ function replay(){
   pending=[];
   queued.forEach(feed);
 }
+// The snapshot usually stops in the middle of a line: the ring holds bytes, not
+// lines, so the newest line is whatever had been written when the request was
+// served.  Show that fragment, but do not leave it in `carry` -- the next socket
+// chunk starts with a line head, and gluing the two would merge two unrelated
+// lines into one and hide the newer one's uptime.  Its uptime still counts, so
+// the same line arriving whole from the backlog is recognised and dropped.
+function seed_history(text){
+  var parts=text.split('\n');
+  var tail=parts.pop();
+  if(tail.length)parts.push(tail);
+  // Newest line, whole or cut: either way its uptime is the baseline.  The
+  // snapshot usually ends on a newline, so this must not depend on the tail.
+  for(var i=parts.length-1;i>=0;i--){
+    var up=line_uptime(parts[i].replace(/\r$/,''));
+    if(up>=0){lastUptime=up;break;}
+  }
+  if(parts.length)colorize(parts.join('\n')+'\n');
+}
 connect();
 fetch('/api/log/history?tail=131072',{cache:'no-store'}).then(function(r){
   return r.text();
 }).then(function(t){
-  if(t)feed(t);
+  if(t)seed_history(t);
   replay();
 }).catch(function(){replay();});
 // Codec badge: the app reports the codec the live stream is decoding plus the

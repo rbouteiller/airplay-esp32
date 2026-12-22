@@ -4,8 +4,8 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 
 | File | Version | Target | Size | SHA-256 |
 |---|---|---|---|---|
-| `airplay2-receiver-0.3.4-Astra-esp32c5.bin` | `0.3.4-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `10159BB6BEEE802CF04299AA19A96EE9517ED67758664CFC0125B8BCE43C3031` |
-| `airplay2-receiver-0.3.4-Astra-factory16m.bin` | `0.3.4-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `6AC97EB191A9ED891C365C8E4BC1C4586E3C635F6BC93B26CFF08463F8FDC6F5` |
+| `airplay2-receiver-0.3.5-Astra-esp32c5.bin` | `0.3.5-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `0D6243B3DEF68762BC5FCD58C3411D56FC9722B526D19F491CE301E9451B1746` |
+| `airplay2-receiver-0.3.5-Astra-factory16m.bin` | `0.3.5-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `CDD0D98F802A25914D96C9F6954534947ACFD2256E824EB6CD5B2BF8340E29C5` |
 
 Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfig.defaults.c5wroom16`.
 
@@ -14,7 +14,7 @@ Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfi
 Over the air, from the running device (the WebUI does the same thing):
 
 ```sh
-curl -X POST --data-binary @airplay2-receiver-0.3.4-Astra-esp32c5.bin \
+curl -X POST --data-binary @airplay2-receiver-0.3.5-Astra-esp32c5.bin \
      http://<device-ip>/api/ota/update
 ```
 
@@ -22,7 +22,7 @@ Over USB (replaces the app partition only, keeps NVS settings):
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x20000 airplay2-receiver-0.3.4-Astra-esp32c5.bin
+    write-flash 0x20000 airplay2-receiver-0.3.5-Astra-esp32c5.bin
 ```
 
 On a blank or foreign chip that is not enough: the web pages live in the
@@ -33,7 +33,7 @@ merged, padded to the whole 16 MB of flash, and goes at 0x0:
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x0 airplay2-receiver-0.3.4-Astra-factory16m.bin
+    write-flash 0x0 airplay2-receiver-0.3.5-Astra-factory16m.bin
 ```
 
 Its NVS region (0x9000-0x18FFF) is left as erased flash on purpose. That region
@@ -102,3 +102,20 @@ matched and the overlapping backlog was drawn twice. The merge now compares the
 uptime in the line prefix (`I (2457300) ...`), which is unique and ordered, and
 holds a partial trailing line until the rest of it arrives. A much smaller
 number means the device rebooted, so those lines are kept.
+
+0.3.5 fixes what 0.3.4's merge still got wrong. The uptime prefix is not the
+first character of the line: this build has `CONFIG_LOG_COLORS=y`, so every
+line starts with an ANSI SGR sequence (`[0;32m` for info), and a pattern
+that looked for a level letter at position 0 never matched. Nothing was
+deduplicated, and the backlog the history fetch had already drawn was drawn a
+second time by the socket; that is the duplication seen on the page. Leading
+SGR sequences are now skipped before the uptime is read.
+
+The rest of the page state is reset where it belongs. A partial line left in
+the carry buffer used to survive a reconnect and be glued onto the first line
+of the new connection, so the close handler now clears it, and clears the
+uptime baseline too: a reboot restarts uptimes at zero and a stale baseline
+would drop everything after it. The baseline after the history fetch is the
+last non-empty line of the snapshot, whole or cut, and the history is treated
+as a stream of lines rather than as a unit, so a chunk that starts mid-line no
+longer shifts every later comparison.
