@@ -22,7 +22,7 @@ try {
 
   $env:SDKCONFIG_DEFAULTS = 'config/sdkconfig.defaults;config/sdkconfig.defaults.c5wroom16'
   # Board builds carry a fixed version tag instead of version.txt + "-g<hash>-dirty".
-  $env:FIRMWARE_VER_ARG = '-DFIRMWARE_VER=0.3.7-Astra'
+  $env:FIRMWARE_VER_ARG = '-DFIRMWARE_VER=0.3.8-Astra'
 
   if ($SetTarget) {
     idf.py set-target esp32c5

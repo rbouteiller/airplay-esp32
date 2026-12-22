@@ -114,7 +114,7 @@ function colorize(text){
 // the escape instead of the letter silently never matched and left the overlap
 // in.  Lead escapes are skipped, not stripped from the text, so colorize() still
 // colours the line.
-var pending=[], live=false, carry='', bootReady=true, bootCheck=null;
+var pending=[], carry='', bootReady=true;
 var sock=null, gen=0;   // one socket at a time, tagged with a generation
 var leadSgr=/^(?:\x1b\[[0-9;]*m)+/;
 var seen={}, seenKeys=[];
@@ -130,51 +130,30 @@ function remember(key){
   return false;
 }
 function line_key(line,up){return up+'|'+line;}
-// A reboot restarts uptimes at zero and then repeats the boot sequence almost
-// verbatim, so the new run's boot lines would match the old run's keys and
-// vanish.  The stream cannot tell that apart from the backlog a fresh socket
-// replays -- that backlog genuinely starts hundreds of seconds in the past --
-// so the device is asked instead: /api/system/info reports uptime_s, and if it
-// did not advance by (about) the time that passed between two samples, the
-// device restarted and the remembered keys are dropped.  The sample is taken
-// per connection, which also covers a reconnection after a reboot.
-var upPrev=-1, upAt=0;
-function note_boot(up){
-  if(typeof up!=='number')return;
-  var t=(typeof performance!=='undefined')?performance.now():Date.now();
-  if(upPrev>=0){
-    // uptime_s, so the slack is seconds: a sample that lags the wall clock by
-    // more than this cannot be the same boot.
-    var expected=upPrev+(t-upAt)/1000;
-    if(up<expected-5){
-      // A restarted device has rewritten its log from the first line, but the
-      // 8 KB broadcast ring only keeps the last ~100 lines, and this page
-      // reattaches seconds after boot: the early boot lines are already gone
-      // from the stream.  They are still in the 512 KB history, so the view is
-      // rebuilt from there instead of waiting for lines that will never come.
-      upPrev=up; upAt=t;
-      clear_log();
-      seen={}; seenKeys=[];
-      return true;
-    }
-  }
-  upPrev=up; upAt=t;
-  return false;
-}
-// Rebuild the view from the device history after a reboot, then continue live.
-// Lines arriving meanwhile are held, and the keys remembered from the snapshot
-// drop whichever of them the snapshot already contains.
+// The socket is only a live tail.  Its first chunk is the ring's oldest byte,
+// the ring holds about a hundred lines (8 KB), and a reboot resets it -- so
+// neither the top of a session nor the boot lines are guaranteed to be in the
+// stream at all.  The history endpoint is: 512 KB, rewritten from the first line
+// after a restart.  So the view is rebuilt from history on every connection, and
+// no reboot has to be inferred from the stream, from uptime arithmetic or from a
+// sample that may fail.
 function resync(g){
-  pending=[];
-  carry='';
   bootReady=false;
   fetch('/api/log/history?tail=131072',{cache:'no-store'}).then(function(r){
     return r.text();
   }).then(function(t){
-    if(g!==gen)return;
+    if(g!==gen)return false;
+    // Replace the view only once the snapshot is in hand: a failed request
+    // leaves what is on screen untouched, and flush_pending() then feeds the
+    // chunks that arrived meanwhile into it.
     clear_log();
+    seen={}; seenKeys=[];
+    carry='';
     seed_history(t);
-  }).catch(function(){}).then(function(){
+    return true;
+  }).catch(function(){
+    return false;
+  }).then(function(){
     if(g!==gen)return;
     bootReady=true;
     flush_pending();
@@ -202,7 +181,7 @@ function feed(text){
 function connect(){
   // Only one socket may exist: a close handler queued while a retry was already
   // opening would otherwise leave two sockets on the same page, both feeding
-  // lines and both racing their own info sample.
+  // lines and both starting their own reload.
   if(sock&&(sock.readyState===0||sock.readyState===1))return;
   gen++;
   var g=gen;
@@ -212,25 +191,11 @@ function connect(){
     if(g!==gen)return;
     dot.classList.add('ok');
   };
-  // Once per connection: see note_boot().  Lines are held back until this
-  // sample lands, because the reboot decision has to be made before the first
-  // chunk is judged: the boot lines of a restarted device share their uptimes
-  // and text with the previous run, and only a cleared window lets them through.
-  // Only the newest connection may release the buffer, so a stale sample cannot
-  // let lines through before the clear that they need.
-  bootReady=false;
-  bootCheck=fetch('/api/system/info',{cache:'no-store'}).then(function(r){
-    return r.json();
-  }).then(function(j){
-    if(g!==gen)return false;
-    return (j&&j.info)?note_boot(j.info.uptime_s):false;
-  }).catch(function(){
-    return false;
-  }).then(function(rebooted){
-    if(g!==gen)return;
-    if(rebooted)resync(g);
-    else{bootReady=true;flush_pending();}
-  });
+  // Hold every chunk until the snapshot lands -- whichever the connection turns
+  // out to be: the first load, a retry, or the one after a reboot.
+  pending=[];
+  carry='';
+  resync(g);
   // Drop the half line held from the old socket: the new connection starts at
   // a different ring position, so gluing its first chunk onto that fragment
   // would splice two unrelated pieces of text together.
@@ -239,27 +204,19 @@ function connect(){
     dot.classList.remove('ok');
     carry='';
     sock=null;
-    // The remembered keys stay: a reconnect replays part of the ring backlog,
-    // and that overlap is exactly what they exist to drop.  A reboot is not
-    // inferred from the stream -- see note_boot() -- because the backlog
-    // legitimately starts long before anything already drawn.
     setTimeout(connect,2000);
   };
   ws.onmessage=function(e){
     if(g!==gen)return;
-    if(live&&bootReady)feed(e.data);
+    if(bootReady)feed(e.data);
     else if(pending.length<512)pending.push(e.data);
   };
 }
 function flush_pending(){
-  if(!live||!bootReady)return;   // replay() flushes once the history is in
+  if(!bootReady)return;
   var queued=pending;
   pending=[];
   queued.forEach(feed);
-}
-function replay(){
-  live=true;
-  flush_pending();
 }
 // The snapshot usually stops in the middle of a line: the ring holds bytes, not
 // lines, so the newest line is whatever had been written when the request was
@@ -281,12 +238,6 @@ function seed_history(text){
   if(parts.length)colorize(parts.join('\n')+'\n');
 }
 connect();
-fetch('/api/log/history?tail=131072',{cache:'no-store'}).then(function(r){
-  return r.text();
-}).then(function(t){
-  if(t)seed_history(t);
-  replay();
-}).catch(function(){replay();});
 // Codec badge: the app reports the codec the live stream is decoding plus the
 // AirPlay path it arrived on.  Polled rather than pushed -- it changes only on
 // SETUP/TEARDOWN, and polling keeps working when the log socket is reconnecting.

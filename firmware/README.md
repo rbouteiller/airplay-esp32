@@ -4,8 +4,8 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 
 | File | Version | Target | Size | SHA-256 |
 |---|---|---|---|---|
-| `airplay2-receiver-0.3.7-Astra-esp32c5.bin` | `0.3.7-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `65A0DADDF029AAADD5B567A7C109B71DF5C8DD315FF3BDB37286977E9EA2B1F9` |
-| `airplay2-receiver-0.3.7-Astra-factory16m.bin` | `0.3.7-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `F376EC1EEE22C313AF0B248F3F4E462F39F833E568150DB4D62B1DAA0639AC5D` |
+| `airplay2-receiver-0.3.8-Astra-esp32c5.bin` | `0.3.8-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `784EAF8B073EE9EAF52C5D1EB4DE4F029592AC01F49DD9F17C53E6E747B1AC85` |
+| `airplay2-receiver-0.3.8-Astra-factory16m.bin` | `0.3.8-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `80AA0ED65D393AF36BEF9CB3AABEFB389908051051A3BE9F692D027EC20B39A3` |
 
 Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfig.defaults.c5wroom16`.
 
@@ -14,7 +14,7 @@ Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfi
 Over the air, from the running device (the WebUI does the same thing):
 
 ```sh
-curl -X POST --data-binary @airplay2-receiver-0.3.7-Astra-esp32c5.bin \
+curl -X POST --data-binary @airplay2-receiver-0.3.8-Astra-esp32c5.bin \
      http://<device-ip>/api/ota/update
 ```
 
@@ -22,7 +22,7 @@ Over USB (replaces the app partition only, keeps NVS settings):
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x20000 airplay2-receiver-0.3.7-Astra-esp32c5.bin
+    write-flash 0x20000 airplay2-receiver-0.3.8-Astra-esp32c5.bin
 ```
 
 On a blank or foreign chip that is not enough: the web pages live in the
@@ -33,7 +33,7 @@ merged, padded to the whole 16 MB of flash, and goes at 0x0:
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x0 airplay2-receiver-0.3.7-Astra-factory16m.bin
+    write-flash 0x0 airplay2-receiver-0.3.8-Astra-factory16m.bin
 ```
 
 Its NVS region (0x9000-0x18FFF) is left as erased flash on purpose. That region
@@ -171,3 +171,38 @@ Measured on the device: with the page open across an /api/system/restart, the
 view came back with a single continuous run from `I (1926)` to `I (48006)` and no
 duplicated line; leaving the page for 95 s and returning gave 280 lines with no
 duplicates at all.
+
+0.3.8 deletes the reboot inference instead of repairing it a fourth time. The
+0.3.7 sample answered "did the device restart" with one number taken once per
+connection, and each of the four ways that number can be wrong was a way to
+draw the log twice or not at all: a sample that fails is never retried on that
+socket; a sample taken in the first seconds of uptime is close enough to the
+elapsed time that a restart stays inside the 5 s allowance; a socket that drops
+while the reload triggered by a reboot is in flight throws the reload away and
+the replacement believes the reboot was already handled; and a reload that
+fails has already emptied the queue of chunks that arrived meanwhile.
+
+None of that machinery is needed. The history endpoint holds the whole run --
+512 KB, rewritten from the first line after a restart -- while the ring holds
+8 KB and a socket is only ever a live tail. So every connection now rebuilds
+the view from `/api/log/history?tail=131072`, and nothing is inferred from
+uptime arithmetic, from sampling, or from the shape of the stream:
+
+- The snapshot replaces the view only once it is in hand. A failed request
+  leaves what is on screen untouched and then feeds the chunks it held, so no
+  line is dropped and nothing is cleared blindly.
+- Chunks that arrive while the request is in flight are queued and replayed
+  through the same (uptime, text) filter that the snapshot seeded, so the
+  overlap between snapshot and ring is drawn once.
+- Every connection starts its own reload, including the one that replaced a
+  socket which died mid-reload, so a reboot's history is fetched as often as it
+  takes to land.
+- The half line held from an old socket is dropped on close, and the snapshot's
+  own partial last line is shown but not carried.
+
+Measured on the device: first load 813 history lines plus the live tail, one
+duplicate -- and that one is in the device's own history, two identical
+`httpd_sock_err` lines at the same millisecond. Reloading the page gives 181
+lines from `I (1926)` with none duplicated. Restarting the device with the page
+open gives 151 lines from `I (1926)`, all unique, and the newer run continues
+from there.
