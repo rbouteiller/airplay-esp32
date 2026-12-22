@@ -157,17 +157,23 @@ function history_lines(text){
 function resync(g,tries){
   bootReady=false;
   fetch('/api/log/history?tail=131072',{cache:'no-store'}).then(function(r){
-    if(!r.ok)throw new Error('history '+r.status);
-    return r.text();
-  }).then(function(t){
-    if(g!==gen)return null;
-    return history_lines(t).length?t:null;
-  }).catch(function(){
-    return null;
-  }).then(function(t){
+    // Not every refusal is a hiccup.  A 4xx is an answer about this client and
+    // an empty 200 is an answer about the history ring itself -- the firmware
+    // allocates it once, and warns when it cannot, so neither can turn into a
+    // snapshot two seconds later.  A 500 is the copy failing under memory
+    // pressure, which can, and a dropped request certainly can.
+    if(r.status>=400&&r.status<500)return {s:'none'};
+    if(!r.ok)return {s:'retry'};
+    return r.text().then(function(t){
+      return history_lines(t).length?{s:'ok',text:t}:{s:'none'};
+    });
+  },function(){
+    return {s:'retry'};
+  }).then(function(res){
     if(g!==gen)return;
-    if(t===null&&tries>0){
-      // A dropped request or a busy 500 is worth another ask before giving up.
+    if(res.s==='retry'&&tries>0){
+      // Waiting here holds the socket's chunks back, so this is only worth it
+      // for a failure that may be gone on the next ask.
       setTimeout(function(){ if(g===gen)resync(g,tries-1); },2000);
       return;
     }
@@ -179,7 +185,7 @@ function resync(g,tries){
     clear_log();
     seen={}; seenKeys=[];
     carry='';
-    if(t!==null)seed_history(t);
+    if(res.s==='ok')seed_history(res.text);
     bootReady=true;
     flush_pending();
   });
