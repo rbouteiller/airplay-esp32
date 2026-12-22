@@ -4,8 +4,8 @@ Builds of this tree, kept here so a device can be flashed without a toolchain.
 
 | File | Version | Target | Size | SHA-256 |
 |---|---|---|---|---|
-| `airplay2-receiver-0.3.6-Astra-esp32c5.bin` | `0.3.6-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `FE40EA793560276B011571D44142FC2D559443C6A5BE084647A5E9CC174E4983` |
-| `airplay2-receiver-0.3.6-Astra-factory16m.bin` | `0.3.6-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `3AC2EBF08A4B5D0B15E8649D75B32CAEFB121732A201F9403B79E8C72630D75C` |
+| `airplay2-receiver-0.3.7-Astra-esp32c5.bin` | `0.3.7-Astra` (2026-12-22, app only) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 1,780,656 B | `65A0DADDF029AAADD5B567A7C109B71DF5C8DD315FF3BDB37286977E9EA2B1F9` |
+| `airplay2-receiver-0.3.7-Astra-factory16m.bin` | `0.3.7-Astra` (2026-12-22, **whole chip, 0x0**) | ESP32-C5 (ESP32-C5-WROOM-1-N16R8, 16 MB flash / 8 MB PSRAM) | 16,777,216 B | `F376EC1EEE22C313AF0B248F3F4E462F39F833E568150DB4D62B1DAA0639AC5D` |
 
 Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfig.defaults.c5wroom16`.
 
@@ -14,7 +14,7 @@ Built with ESP-IDF v6.1, defaults `config/sdkconfig.defaults` + `config/sdkconfi
 Over the air, from the running device (the WebUI does the same thing):
 
 ```sh
-curl -X POST --data-binary @airplay2-receiver-0.3.6-Astra-esp32c5.bin \
+curl -X POST --data-binary @airplay2-receiver-0.3.7-Astra-esp32c5.bin \
      http://<device-ip>/api/ota/update
 ```
 
@@ -22,7 +22,7 @@ Over USB (replaces the app partition only, keeps NVS settings):
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x20000 airplay2-receiver-0.3.6-Astra-esp32c5.bin
+    write-flash 0x20000 airplay2-receiver-0.3.7-Astra-esp32c5.bin
 ```
 
 On a blank or foreign chip that is not enough: the web pages live in the
@@ -33,7 +33,7 @@ merged, padded to the whole 16 MB of flash, and goes at 0x0:
 
 ```sh
 esptool --chip esp32c5 -b 460800 --before default-reset --after hard-reset \
-    write-flash 0x0 airplay2-receiver-0.3.6-Astra-factory16m.bin
+    write-flash 0x0 airplay2-receiver-0.3.7-Astra-factory16m.bin
 ```
 
 Its NVS region (0x9000-0x18FFF) is left as erased flash on purpose. That region
@@ -137,3 +137,37 @@ line of a chunk is far behind what has been drawn is the window dropped.
 Measured on the device with the page open for 12 s: 738 lines, no duplicated
 tail, and the 39 same-millisecond groups all present, where 0.3.5 had kept only
 the first line of each.
+
+0.3.7 stops the log page from guessing a reboot out of the stream, and makes the
+view survive one.
+
+0.3.6 tested the newest uptime of each incoming chunk against the newest drawn
+one with a 5 s allowance. That held for a page that was open while the ring
+drained, but the ring keeps 8 KB and a socket without a viewer leaves the data
+there: reattaching after ~80 s of a closed page delivered backlog whose newest
+line sat a minute behind, the window was cleared, and the whole overlap was
+drawn again -- measured 50 duplicated lines. The stream cannot tell that case
+apart from a reboot, so the page now asks the device: /api/system/info returns
+uptime_s, sampled once per connection, and a sample that lags the wall clock by
+more than 5 s (the field is seconds, so the allowance is seconds too) is a
+reboot and drops the window.
+
+The sample has to land before the first chunk is judged -- the boot lines of a
+restarted device share their uptimes and text with the previous run, and only a
+cleared window lets them through -- so lines are held in a pending buffer until
+that promise resolves, and only the newest connection may release it: a socket
+is created only when none is open, and each connection carries a generation tag
+that invalidates the callbacks of the one it replaced.
+
+A reboot also means the early boot lines are gone. The broadcast ring holds the
+last ~100 lines and the page reattaches seconds after boot, so a device that has
+written ~18 s of startup log before the page returns leaves nothing of it in the
+stream: the new run began at `I (18766)` while the device had logged from
+`I (1926)`, and those lines were simply not sent. They are still in the 512 KB
+history, so a detected reboot rebuilds the whole view from
+/api/log/history?tail=131072 and then continues live.
+
+Measured on the device: with the page open across an /api/system/restart, the
+view came back with a single continuous run from `I (1926)` to `I (48006)` and no
+duplicated line; leaving the page for 95 s and returning gave 280 lines with no
+duplicates at all.
