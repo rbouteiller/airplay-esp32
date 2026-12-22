@@ -63,6 +63,7 @@
 <div><label>PSRAM</label><span id='u-psram'>-</span></div>
 <div><label>Playout pool</label><span id='u-pipe'>-</span></div>
 <div><label>Worst idle gap</label><span id='u-stall'>-</span></div>
+<div><label>Die temperature</label><span id='u-temp'>-</span></div>
 </div>
 <div class='mon'>
 <div class='mon-y'><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0</span></div>
@@ -105,7 +106,24 @@
 <span><i class='ram'></i>Internal RAM free, auto-scaled to the top label</span>
 <span><i class='low'></i>low-water mark since boot</span>
 </div>
-<p class='hint'>CPU is the share of the core that was not idle, sampled once a second; the pool line is how full the decoded-audio pool is, which is what a dropout actually runs out of. Internal RAM's low-water mark, not its current figure, is the other thing a dropout is made of. The idle gap is the longest stretch of that second in which the idle task never got a single pass — evenly spread work keeps it small, one continuous block does not, so it separates “the core was busy” from “the core was taken away”. The same numbers go to the serial log once a second under the <code>util</code> tag, and can be switched off in <a href='/settings'>Settings</a>.</p>
+<div class='mon'>
+<div class='mon-y'><span id='u-temp-hi'>-</span><span id='u-temp-mid'>-</span><span id='u-temp-lo'>-</span></div>
+<div class='mon-body'>
+<svg viewBox='0 0 600 150' preserveAspectRatio='none' aria-hidden='true'>
+<line class='g' x1='0' y1='75' x2='600' y2='75'></line>
+<line class='g' x1='150' y1='0' x2='150' y2='150'></line>
+<line class='g' x1='300' y1='0' x2='300' y2='150'></line>
+<line class='g' x1='450' y1='0' x2='450' y2='150'></line>
+<line class='g major' x1='0' y1='149' x2='600' y2='149'></line>
+<polyline class='temp' id='u-temp-line' points=''></polyline>
+</svg>
+<div class='mon-x'><span>-60 s</span><span>-45 s</span><span>-30 s</span><span>-15 s</span><span>now</span></div>
+</div>
+</div>
+<div class='legend'>
+<span><i class='temp'></i>Die temperature, auto-scaled to the top label</span>
+</div>
+<p class='hint'>CPU is the share of the core that was not idle, sampled once a second; the pool line is how full the decoded-audio pool is, which is what a dropout actually runs out of. Internal RAM's low-water mark, not its current figure, is the other thing a dropout is made of. The idle gap is the longest stretch of that second in which the idle task never got a single pass — evenly spread work keeps it small, one continuous block does not, so it separates “the core was busy” from “the core was taken away”. The die temperature comes from the sensor inside the package and steps every five seconds; with no margin to spare on this board it is the one number that says how much of the case's warmth is the silicon and how much is everything else. The same numbers go to the serial log once a second under the <code>util</code> tag, and can be switched off in <a href='/settings'>Settings</a>.</p>
 </div>
 </div>
 </main>
@@ -281,6 +299,24 @@ function drawLoad(u){
   var y=150-Math.min(low,top)*150/top;
   $('u-ram-low').setAttribute('y1',y.toFixed(1));
   $('u-ram-low').setAttribute('y2',y.toFixed(1));
+
+  /* Temperature gets a window, not a zero base: a 2 degC drift on a 55 degC die
+     is the whole story, and it would be a flat line against 0.  The sensor is
+     read every five seconds, so the step shape is the sample rate, not a
+     measurement artefact. */
+  $('u-temp').textContent=(u.temp_c==null)?'-':u.temp_c.toFixed(1)+' \u00b0C';
+  var temp=u.hist_temp||[],tlo=0,thi=0,j;
+  for(j=0;j<temp.length;j++){
+    if(j===0||temp[j]<tlo)tlo=temp[j];
+    if(j===0||temp[j]>thi)thi=temp[j];
+  }
+  if(!temp.length){tlo=thi=0;}
+  var span=Math.max(6,thi-tlo+2),hi=thi+1,lo=hi-span,shifted=[];
+  for(j=0;j<temp.length;j++)shifted.push(temp[j]-lo);
+  $('u-temp-hi').textContent=Math.round(hi)+' \u00b0C';
+  $('u-temp-mid').textContent=Math.round(lo+span/2)+' \u00b0C';
+  $('u-temp-lo').textContent=Math.round(lo)+' \u00b0C';
+  $('u-temp-line').setAttribute('points',poly(shifted,span));
 }
 Shell.onStatus(function(s){if(s.util)drawLoad(s.util);});
 

@@ -48,6 +48,9 @@ typedef struct {
   int16_t hist[UTIL_HISTORY];       /* CPU, per mille */
   int16_t hist_pipe[UTIL_HISTORY];  /* pool occupancy, per mille of capacity */
   uint16_t hist_ram[UTIL_HISTORY];  /* internal RAM free, kilobytes */
+  int8_t hist_temp[UTIL_HISTORY];   /* die temperature, degC.  Held at the
+                                     * previous value between sensor reads, so
+                                     * the line steps every five seconds. */
   int hist_count;
 } util_sample_t;
 

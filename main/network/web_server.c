@@ -2048,9 +2048,9 @@ static esp_err_t status_handler(httpd_req_t *req) {
     cJSON_AddNumberToObject(u, "cpu", util.cpu_pm);
     cJSON_AddNumberToObject(u, "cpu_peak", util.cpu_peak_pm);
     cJSON_AddNumberToObject(u, "cpu_avg", util.cpu_avg_pm);
-  if (!isnan(util.temp_c)) {
-    cJSON_AddNumberToObject(u, "temp_c", util.temp_c);
-  }
+    if (!isnan(util.temp_c)) {
+      cJSON_AddNumberToObject(u, "temp_c", util.temp_c);
+    }
     cJSON_AddNumberToObject(u, "ram", util.ram_free);
     cJSON_AddNumberToObject(u, "ram_largest", util.ram_largest);
     cJSON_AddNumberToObject(u, "ram_min", util.ram_min);
@@ -2083,6 +2083,10 @@ static esp_err_t status_handler(httpd_req_t *req) {
       tmp[i] = util.hist_ram[i];
     }
     cJSON_AddItemToObject(u, "hist_ram", cJSON_CreateIntArray(tmp, n));
+    for (int i = 0; i < n; i++) {
+      tmp[i] = util.hist_temp[i];
+    }
+    cJSON_AddItemToObject(u, "hist_temp", cJSON_CreateIntArray(tmp, n));
     cJSON_AddBoolToObject(u, "log", util_stats_log_enabled());
   }
 

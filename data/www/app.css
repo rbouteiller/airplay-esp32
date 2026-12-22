@@ -111,6 +111,7 @@ input:focus,select:focus{outline:none;border-color:#e94560}
 .mon polyline.cpu{stroke:#e94560}
 .mon polyline.pool{stroke:#4cc9f0}
 .mon polyline.ram{stroke:#f2c14e}
+.mon polyline.temp{stroke:#8ac926}
 .mon-x{display:flex;justify-content:space-between;font-size:10px;color:#777;margin-top:2px;
   font-variant-numeric:tabular-nums}
 .legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:11px;color:#999;margin-bottom:12px}
@@ -118,4 +119,5 @@ input:focus,select:focus{outline:none;border-color:#e94560}
 .legend i.cpu{background:#e94560}
 .legend i.pool{background:#4cc9f0}
 .legend i.ram{background:#f2c14e}
+.legend i.temp{background:#8ac926}
 .legend i.low{background:repeating-linear-gradient(90deg,rgba(233,69,96,0.8) 0 3px,transparent 3px 6px)}

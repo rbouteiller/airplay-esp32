@@ -26,6 +26,8 @@
 
 #include "util_stats.h"
 
+#include <math.h>
+
 #include "driver/temperature_sensor.h"
 
 #include <string.h>
@@ -132,6 +134,7 @@ static bool s_have_sample;
 static int16_t s_hist[UTIL_HISTORY];
 static int16_t s_hist_pipe[UTIL_HISTORY];
 static uint16_t s_hist_ram[UTIL_HISTORY];
+static int8_t s_hist_temp[UTIL_HISTORY];
 static int s_hist_head; /* next slot to write */
 static int s_hist_count;
 
@@ -343,6 +346,15 @@ static void util_sample(void) {
     s_hist[s_hist_head] = (int16_t)cpu_pm;
     s_hist_pipe[s_hist_head] = (int16_t)pipe_pm;
     s_hist_ram[s_hist_head] = (uint16_t)kb;
+    /* Whole degrees: the sensor resolves a quarter of one and the plot does not
+       need more than a degree.  Clamped to the int8 range so a bad reading can
+       never wrap into a cold-looking number. */
+    {
+      float t = s_tsens ? s_temp_c : 0.0f;
+      s_hist_temp[s_hist_head] = (int8_t)(t < -40.0f ? -40.0f
+                                          : t > 120.0f ? 120.0f
+                                                       : (int)lroundf(t));
+    }
     s_hist_head = (s_hist_head + 1) % UTIL_HISTORY;
     if (s_hist_count < UTIL_HISTORY) {
       s_hist_count++;
@@ -372,6 +384,7 @@ static void util_sample(void) {
     out.hist[i] = s_hist[idx];
     out.hist_pipe[i] = s_hist_pipe[idx];
     out.hist_ram[i] = s_hist_ram[idx];
+    out.hist_temp[i] = s_hist_temp[idx];
   }
 
   s_latest = out;
