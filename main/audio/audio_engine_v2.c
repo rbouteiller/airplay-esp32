@@ -45,6 +45,7 @@ esp_err_t audio_engine_v2_init(audio_engine_v2_t *engine,
       (uint32_t)((uint64_t)format->sample_rate * 180U / 1000U);
   audio_scheduler_init(&engine->scheduler, preroll_samples, 1000000LL);
   engine->playing = false;
+  audio_declick_reset(&engine->declick);
   engine->initialized = true;
   audio_scheduler_begin_epoch(&engine->scheduler,
                               audio_epoch_get(&engine->epoch), 0);
@@ -476,6 +477,10 @@ size_t audio_engine_v2_render(audio_engine_v2_t *engine,
   __atomic_add_fetch(&engine->render_calls, 1, __ATOMIC_RELAXED);
   if (!engine->playing) {
     memset(out, 0, samples * engine->format.channels * sizeof(int16_t));
+    /* A pause lands here at once: let the last frame played decay instead of
+     * stepping to zero. */
+    audio_declick_process(&engine->declick, out, samples,
+                          (uint8_t)engine->format.channels, false);
     start_watchdog_check(engine, esp_timer_get_time());
     return samples;
   }
@@ -490,6 +495,11 @@ size_t audio_engine_v2_render(audio_engine_v2_t *engine,
   if (engine->scheduler.state == AUDIO_SCHED_PLAYING) {
     engine->start_watchdog_armed = false;
   }
+  /* Only PLAYING renders stream audio; every other state renders the silence
+   * of a stop, a flush/seek, a preroll or a wait for the clock. */
+  audio_declick_process(&engine->declick, out, produced,
+                        (uint8_t)engine->format.channels,
+                        engine->scheduler.state == AUDIO_SCHED_PLAYING);
 
   if (state_before != AUDIO_SCHED_PLAYING &&
       engine->scheduler.state == AUDIO_SCHED_PLAYING) {
