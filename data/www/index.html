@@ -320,7 +320,10 @@ function drawLoad(u){
   drawLive(u);
   $('u-cpu').textContent=pctOf(u.cpu)+(u.cpu_peak>u.cpu+50?' · peak '+pctOf(u.cpu_peak):'');
   $('u-ram').textContent=size(u.ram)+' · low '+size(u.ram_min);
-  $('u-psram').textContent=size(u.psram);
+  /* PSRAM stays in kilobytes on purpose: 7.4 MB hides the sixty-kilobyte
+     wobble that the 8 MB figure rounds away, and this card is read in the
+     same unit as the internal RAM next to it. */
+  $('u-psram').textContent=(u.psram==null)?'-':Math.round(u.psram/1024)+' KB';
   /* The denominator is the pool cut for the current codec: 192 slots of 1024
      samples for AAC, 558 of 352 for the realtime ALAC path.  Same 768 KB pool,
      so the slot count alone would look like a jump; the suffix says which. */
