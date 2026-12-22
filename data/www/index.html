@@ -121,6 +121,11 @@
 <div class='form-group'><label for='led'>Brightness</label>
 <div class='slider-row'><input type='range' id='led' min='0' max='255' value='128'><span id='led-pct'>50%</span></div></div>
 </div>
+<div class='card'><h2>Wi-Fi</h2>
+<div class='form-group'><label for='txp'>Transmit power</label>
+<div class='slider-row'><input type='range' id='txp' min='2' max='20' step='0.5' value='20'><span id='txp-val'>20 dBm</span></div>
+<small>Lower it if the DAC crackles while streaming; raise it if the signal is weak.</small></div>
+</div>
 </div></main>
 <script>
 var $=function(id){return document.getElementById(id);};
@@ -518,5 +523,16 @@ led.onchange=async function(){
 };
 Shell.get('/api/led/brightness').then(function(d){
   if(d.success){led.value=d.brightness;ledPct();}}).catch(function(){});
+
+var txp=$('txp');
+function txpVal(){$('txp-val').textContent=Number(txp.value).toFixed(1).replace(/\.0$/,'')+' dBm';}
+txp.oninput=txpVal;
+txp.onchange=async function(){
+  try{var d=await Shell.post('/api/wifi/txpower',{dbm:Number(txp.value)});
+    if(!d.success)throw new Error(d.error);txp.value=d.dbm;txpVal();Shell.tick($('txp-val'),true);}
+  catch(e){Shell.tick($('txp-val'),false,e.message);}
+};
+Shell.get('/api/wifi/txpower').then(function(d){
+  if(d.success){txp.value=d.dbm;txpVal();}}).catch(function(){});
 
 </script></body></html>

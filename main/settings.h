@@ -218,6 +218,11 @@ esp_err_t settings_set_sendspin_enabled(bool enabled);
 /**
  * Get saved LED brightness (0–255). Returns compile-time default if not set.
  */
+/** Wi-Fi maximum transmit power, in 0.25 dBm (8..80).  ESP_ERR_NVS_NOT_FOUND
+ * until one is saved: then CONFIG_WIFI_TX_POWER_DBM applies. */
+esp_err_t settings_get_wifi_tx_power(uint8_t *quarter_dbm);
+esp_err_t settings_set_wifi_tx_power(uint8_t quarter_dbm);
+
 esp_err_t settings_get_led_brightness(uint8_t *brightness);
 
 /**

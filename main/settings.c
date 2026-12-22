@@ -45,6 +45,7 @@ static const char *TAG = "settings";
 #define NVS_KEY_AIRPLAY_V1     "ap_v1"
 #define NVS_KEY_CH_TRIM        "ch_trim"
 #define NVS_KEY_SENDSPIN       "ss_en"
+#define NVS_KEY_WIFI_TX_POWER  "wifi_txp"
 
 #define MAX_WIFI_SSID_LEN     32
 #define MAX_WIFI_PASSWORD_LEN 64
@@ -1315,3 +1316,52 @@ esp_err_t settings_set_sendspin_enabled(bool enabled) {
   return err;
 }
 #endif
+
+/* ================================================================== */
+/*  Wi-Fi transmit power                                               */
+/* ================================================================== */
+
+static esp_err_t get_u8(const char *key, uint8_t *out) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return ESP_ERR_NOT_FOUND;
+  }
+  err = nvs_get_u8(nvs, key, out);
+  nvs_close(nvs);
+  return err;
+}
+
+static esp_err_t set_u8(const char *key, uint8_t value) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+  err = nvs_set_u8(nvs, key, value);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to save %s: %s", key, esp_err_to_name(err));
+  }
+  return err;
+}
+
+esp_err_t settings_get_wifi_tx_power(uint8_t *quarter_dbm) {
+  if (!quarter_dbm) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  return get_u8(NVS_KEY_WIFI_TX_POWER, quarter_dbm);
+}
+
+esp_err_t settings_set_wifi_tx_power(uint8_t quarter_dbm) {
+  esp_err_t err = set_u8(NVS_KEY_WIFI_TX_POWER, quarter_dbm);
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved Wi-Fi TX power: %u.%02u dBm", quarter_dbm / 4U,
+             (quarter_dbm % 4U) * 25U);
+  }
+  return err;
+}
