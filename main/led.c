@@ -574,7 +574,7 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
 // Audio VU Processing
 // ============================================================================
 
-#define UPDATE_INTERVAL_US (1000000 / 30) // ~30 Hz
+#define UPDATE_INTERVAL_US (1000000 / 60) // ~60 Hz
 
 // The meter follows the broadcast VU convention (IEC 60268-17 / ASA C16.5):
 //
@@ -600,15 +600,26 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
 #define VU_TWO_PI     6.283185307f
 #define VU_DT_MAX     0.05f      // never integrate more than one 50 ms step
 
+// Peak presets.  A 5 ms pole settles inside a single 60 Hz frame, so their
+// rise is effectively instant; what tells PPM from FAST is the fall.  PPM
+// falls at a constant dB/s - a moving-coil PPM is dragged down by a motor, it
+// does not decay exponentially - while FAST simply follows the peak.
+#define PPM_RISE_TAU_S    0.005f
+#define PPM_FALL_DB_PER_S 13.3f // EBU Type II: 20 dB in 1.5 s
+
 // -30 dBFS dark, 0 dBFS full: the floor is the level the player bottoms out at
-// and the ceiling is full scale.  Both stay adjustable at runtime, in dB.
+// and the ceiling is digital full scale, fixed, in led.h.
 #define VU_FLOOR_DB10_DEFAULT -300
-#define VU_CEIL_DB10_DEFAULT  0
 #define VU_WEIGHT_DEFAULT     LED_VU_WEIGHT_K
+#define VU_BALL_DEFAULT       LED_VU_BALLISTICS_VU
 
 static int s_vu_floor_db10 = VU_FLOOR_DB10_DEFAULT;
-static int s_vu_ceil_db10 = VU_CEIL_DB10_DEFAULT;
+// The weighting the user picked, kept even while a peak preset is in force so
+// switching back to the VU movement restores it.
+static int s_vu_weight_pref = VU_WEIGHT_DEFAULT;
+// What the meter is actually running: the preference under VU, flat otherwise.
 static int s_vu_weight = VU_WEIGHT_DEFAULT;
+static int s_vu_ballistics = VU_BALL_DEFAULT;
 static float s_vu_floor_db = -30.0f;
 static float s_vu_span_db = 30.0f;
 
@@ -617,6 +628,11 @@ static float s_vu_span_db = 30.0f;
 // the fall symmetric.
 static float s_vu_ic1 = 0.0f;
 static float s_vu_ic2 = 0.0f;
+
+// The peak presets do not share that filter: they keep the largest |sample| of
+// the update window and a plain position, because their fall is not a filter.
+static int32_t s_vu_peak = 0;
+static float s_vu_y = 0.0f;
 
 // ============================================================================
 // Level weighting
@@ -759,6 +775,7 @@ static float vu_eq_gain_at(float fs, float f) {
 }
 
 static const char *const k_weight_names[] = {"flat", "K", "A"};
+static const char *const k_ballistics_names[] = {"VU", "PPM", "fast"};
 
 static void vu_eq_design(uint32_t fs) {
   if (fs < 8000) {
@@ -816,7 +833,7 @@ static uint32_t s_vu_acc_n = 0;
 
 static void vu_recompute(void) {
   s_vu_floor_db = (float)s_vu_floor_db10 / 10.0f;
-  const float span = (float)(s_vu_ceil_db10 - s_vu_floor_db10) / 10.0f;
+  const float span = (float)(LED_VU_CEIL_DB10 - s_vu_floor_db10) / 10.0f;
   s_vu_span_db = span > 0.5f ? span : 0.5f;
 }
 
@@ -825,6 +842,8 @@ static void vu_recompute(void) {
 static void vu_reset(void) {
   s_vu_ic1 = 0.0f;
   s_vu_ic2 = 0.0f;
+  s_vu_peak = 0;
+  s_vu_y = 0.0f;
   s_vu_acc = 0;
   s_vu_acc_n = 0;
   for (int i = 0; i < s_vu_sections; i++) {
@@ -852,7 +871,22 @@ static void audio_feed(const int16_t *pcm16, const int32_t *pcm32,
     return;
   }
 
-  if (s_vu_weight != LED_VU_WEIGHT_FLAT) {
+  if (s_vu_ballistics != LED_VU_BALLISTICS_VU) {
+    // Peak presets read the louder channel, not the channel average: an
+    // out-of-phase stereo pair averages to nothing, and a peak meter that reads
+    // nothing on a loud record is broken.  Flat by construction - the weighting
+    // preference is not applied, so there is no filter to run either.
+    for (size_t i = 0; i < stereo_samples; i++) {
+      int32_t a = level_at(pcm16, pcm32, 2 * i);
+      int32_t b = level_at(pcm16, pcm32, 2 * i + 1);
+      a = a < 0 ? -a : a;
+      b = b < 0 ? -b : b;
+      const int32_t v = a > b ? a : b;
+      if (v > s_vu_peak) {
+        s_vu_peak = v;
+      }
+    }
+  } else if (s_vu_weight != LED_VU_WEIGHT_FLAT) {
     const uint32_t fs = audio_output_get_sample_rate();
     if (s_vu_sections == 0 || s_vu_eq_fs != fs || s_vu_eq_weight != s_vu_weight) {
       vu_eq_design(fs);
@@ -885,16 +919,26 @@ static void audio_feed(const int16_t *pcm16, const int32_t *pcm32,
   }
   s_last_update_us = now;
 
-  // One division per update instead of one per sample: the accumulator now
-  // holds int16-scale sums.
-  const float mean = s_vu_acc_n
-                         ? (float)s_vu_acc / ((float)s_vu_acc_n * 32768.0f)
-                         : 0.0f;
-  s_vu_acc = 0;
-  s_vu_acc_n = 0;
+  float level;
+  if (s_vu_ballistics != LED_VU_BALLISTICS_VU) {
+    // No sine calibration here: VU_SINE_CAL exists to put a rectified average
+    // back on the RMS scale, and a peak is already the peak.
+    level = (float)s_vu_peak / 32768.0f;
+    s_vu_peak = 0;
+  } else {
+    // One division per update instead of one per sample: the accumulator now
+    // holds int16-scale sums.
+    const float mean = s_vu_acc_n
+                           ? (float)s_vu_acc / ((float)s_vu_acc_n * 32768.0f)
+                           : 0.0f;
+    s_vu_acc = 0;
+    s_vu_acc_n = 0;
+    // A full-scale sine reads its own RMS here - 0.707, or -3.01 dBFS - which
+    // is what an average-reading VU does and why this preset sits a few dB
+    // below the peak presets on the same programme.
+    level = mean * VU_SINE_CAL;
+  }
 
-  // 1.0 is a full-scale sine once the average is sine-calibrated.
-  const float level = mean * VU_SINE_CAL;
   const float db = level > 1e-5f ? 20.0f * log10f(level) : -100.0f;
   float target = (db - s_vu_floor_db) / s_vu_span_db;
   target = target < 0.0f ? 0.0f : (target > 1.0f ? 1.0f : target);
@@ -905,23 +949,54 @@ static void audio_feed(const int16_t *pcm16, const int32_t *pcm32,
   if (dt > VU_DT_MAX) {
     dt = VU_DT_MAX;
   }
-  // TPT state variable filter: g = tan(pi*fc*T), the half-angle prewarp the
-  // bilinear transform needs.  Feeding it tan(2*pi*fc*T) instead doubles the
-  // corner and turns a 300 ms movement into a 133 ms one.
-  const float g = tanf(VU_TWO_PI * VU_NATURAL_HZ * dt * 0.5f);
-  const float k = 2.0f * VU_DAMPING;
-  const float a1 = 1.0f / (1.0f + g * (g + k));
-  const float a2 = g * a1;
-  const float a3 = g * a2;
-  const float v3 = target - s_vu_ic2;
-  const float v1 = a1 * s_vu_ic1 + a2 * v3;
-  const float v2 = s_vu_ic2 + a2 * s_vu_ic1 + a3 * v3;
-  s_vu_ic1 = 2.0f * v1 - s_vu_ic1;
-  s_vu_ic2 = 2.0f * v2 - s_vu_ic2;
 
-  // The legal 1.1 % overshoot lives inside the movement; what is shown is
-  // clamped, because the renderers scale the position straight into a duty.
-  float shown = s_vu_ic2;
+  float shown;
+  switch (s_vu_ballistics) {
+  case LED_VU_BALLISTICS_PPM:
+    if (target > s_vu_y) {
+      // One pole, 5 ms: a step is followed inside a single 60 Hz frame.
+      const float k = 1.0f - expf(-dt / PPM_RISE_TAU_S);
+      s_vu_y += (target - s_vu_y) * k;
+    } else {
+      // Constant dB/s, and it never falls past the level that is playing: the
+      // slide is the movement, not the reading.
+      s_vu_y -= (PPM_FALL_DB_PER_S / s_vu_span_db) * dt;
+      if (s_vu_y < target) {
+        s_vu_y = target;
+      }
+    }
+    shown = s_vu_y;
+    break;
+
+  case LED_VU_BALLISTICS_FAST:
+    s_vu_y = target;
+    shown = target;
+    break;
+
+  case LED_VU_BALLISTICS_VU:
+  default:
+    // TPT state variable filter: g = tan(pi*fc*T), the half-angle prewarp the
+    // bilinear transform needs.  Feeding it tan(2*pi*fc*T) instead doubles the
+    // corner and turns a 300 ms movement into a 133 ms one.
+    {
+      const float g = tanf(VU_TWO_PI * VU_NATURAL_HZ * dt * 0.5f);
+      const float k = 2.0f * VU_DAMPING;
+      const float a1 = 1.0f / (1.0f + g * (g + k));
+      const float a2 = g * a1;
+      const float a3 = g * a2;
+      const float v3 = target - s_vu_ic2;
+      const float v1 = a1 * s_vu_ic1 + a2 * v3;
+      const float v2 = s_vu_ic2 + a2 * s_vu_ic1 + a3 * v3;
+      s_vu_ic1 = 2.0f * v1 - s_vu_ic1;
+      s_vu_ic2 = 2.0f * v2 - s_vu_ic2;
+      // The legal 1.1 % overshoot lives inside the movement.
+      shown = s_vu_ic2;
+    }
+    break;
+  }
+
+  // What is shown is clamped because the renderers scale the position straight
+  // into a duty.
   if (!(shown > 0.0f)) { // also catches NaN
     shown = 0.0f;
   } else if (shown > 1.0f) {
@@ -958,30 +1033,43 @@ void led_init(void) {
     s_brightness = saved;
   }
 
-  if (settings_get_led_vu(&s_vu_floor_db10, &s_vu_ceil_db10, &s_vu_weight) ==
-      ESP_OK) {
-    // One-time migration: -44.3 / -6.2 dBFS were the stock endpoints of the old
-    // linear-RMS law.  Under the dB law they no longer mean anything sensible,
-    // so a unit still holding them moves to the -30 / 0 dBFS VU scale.
-    if (s_vu_floor_db10 == -443 && s_vu_ceil_db10 == -62) {
+  if (settings_get_led_vu(&s_vu_floor_db10, &s_vu_weight_pref,
+                          &s_vu_ballistics) == ESP_OK) {
+    // One-time migration: -44.3 dBFS was the floor of the old linear-RMS law,
+    // whose ceiling went with it.  Under the dB law it means nothing sensible,
+    // so a unit still holding it moves to the -30 dBFS VU scale.  A stored
+    // ceiling needs no migration - it is not read any more.
+    if (s_vu_floor_db10 == -443) {
       s_vu_floor_db10 = VU_FLOOR_DB10_DEFAULT;
-      s_vu_ceil_db10 = VU_CEIL_DB10_DEFAULT;
-      settings_set_led_vu(s_vu_floor_db10, s_vu_ceil_db10, s_vu_weight);
-      ESP_LOGW(TAG, "VU: migrated legacy -44.3/-6.2 dBFS endpoints to %d/%d",
-               VU_FLOOR_DB10_DEFAULT, VU_CEIL_DB10_DEFAULT);
+      settings_set_led_vu(s_vu_floor_db10, s_vu_weight_pref, s_vu_ballistics);
+      ESP_LOGW(TAG, "VU: migrated the legacy -44.3 dBFS floor to %d",
+               VU_FLOOR_DB10_DEFAULT);
     }
     vu_recompute();
   }
-  if (s_vu_weight < 0 || s_vu_weight >= LED_VU_WEIGHT_COUNT) {
-    s_vu_weight = VU_WEIGHT_DEFAULT;
+  if (s_vu_weight_pref < 0 || s_vu_weight_pref >= LED_VU_WEIGHT_COUNT) {
+    s_vu_weight_pref = VU_WEIGHT_DEFAULT;
   }
-  ESP_LOGI(TAG,
-           "  VU: floor %d.%ddBFS, ceiling %d.%ddBFS, %s weighting, "
-           "ballistics 300 ms to 99%% (zeta %.2f, %.2f Hz)",
+  if (s_vu_ballistics < 0 || s_vu_ballistics >= LED_VU_BALLISTICS_COUNT) {
+    s_vu_ballistics = VU_BALL_DEFAULT;
+  }
+  // The peak presets read flat, so the stored preference only takes effect
+  // under the VU movement.  It stays in NVS either way.
+  s_vu_weight = s_vu_ballistics == LED_VU_BALLISTICS_VU ? s_vu_weight_pref
+                                                        : LED_VU_WEIGHT_FLAT;
+
+  ESP_LOGI(TAG, "  VU: floor %d.%ddBFS, full scale fixed at 0.0 dBFS, %s",
            s_vu_floor_db10 / 10, abs(s_vu_floor_db10 % 10),
-           s_vu_ceil_db10 / 10, abs(s_vu_ceil_db10 % 10),
-           k_weight_names[s_vu_weight], (double)VU_DAMPING,
-           (double)VU_NATURAL_HZ);
+           k_ballistics_names[s_vu_ballistics]);
+  if (s_vu_ballistics == LED_VU_BALLISTICS_VU) {
+    ESP_LOGI(TAG, "  VU: %s weighting, 300 ms to 99%% with 1.1%% overshoot",
+             k_weight_names[s_vu_weight]);
+  } else {
+    ESP_LOGI(TAG,
+             "  VU: flat (weighting preference %s held for the VU movement), "
+             "60 Hz detector, 5 ms rise",
+             k_weight_names[s_vu_weight_pref]);
+  }
 
   status_led_init();
   error_led_init();
@@ -996,22 +1084,28 @@ void led_init(void) {
   ESP_LOGI(TAG, "LED subsystem initialized");
 }
 
-esp_err_t led_set_vu_params(int floor_db10, int ceil_db10, int weight) {
+esp_err_t led_set_vu_params(int floor_db10, int weight, int ballistics) {
   if (weight < 0 || weight >= LED_VU_WEIGHT_COUNT) {
     weight = VU_WEIGHT_DEFAULT;
   }
-  esp_err_t err = settings_set_led_vu(floor_db10, ceil_db10, weight);
+  if (ballistics < 0 || ballistics >= LED_VU_BALLISTICS_COUNT) {
+    ballistics = VU_BALL_DEFAULT;
+  }
+  esp_err_t err = settings_set_led_vu(floor_db10, weight, ballistics);
   if (err != ESP_OK) {
     return err;
   }
   s_vu_floor_db10 = floor_db10;
-  s_vu_ceil_db10 = ceil_db10;
-  s_vu_weight = weight;
+  s_vu_weight_pref = weight;
+  s_vu_ballistics = ballistics;
+  s_vu_weight =
+      ballistics == LED_VU_BALLISTICS_VU ? weight : LED_VU_WEIGHT_FLAT;
   vu_recompute();
   vu_reset();
-  ESP_LOGI(TAG, "VU: floor %d.%ddBFS, ceiling %d.%ddBFS, %s weighting",
-           floor_db10 / 10, abs(floor_db10 % 10), ceil_db10 / 10,
-           abs(ceil_db10 % 10), k_weight_names[weight]);
+  ESP_LOGI(TAG, "VU: floor %d.%ddBFS, %s, weighting %s (preference %s)",
+           floor_db10 / 10, abs(floor_db10 % 10),
+           k_ballistics_names[ballistics], k_weight_names[s_vu_weight],
+           k_weight_names[weight]);
   return ESP_OK;
 }
 
@@ -1020,10 +1114,12 @@ void led_get_meter(float *norm, float *db) {
   if (db) *db = s_vu_shown_db;
 }
 
-void led_get_vu_params(int *floor_db10, int *ceil_db10, int *weight) {
+void led_get_vu_params(int *floor_db10, int *weight, int *ballistics) {
   if (floor_db10) *floor_db10 = s_vu_floor_db10;
-  if (ceil_db10) *ceil_db10 = s_vu_ceil_db10;
-  if (weight) *weight = s_vu_weight;
+  // The preference, not what the movement is currently running, so the UI can
+  // show the choice it will restore when the movement goes back to VU.
+  if (weight) *weight = s_vu_weight_pref;
+  if (ballistics) *ballistics = s_vu_ballistics;
 }
 
 void led_set_error(bool error) {

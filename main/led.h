@@ -57,16 +57,33 @@ typedef enum {
   LED_VU_WEIGHT_COUNT = 3,
 } led_vu_weight_t;
 
-/**
- * Set the VU meter scale.  @p floor_db10 and @p ceil_db10 are the weighted
- * average levels (tenths of dBFS) that map to dark and to full brightness; the
- * meter is a straight dB VU in between, with fixed 300 ms ballistics
- * (IEC 60268-17).  @p weight is a led_vu_weight_t.  Persists to NVS.
- */
-esp_err_t led_set_vu_params(int floor_db10, int ceil_db10, int weight);
+/** Full-scale ceiling of the meter, in tenths of dBFS.  Fixed on purpose: the
+ *  bar has to top out at digital full scale, and a movable ceiling only let it
+ *  claim a level the program never reached. */
+#define LED_VU_CEIL_DB10 0
 
-/** Read back the active VU scale. */
-void led_get_vu_params(int *floor_db10, int *ceil_db10, int *weight);
+/** How the bar moves.  Presets rather than free numbers: only these three have
+ *  a defined meaning, and any other combination is a meter nobody can read. */
+typedef enum {
+  LED_VU_BALLISTICS_VU = 0,   // IEC 60268-17 moving coil: 300 ms to 99 %, symmetric, 1.1 % overshoot
+  LED_VU_BALLISTICS_PPM = 1,  // EBU Type II: peak reading, ~5 ms rise, 13.3 dB/s fall
+  LED_VU_BALLISTICS_FAST = 2, // peak reading, no movement in either direction
+  LED_VU_BALLISTICS_COUNT = 3,
+} led_vu_ballistics_t;
+
+/**
+ * Set the meter scale and movement.  @p floor_db10 is the level (tenths of
+ * dBFS) that maps to dark; full brightness is always LED_VU_CEIL_DB10.  The law
+ * in between is a straight dB VU.  @p weight is a led_vu_weight_t and only
+ * applies to LED_VU_BALLISTICS_VU - the peak presets read the signal flat, so
+ * the stored preference is kept but not applied.  @p ballistics is a
+ * led_vu_ballistics_t.  Persists to NVS.
+ */
+esp_err_t led_set_vu_params(int floor_db10, int weight, int ballistics);
+
+/** Read back the active scale: floor, the weighting preference in force when the
+ *  movement is VU, and the movement itself. */
+void led_get_vu_params(int *floor_db10, int *weight, int *ballistics);
 
 /** What the meter is showing right now: bar position 0..1 and the dBFS that
  *  produced it, after weighting.  For reading the scale back over the API. */

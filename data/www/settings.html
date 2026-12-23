@@ -61,20 +61,22 @@
 <div class='form-group'><label for='led'>Brightness</label>
 <div class='slider-row'><input type='range' id='led' min='0' max='255' value='128'><span id='led-pct'>50%</span></div></div>
 <div class='form-group'><label for='vu-floor'>Meter floor (dBFS)</label>
-<div class='row'><input type='number' id='vu-floor' min='-70' max='-20' step='0.5' inputmode='decimal'></div>
-<p class='hint'>Level at which the bar goes fully dark, in dBFS. Raise it towards -20 if the bar never rests, lower it towards -70 to catch quiet passages.</p></div>
-<div class='form-group'><label for='vu-ceil'>Meter ceiling (dBFS)</label>
-<div class='row'><input type='number' id='vu-ceil' min='-40' max='0' step='0.5' inputmode='decimal'></div>
-<p class='hint'>Level at which the bar is at full brightness. It must stay at least 6 dB above the floor.</p></div>
+<div class='row'><input type='number' id='vu-floor' min='-70' max='-6' step='0.5' inputmode='decimal'></div>
+<p class='hint'>Level at which the bar goes fully dark, in dBFS. Full brightness is always 0 dBFS, so this one field is the whole scale. Raise it towards -6 if the bar never rests, lower it towards -70 to catch quiet passages.</p></div>
+<div class='form-group'><label for='vu-ballistics'>Meter movement</label>
+<div class='row'><select id='vu-ballistics' onchange='saveLEDVU()'>
+<option value='0'>VU (300 ms, IEC 60268-17)</option>
+<option value='1'>PPM (instant rise, 13 dB/s fall)</option>
+<option value='2'>Fast (follows the peak)</option>
+</select></div>
+<p class='hint'>How the bar moves. VU is a moving-coil needle: 300 ms to 99% of a step, the same on the way down, with a slight overshoot. PPM snaps up and slides down at a constant 13 dB/s, like the broadcast meter. Fast sits on the peak with no movement at all — it flickers with the beat rather than smoothing it.</p></div>
 <div class='form-group'><label for='vu-weight'>Meter weighting</label>
 <div class='row'><select id='vu-weight' onchange='saveLEDVU()'>
 <option value='0'>Flat (standard VU)</option>
 <option value='1'>K (BS.1770)</option>
 <option value='2'>A (IEC 61672)</option>
 </select></div>
-<p class='hint'>What the meter listens to. Flat is what the VU standard specifies, and the reason a flat meter on music is driven almost entirely by the bass. K lifts everything above 2 kHz by 4 dB and trims the bottom end; A cuts 19 dB at 100 Hz and makes the bar follow the mids and highs instead.</p></div>
-<div class='form-group'><label>Meter ballistics</label>
-<p class='hint'>Fixed VU movement (IEC 60268-17): 300 ms to 99% of a step with 1.1% overshoot, and the same on the way down as on the way up. Averaging, scale and weighting are the three things left to tune.</p></div>
+<p class='hint' id='vu-weight-hint'>What the meter listens to. Flat is what the VU standard specifies, and the reason a flat meter on music is driven almost entirely by the bass. K lifts everything above 2 kHz by 4 dB and trims the bottom end; A cuts 19 dB at 100 Hz and makes the bar follow the mids and highs instead.</p></div>
 <div id='vu-msg' class='msg'></div>
 </div>
 <div class='card' id='firmware'><h2>Firmware</h2>
@@ -381,34 +383,43 @@ led.onchange=async function(){
 Shell.get('/api/led/brightness').then(function(d){
   if(d.success){led.value=d.brightness;ledPct();}}).catch(function(){});
 
-/* LED VU scale. The bar maps the weighted average level in dB between the floor
-   and the ceiling; the 300 ms ballistics live in the firmware. Values apply live
-   and are also saved to NVS. */
+/* Meter scale. The bar maps the level in dB between the floor and full scale,
+   which is fixed at 0 dBFS; the movement preset lives in the firmware. Values
+   apply live and are also saved to NVS. */
+var VU_WEIGHT_HINT='What the meter listens to. Flat is what the VU standard specifies, and the reason a flat meter on music is driven almost entirely by the bass. K lifts everything above 2 kHz by 4 dB and trims the bottom end; A cuts 19 dB at 100 Hz and makes the bar follow the mids and highs instead.';
+function applyVU(locked){
+  $('vu-weight').disabled=!!locked;
+  $('vu-weight-hint').textContent=locked
+    ? 'Not applied: the peak movements read the signal flat. The choice is kept and comes back with the VU movement.'
+    : VU_WEIGHT_HINT;
+}
 async function loadLEDVU(){
   try{var d=await Shell.get('/api/led/vu');
     if(!d.success)return;
     $('vu-floor').value=(d.floor_db10/10).toFixed(1);
-    $('vu-ceil').value=(d.ceil_db10/10).toFixed(1);
-    $('vu-weight').value=String(d.weight);}
-  catch(e){console.warn('Could not load the VU scale',e);}
+    if(typeof d.ballistics==='number')$('vu-ballistics').value=String(d.ballistics);
+    $('vu-weight').value=String(d.weight);
+    applyVU(d.weight_locked);}
+  catch(e){console.warn('Could not load the meter scale',e);}
 }
 async function saveLEDVU(){
   var body={floor_db10:Math.round(Number($('vu-floor').value)*10),
-            ceil_db10:Math.round(Number($('vu-ceil').value)*10),
-            weight:Number($('vu-weight').value)};
-  if(!isFinite(body.floor_db10)||!isFinite(body.ceil_db10))return;
+            weight:Number($('vu-weight').value),
+            ballistics:Number($('vu-ballistics').value)};
+  if(!isFinite(body.floor_db10))return;
   try{var d=await Shell.post('/api/led/vu',body);
     if(!d.success)throw new Error('rejected');
     $('vu-floor').value=(d.floor_db10/10).toFixed(1);
-    $('vu-ceil').value=(d.ceil_db10/10).toFixed(1);
     $('vu-weight').value=String(d.weight);
+    if(typeof d.ballistics==='number')$('vu-ballistics').value=String(d.ballistics);
+    applyVU(d.weight_locked);
     $('vu-msg').textContent='Applied: '+(d.floor_db10/10).toFixed(1)+' dBFS floor, '+
-      (d.ceil_db10/10).toFixed(1)+' dBFS ceiling, weighting '+
-      ['flat','K','A'][d.weight]+'.';
-    Shell.tick($('vu-weight'),true);}
-  catch(e){Shell.tick($('vu-weight'),false,e.message);}
+      ['VU','PPM','Fast'][d.ballistics]+' movement, weighting '+
+      ['flat','K','A'][d.weight]+(d.weight_locked?' (held for VU)':'')+'.';
+    Shell.tick($('vu-ballistics'),true);}
+  catch(e){Shell.tick($('vu-ballistics'),false,e.message);}
 }
-['vu-floor','vu-ceil'].forEach(function(id){$(id).onchange=saveLEDVU;});
+$('vu-floor').onchange=saveLEDVU;
 loadLEDVU();
 
 /* ---- logging ----

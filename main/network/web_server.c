@@ -724,17 +724,21 @@ static esp_err_t metadata_post_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
-// ---- LED VU scale -----------------------------------------------------------
-// floor/ceiling are tenths of dBFS on a straight dB VU; weight picks the level
-// weighting (0 flat, 1 K, 2 A).  The 300 ms ballistics are fixed in firmware.
+// ---- LED meter ---------------------------------------------------------------
+// floor is tenths of dBFS and ballistics is a led_vu_ballistics_t; the ceiling
+// is full scale by construction and weight only applies to the VU movement, so
+// the reply says which of the two the meter is actually running.
 static esp_err_t led_vu_get_handler(httpd_req_t *req) {
-  int floor_db10 = -300, ceil_db10 = 0, weight = 1;
-  led_get_vu_params(&floor_db10, &ceil_db10, &weight);
+  int floor_db10 = -300, weight = 1, ballistics = 0;
+  led_get_vu_params(&floor_db10, &weight, &ballistics);
 
   cJSON *json = cJSON_CreateObject();
   cJSON_AddNumberToObject(json, "floor_db10", floor_db10);
-  cJSON_AddNumberToObject(json, "ceil_db10", ceil_db10);
+  cJSON_AddNumberToObject(json, "ceil_db10", LED_VU_CEIL_DB10);
   cJSON_AddNumberToObject(json, "weight", weight);
+  cJSON_AddBoolToObject(json, "weight_locked",
+                        ballistics != LED_VU_BALLISTICS_VU);
+  cJSON_AddNumberToObject(json, "ballistics", ballistics);
   float norm = 0.0f, db = -100.0f;
   led_get_meter(&norm, &db);
   cJSON_AddNumberToObject(json, "norm", norm);
@@ -804,34 +808,38 @@ static esp_err_t led_vu_post_handler(httpd_req_t *req) {
     return ESP_FAIL;
   }
 
-  int floor_db10 = -300, ceil_db10 = 0, weight = 1;
-  led_get_vu_params(&floor_db10, &ceil_db10, &weight);
+  int floor_db10 = -300, weight = 1, ballistics = 0;
+  led_get_vu_params(&floor_db10, &weight, &ballistics);
 
   cJSON *v = cJSON_GetObjectItem(json, "floor_db10");
   if (v && cJSON_IsNumber(v)) floor_db10 = (int)v->valuedouble;
-  v = cJSON_GetObjectItem(json, "ceil_db10");
-  if (v && cJSON_IsNumber(v)) ceil_db10 = (int)v->valuedouble;
+  // A ceiling in the request is ignored on purpose: the meter tops out at full
+  // scale, and an old client that still sends one must not be rejected for it.
   v = cJSON_GetObjectItem(json, "weight");
   if (v && cJSON_IsNumber(v)) weight = (int)v->valuedouble;
+  v = cJSON_GetObjectItem(json, "ballistics");
+  if (v && cJSON_IsNumber(v)) ballistics = (int)v->valuedouble;
   cJSON_Delete(json);
 
-  // Clamp: floor -70..-20 dBFS, ceiling -40..0 dBFS, weight flat/K/A, and keep
-  // at least 6 dB of window so the meter can never divide by ~zero.
+  // Clamp: floor -70..-6 dBFS (0 dBFS is a fixed ceiling, and 6 dB is the least
+  // window the meter can divide into), weight flat/K/A, movement VU/PPM/fast.
   if (floor_db10 < -700) floor_db10 = -700;
-  if (floor_db10 > -200) floor_db10 = -200;
-  if (ceil_db10 < -400) ceil_db10 = -400;
-  if (ceil_db10 > 0) ceil_db10 = 0;
-  if (ceil_db10 < floor_db10 + 60) ceil_db10 = floor_db10 + 60;
+  if (floor_db10 > -60) floor_db10 = -60;
   if (weight < 0) weight = 0;
   if (weight > 2) weight = 2;
+  if (ballistics < 0) ballistics = 0;
+  if (ballistics > 2) ballistics = 2;
 
-  esp_err_t err = led_set_vu_params(floor_db10, ceil_db10, weight);
-  led_get_vu_params(&floor_db10, &ceil_db10, &weight);
+  esp_err_t err = led_set_vu_params(floor_db10, weight, ballistics);
+  led_get_vu_params(&floor_db10, &weight, &ballistics);
 
   cJSON *resp = cJSON_CreateObject();
   cJSON_AddNumberToObject(resp, "floor_db10", floor_db10);
-  cJSON_AddNumberToObject(resp, "ceil_db10", ceil_db10);
+  cJSON_AddNumberToObject(resp, "ceil_db10", LED_VU_CEIL_DB10);
   cJSON_AddNumberToObject(resp, "weight", weight);
+  cJSON_AddBoolToObject(resp, "weight_locked",
+                        ballistics != LED_VU_BALLISTICS_VU);
+  cJSON_AddNumberToObject(resp, "ballistics", ballistics);
   cJSON_AddBoolToObject(resp, "success", err == ESP_OK);
   char *out = cJSON_Print(resp);
   httpd_resp_set_type(req, "application/json");

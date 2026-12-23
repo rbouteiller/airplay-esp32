@@ -195,14 +195,15 @@ esp_err_t settings_get_led_brightness(uint8_t *brightness);
 esp_err_t settings_set_led_brightness(uint8_t brightness);
 
 /**
- * Get the VU meter scale: floor and ceiling in tenths of dBFS, and a weighting
- * multiplier of 100 (25 = 0.25).  Defaults reproduce the original hard-coded
- * 200/16000 RMS window with a 0.25 curve.
+ * Get the meter scale: floor in tenths of dBFS, the weighting preference, and
+ * the movement preset.  The ceiling is not stored - it is always full scale.
+ * The weighting preference is kept whatever the movement is, so switching back
+ * to a VU movement restores what the user last chose.
  */
-esp_err_t settings_get_led_vu(int *floor_db10, int *ceil_db10, int *weight);
+esp_err_t settings_get_led_vu(int *floor_db10, int *weight, int *ballistics);
 
-/** Save the VU meter shaping. Values are expected to be already clamped. */
-esp_err_t settings_set_led_vu(int floor_db10, int ceil_db10, int weight);
+/** Save the meter shaping. Values are expected to be already clamped. */
+esp_err_t settings_set_led_vu(int floor_db10, int weight, int ballistics);
 
 // ---- AirPlay latency tunables ----
 //
