@@ -623,7 +623,9 @@ function pollCodec(){
 pollCodec();
 setInterval(function(){if(root.classList.contains('sh-logs'))pollCodec();},5000);
 closeBtn.onclick=function(){openLogs(false);};
-clearBtn.onclick=function(){lines=[];dl.textContent='';};
+/* Clearing has to drop the parked lines too: they are the same content, just
+ * detached while a reconnect seeds, and a failed seed would put them back. */
+clearBtn.onclick=function(){lines=[];park=[];dl.textContent='';};
 followBtn.onclick=function(){
   setFollow(!follow);
   if(follow)dl.scrollTop=dl.scrollHeight;
