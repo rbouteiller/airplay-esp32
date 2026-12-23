@@ -430,8 +430,11 @@ var filt={max:5,inc:[],exc:[]};
 var SEED_BYTES=90112;      /* ~2200 lines, close to what MAX_LINES keeps */
 var SEED_TIMEOUT=4000;
 var seeded=false,seeding=false,pend='';
-var seedMax=-1,seedLast='',boundOn=false,dropping=false;
+/* seedSet holds the seed's lines at its newest uptime: bursts share one
+ * millisecond, so the boundary cannot be decided on the last line alone. */
+var seedMax=-1,seedSet={},boundOn=false,dropping=false;
 var seedTimer=0;
+var streamEpoch=0;         /* bumped per socket; a seed only arms its own stream */
 
 function parseFilter(){
   filt.max=Number(lvlSel.value)||5;
@@ -473,10 +476,15 @@ function addText(text){
     if(m){
       prev={lvl:m[1],tag:m[3]};
       var up=+m[2];
-      if(seeding){seedMax=up;seedLast=line;}
+      if(seeding){
+        if(up>seedMax){seedMax=up;seedSet={};}
+        if(up===seedMax)seedSet[line]=1;
+      }
       if(boundOn){
-        // A replay of what the seed already shows, or a continuation of it.
-        dropping=up<seedMax||(up===seedMax&&line===seedLast);
+        // Older than the seed is the socket replaying its backlog.  At the
+        // seed's newest millisecond only a line the seed already shows is a
+        // duplicate; siblings in the same burst are new and must pass.
+        dropping=up<seedMax||(up===seedMax&&Object.prototype.hasOwnProperty.call(seedSet,line));
         if(!dropping)boundOn=false;
         if(dropping)return;
       }else dropping=false;
@@ -507,6 +515,7 @@ function giveUpSeed(){
 function seedHistory(){
   if(seeded)return;
   seeded=true;seeding=true;
+  var epoch=streamEpoch;
   seedTimer=setTimeout(giveUpSeed,SEED_TIMEOUT);
   fetch('/api/log/history?tail='+SEED_BYTES,{cache:'no-store'})
     .then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.text();})
@@ -515,13 +524,18 @@ function seedHistory(){
       addText(t);          /* seeding is still set, so this records the tail */
       seeding=false;
       clearTimeout(seedTimer);
-      boundOn=seedMax>=0;
+      // Arm the boundary only for the stream this seed was fetched for.  If the
+      // socket bounced in the meantime, uptime may have restarted at zero and
+      // the seed's numbers no longer describe what is coming in.
+      boundOn=seedMax>=0&&epoch===streamEpoch;
+      dropping=false;
       flushPending();
     })
     .catch(giveUpSeed);
 }
 function connect(){
   clearTimeout(wsTimer);
+  streamEpoch++;
   ws=new WebSocket('ws://'+location.host+'/ws/logs');
   ws.onopen=function(){dDot.className='sh-dot ok';};
   ws.onmessage=function(e){
@@ -539,6 +553,10 @@ function connect(){
      * Losing it on a plain Wi-Fi blip only risks showing the 8 KB backlog the
      * server replays, which is what the drawer did before the seed existed. */
     boundOn=false;dropping=false;
+    /* pend belongs to the stream that just died and its last line is probably a
+     * fragment; splicing it onto the next connection's replay would corrupt the
+     * very comparison the boundary makes. */
+    pend='';
     if(root.classList.contains('sh-logs'))wsTimer=setTimeout(connect,2000);
   };
 }
