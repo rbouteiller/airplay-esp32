@@ -459,6 +459,7 @@ async function saveLEDColor(){
   var k=COLOR_SLOTS[Number($('led-color-slot').value)],body={};
   body[k]=$('led-color-val').value.trim();
   try{var d=await Shell.post('/api/led/colors',body);
+    if(d.success===false)throw new Error('not stored');
     showColors(d);pickColorSlot();
     var c=d.colors&&d.colors[k],
         now=!c?'?':c.default?'the default '+c.value:

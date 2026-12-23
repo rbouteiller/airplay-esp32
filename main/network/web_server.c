@@ -805,14 +805,14 @@ static void add_color_json(cJSON *parent, int slot) {
   cJSON_AddItemToObject(parent, k_color_slot_names[slot], o);
 }
 
-static void send_colors(httpd_req_t *req, bool success) {
+static void send_colors(httpd_req_t *req) {
   cJSON *json = cJSON_CreateObject();
   cJSON *colors = cJSON_CreateObject();
   cJSON_AddItemToObject(json, "colors", colors);
   for (int i = 0; i < LED_COLOR_COUNT; i++) {
     add_color_json(colors, i);
   }
-  cJSON_AddBoolToObject(json, "success", success);
+  cJSON_AddBoolToObject(json, "success", true);
   char *out = cJSON_Print(json);
   httpd_resp_set_type(req, "application/json");
   httpd_resp_send(req, out, HTTPD_RESP_USE_STRLEN);
@@ -821,7 +821,7 @@ static void send_colors(httpd_req_t *req, bool success) {
 }
 
 static esp_err_t led_colors_get_handler(httpd_req_t *req) {
-  send_colors(req, true);
+  send_colors(req);
   return ESP_OK;
 }
 
@@ -880,8 +880,15 @@ static esp_err_t led_colors_post_handler(httpd_req_t *req) {
     httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no colour in the request");
     return ESP_FAIL;
   }
+  // A failed NVS write is a server-side fault, so it must not ride back on a
+  // 200: the page only sees the status code and would report a save that did
+  // not happen.
+  if (err != ESP_OK) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
 
-  send_colors(req, err == ESP_OK);
+  send_colors(req);
   return ESP_OK;
 }
 
