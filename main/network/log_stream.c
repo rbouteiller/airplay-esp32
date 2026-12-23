@@ -269,9 +269,14 @@ static void broadcast_task(void *arg) {
 
 #define LOG_HIST_DEFAULT_TAIL (128 * 1024)
 
-/* Serve the tail of the history ring as text.  The copy is taken under the
- * same short mutex the log hook uses and then sent with the lock released, so a
- * 128 KB response never stalls the task that is trying to log. */
+/* Serve the tail of the history ring as text.
+ *
+ * The copy runs in 32 KB chunks under the same short mutex the log hook uses,
+ * re-acquiring it per chunk, so even a full 512 KB tail never locks the hook out
+ * for longer than one chunk.  The buffer is allocated before that: a half
+ * megabyte PSRAM malloc is the slowest thing in this handler and the hook drops
+ * a line whenever it cannot get the mutex.  Sending happens with the lock
+ * released. */
 static esp_err_t log_history_handler(httpd_req_t *req) {
   if (!web_request_trusted(req)) {
     httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Forbidden");
@@ -289,30 +294,68 @@ static esp_err_t log_history_handler(httpd_req_t *req) {
     }
   }
 
-  char *copy = NULL;
+  if (want > LOG_HISTORY_SIZE) {
+    want = LOG_HISTORY_SIZE;
+  }
+
+  /* Size the buffer against what the ring holds now.  s_hist_total only grows,
+   * so a snapshot is enough and the buffer stays large enough for the copy. */
+  size_t avail = 0;
   if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-    const size_t avail =
-        s_hist_total < LOG_HISTORY_SIZE ? s_hist_total : LOG_HISTORY_SIZE;
-    if (want > avail) {
-      want = avail;
-    }
-    if (want > 0 && s_hist) {
-      copy = heap_caps_malloc(want, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-      if (!copy) {
-        copy = malloc(want);
-      }
-      if (copy) {
-        size_t src = (s_hist_total - want) % LOG_HISTORY_SIZE;
-        for (size_t i = 0; i < want; i++) {
-          copy[i] = s_hist[src];
-          src++;
-          if (src == LOG_HISTORY_SIZE) {
-            src = 0;
-          }
-        }
-      }
-    }
+    avail = s_hist_total < LOG_HISTORY_SIZE ? s_hist_total : LOG_HISTORY_SIZE;
     xSemaphoreGive(s_mutex);
+  }
+  if (want > avail) {
+    want = avail;
+  }
+
+  char *copy = NULL;
+  if (want > 0 && s_hist) {
+    copy = heap_caps_malloc(want, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!copy) {
+      copy = malloc(want);
+    }
+    if (!copy) {
+      httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No memory");
+      return ESP_FAIL;
+    }
+    /* Oldest byte first.  The writer only appends at the head, which is where
+     * this copy starts when want is the whole ring; even then it can reach the
+     * very first bytes of the oldest line before this chunk is taken, and that
+     * partial line is dropped by the boundary skip below. */
+    const size_t copy_chunk = 32768;
+    size_t src = 0;
+    size_t done = 0;
+    int have_src = 0;
+    while (done < want) {
+      size_t n = want - done;
+      if (n > copy_chunk) {
+        n = copy_chunk;
+      }
+      if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+        free(copy);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Busy");
+        return ESP_FAIL;
+      }
+      if (!have_src) {
+        src = (s_hist_total - want) % LOG_HISTORY_SIZE;
+        have_src = 1;
+      }
+      size_t first = LOG_HISTORY_SIZE - src;
+      if (first > n) {
+        first = n;
+      }
+      memcpy(copy + done, s_hist + src, first);
+      if (n > first) {
+        memcpy(copy + done + first, s_hist, n - first);
+      }
+      xSemaphoreGive(s_mutex);
+      src += n;
+      if (src >= LOG_HISTORY_SIZE) {
+        src -= LOG_HISTORY_SIZE;
+      }
+      done += n;
+    }
   }
 
   if (!copy && want > 0) {
