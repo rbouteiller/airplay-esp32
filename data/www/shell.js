@@ -410,7 +410,7 @@ drawer.appendChild(dh);drawer.appendChild(dl);
 body.appendChild(drawer);
 
 var LEVELS={E:1,W:2,I:3,D:4,V:5};
-var MAX_LINES=1500;
+var MAX_LINES=2500;
 var lines=[];
 var partial='';
 var prev={lvl:'I',tag:''};
@@ -418,6 +418,20 @@ var follow=true;
 var ws=null;
 var wsTimer=0;
 var filt={max:5,inc:[],exc:[]};
+
+/* Opening the drawer used to show only what the socket replays, and that is the
+ * 8 KB live ring, parked by the server as backlog for the next viewer -- about
+ * two minutes at the 1 Hz chatter a playing stream produces.  The 512 KB
+ * history ring behind /api/log/history is the one that is never consumed, so
+ * the drawer asks for its tail once per page load and lets the socket carry on
+ * from there.  The backlog the socket then replays is older than that tail, so
+ * the first batch is cut against the seed's newest uptime instead of being
+ * appended a second time. */
+var SEED_BYTES=90112;      /* ~2200 lines, close to what MAX_LINES keeps */
+var SEED_TIMEOUT=4000;
+var seeded=false,seeding=false,pend='';
+var seedMax=-1,seedLast='',boundOn=false,dropping=false;
+var seedTimer=0;
 
 function parseFilter(){
   filt.max=Number(lvlSel.value)||5;
@@ -454,9 +468,19 @@ function addText(text){
   text.slice(0,cut).split('\n').forEach(function(raw){
     var line=raw.replace(/\x1b\[[0-9;]*m/g,'').replace(/\r$/,'');
     if(!line)return;
-    var m=/^([EWIDV]) \(\d+\) ([^:]*):/.exec(line);
+    var m=/^([EWIDV]) \((\d+)\) ([^:]*):/.exec(line);
     // A line without the prefix continues the one before it.
-    if(m)prev={lvl:m[1],tag:m[2]};
+    if(m){
+      prev={lvl:m[1],tag:m[3]};
+      var up=+m[2];
+      if(seeding){seedMax=up;seedLast=line;}
+      if(boundOn){
+        // A replay of what the seed already shows, or a continuation of it.
+        dropping=up<seedMax||(up===seedMax&&line===seedLast);
+        if(!dropping)boundOn=false;
+        if(dropping)return;
+      }else dropping=false;
+    }else if(dropping)return;
     var e={lvl:prev.lvl,tag:prev.tag,node:el('div','sh-l'+prev.lvl,line)};
     e.node.hidden=!shown(e);
     lines.push(e);
@@ -466,14 +490,55 @@ function addText(text){
   while(lines.length>MAX_LINES){dl.removeChild(lines.shift().node);}
   if(follow)dl.scrollTop=dl.scrollHeight;
 }
+function flushPending(){
+  var t=pend;
+  pend='';
+  if(t)addText(t);
+}
+function giveUpSeed(){
+  if(!seeding)return;
+  seeding=false;
+  clearTimeout(seedTimer);
+  // Nothing to compare against, so the boundary stays off: the socket's
+  // backlog is shown as it arrives, which is what the drawer did before.
+  seedMax=-1;boundOn=false;
+  flushPending();
+}
+function seedHistory(){
+  if(seeded)return;
+  seeded=true;seeding=true;
+  seedTimer=setTimeout(giveUpSeed,SEED_TIMEOUT);
+  fetch('/api/log/history?tail='+SEED_BYTES,{cache:'no-store'})
+    .then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.text();})
+    .then(function(t){
+      if(!seeding)return;
+      addText(t);          /* seeding is still set, so this records the tail */
+      seeding=false;
+      clearTimeout(seedTimer);
+      boundOn=seedMax>=0;
+      flushPending();
+    })
+    .catch(giveUpSeed);
+}
 function connect(){
   clearTimeout(wsTimer);
   ws=new WebSocket('ws://'+location.host+'/ws/logs');
   ws.onopen=function(){dDot.className='sh-dot ok';};
-  ws.onmessage=function(e){addText(e.data);};
+  ws.onmessage=function(e){
+    // Held while the history tail is in flight so the seed lands first and the
+    // replay can be cut against it.
+    if(seeding){pend+=e.data;return;}
+    addText(e.data);
+  };
   ws.onclose=function(){
     dDot.className='sh-dot err';
     ws=null;
+    /* A dropped socket may be a reboot, and then uptime starts over at zero.
+     * The seed boundary compares uptimes, so it has to go: a fresh boot would
+     * otherwise look like a replay of the seed and every line would be eaten.
+     * Losing it on a plain Wi-Fi blip only risks showing the 8 KB backlog the
+     * server replays, which is what the drawer did before the seed existed. */
+    boundOn=false;dropping=false;
     if(root.classList.contains('sh-logs'))wsTimer=setTimeout(connect,2000);
   };
 }
@@ -481,7 +546,7 @@ function openLogs(open){
   root.classList.toggle('sh-logs',open);
   logsBtn.classList.toggle('on',open);
   store('session','sh-logs',open?'1':null);
-  if(open){if(!ws)connect();if(follow)dl.scrollTop=dl.scrollHeight;}
+  if(open){if(!ws)connect();seedHistory();if(follow)dl.scrollTop=dl.scrollHeight;}
   else{
     clearTimeout(wsTimer);
     if(ws){var w=ws;ws=null;w.onclose=null;w.close();}
