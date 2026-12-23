@@ -434,7 +434,7 @@ var seeded=false,seeding=false,pend='';
  * millisecond, so the boundary cannot be decided on the last line alone. */
 var seedMax=-1,seedSet={},boundOn=false,dropping=false;
 var seedTimer=0;
-var streamEpoch=0;         /* bumped per socket; a seed only arms its own stream */
+var seedSeq=0;             /* invalidates a tail fetched for a discarded stream */
 
 function parseFilter(){
   filt.max=Number(lvlSel.value)||5;
@@ -512,30 +512,41 @@ function giveUpSeed(){
   seedMax=-1;boundOn=false;
   flushPending();
 }
+function resetDrawer(){
+  /* Everything on screen was drawn against a stream that no longer exists, and
+   * the uptimes in it describe a boot that may be over.  Throw it away and let
+   * the next socket seed from the history ring again: one snapshot of the
+   * device's own log, so nothing is shown twice and a reboot needs no special
+   * case -- the fresh tail already carries the new, smaller uptimes. */
+  lines.forEach(function(e){dl.removeChild(e.node);});
+  lines=[];
+  partial='';pend='';dropping=false;boundOn=false;
+  seedMax=-1;seedSet={};
+  seeding=false;seeded=false;seedSeq++;
+  clearTimeout(seedTimer);
+}
 function seedHistory(){
   if(seeded)return;
   seeded=true;seeding=true;
-  var epoch=streamEpoch;
+  var seq=++seedSeq;
   seedTimer=setTimeout(giveUpSeed,SEED_TIMEOUT);
   fetch('/api/log/history?tail='+SEED_BYTES,{cache:'no-store'})
     .then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.text();})
     .then(function(t){
-      if(!seeding)return;
+      // A tail that arrives after the drawer was reset belongs to a stream that
+      // has been thrown away; the current one has its own seed.
+      if(seq!==seedSeq||!seeding)return;
       addText(t);          /* seeding is still set, so this records the tail */
       seeding=false;
       clearTimeout(seedTimer);
-      // Arm the boundary only for the stream this seed was fetched for.  If the
-      // socket bounced in the meantime, uptime may have restarted at zero and
-      // the seed's numbers no longer describe what is coming in.
-      boundOn=seedMax>=0&&epoch===streamEpoch;
+      boundOn=seedMax>=0;
       dropping=false;
       flushPending();
     })
-    .catch(giveUpSeed);
+    .catch(function(){if(seq===seedSeq)giveUpSeed();});
 }
 function connect(){
   clearTimeout(wsTimer);
-  streamEpoch++;
   ws=new WebSocket('ws://'+location.host+'/ws/logs');
   ws.onopen=function(){dDot.className='sh-dot ok';};
   ws.onmessage=function(e){
@@ -547,18 +558,10 @@ function connect(){
   ws.onclose=function(){
     dDot.className='sh-dot err';
     ws=null;
-    /* A dropped socket may be a reboot, and then uptime starts over at zero.
-     * The seed boundary compares uptimes, so it has to go: a fresh boot would
-     * otherwise look like a replay of the seed and every line would be eaten.
-     * Losing it on a plain Wi-Fi blip only risks showing the 8 KB backlog the
-     * server replays, which is what the drawer did before the seed existed. */
-    boundOn=false;dropping=false;
-    /* pend belongs to the stream that just died and its last line is probably a
-     * fragment; splicing it onto the next connection's replay would corrupt the
-     * very comparison the boundary makes. */
-    pend='';
+    resetDrawer();
     if(root.classList.contains('sh-logs'))wsTimer=setTimeout(connect,2000);
   };
+  if(root.classList.contains('sh-logs'))seedHistory();
 }
 function openLogs(open){
   root.classList.toggle('sh-logs',open);
