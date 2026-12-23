@@ -525,15 +525,23 @@ function parkDrawer(){
   seeding=false;seeded=false;
   partial='';pend='';dropping=false;boundOn=false;
   seedMax=-1;seedSet={};
-  park=lines;
-  lines=[];
-  park.forEach(function(e){dl.removeChild(e.node);});
+  /* A second socket can die before a seed lands, and then `lines` is empty but
+   * the earlier park is not: keep both instead of letting the newer, emptier
+   * array overwrite what can still be restored. */
+  if(lines.length){
+    lines.forEach(function(e){dl.removeChild(e.node);});
+    park=park.concat(lines);
+    lines=[];
+  }
 }
 function restoreParked(){
   if(!park.length)return;
   park.forEach(function(e){dl.appendChild(e.node);});
   lines=park.concat(lines);
   park=[];
+  /* The filter may have moved while these were parked and refilter() only walks
+   * `lines`, so settle visibility before they become visible again. */
+  lines.forEach(function(e){e.node.hidden=!shown(e);});
   while(lines.length>MAX_LINES){dl.removeChild(lines.shift().node);}
 }
 function seedHistory(){
