@@ -77,6 +77,16 @@
 <option value='2'>A (IEC 61672)</option>
 </select></div>
 <p class='hint' id='vu-weight-hint'>What the meter listens to. Flat is what the VU standard specifies, and the reason a flat meter on music is driven almost entirely by the bass. K lifts everything above 2 kHz by 4 dB and trims the bottom end; A cuts 19 dB at 100 Hz and makes the bar follow the mids and highs instead.</p></div>
+<div class='form-group'><label for='led-color-slot'>State colour</label>
+<div class='row'><select id='led-color-slot' onchange='pickColorSlot()'>
+<option value='0'>Standby</option>
+<option value='1'>Playing (meter)</option>
+<option value='2'>Paused</option>
+</select></div>
+<div class='row'><input type='text' id='led-color-val' placeholder='0, #RRGGBB or reset' spellcheck='false' autocapitalize='off' autocomplete='off'>
+<button class='btn btn-primary' onclick='saveLEDColor()'>Send</button></div>
+<p class='hint'>One die, three states. <code>#RRGGBB</code> paints that state, <code>0</code> keeps it dark, <code>reset</code> gives the slot back to the built-in colour. Whatever is typed is scaled by the Brightness slider above, so it is the full-brightness value. Under Playing the meter scales that colour by the level, so a dark playing colour keeps the die dark however loud the program is.</p></div>
+<div id='color-msg' class='msg'></div>
 <div id='vu-msg' class='msg'></div>
 </div>
 <div class='card' id='firmware'><h2>Firmware</h2>
@@ -421,6 +431,48 @@ async function saveLEDVU(){
 }
 $('vu-floor').onchange=saveLEDVU;
 loadLEDVU();
+
+/* Per-state colours. One text field serves all three slots: picking a slot in
+   the dropdown loads that slot's stored value, so the same box both shows and
+   edits. `0` is dark, `#RRGGBB` is a colour, `reset` hands the slot back to the
+   firmware default. */
+var COLOR_SLOTS=['standby','playing','paused'],colorVals={};
+function showColors(d){
+  var c=(d&&d.colors)||{};
+  colorVals={};
+  COLOR_SLOTS.forEach(function(k){
+    if(c[k])colorVals[k]={value:c[k].value,def:!!c[k].default};
+  });
+}
+function pickColorSlot(){
+  var k=COLOR_SLOTS[Number($('led-color-slot').value)]||'standby',
+      c=colorVals[k]||{value:'',def:false};
+  $('led-color-val').value=c.value;
+  $('color-msg').className='msg';
+  $('color-msg').textContent='';
+}
+async function loadLEDColor(){
+  try{showColors(await Shell.get('/api/led/colors'));pickColorSlot();}
+  catch(e){console.warn('Could not load the LED colours',e);}
+}
+async function saveLEDColor(){
+  var k=COLOR_SLOTS[Number($('led-color-slot').value)],body={};
+  body[k]=$('led-color-val').value.trim();
+  try{var d=await Shell.post('/api/led/colors',body);
+    showColors(d);pickColorSlot();
+    var c=d.colors&&d.colors[k],
+        now=!c?'?':c.default?'the default '+c.value:
+             c.value==='0'?'dark':c.value;
+    $('color-msg').className='msg ok';
+    $('color-msg').textContent='Saved: '+k+' is now '+now+'.';
+    Shell.tick($('led-color-val'),true);}
+  catch(e){
+    $('color-msg').className='msg err';
+    $('color-msg').textContent=e.message||'rejected';
+    Shell.tick($('led-color-val'),false,e.message);}
+}
+$('led-color-val').onkeydown=function(ev){if(ev.key==='Enter')saveLEDColor();};
+loadLEDColor();
 
 /* ---- logging ----
    The switch is runtime only: the firmware starts logging again after a

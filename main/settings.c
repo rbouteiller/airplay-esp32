@@ -30,6 +30,11 @@ static const char *TAG = "settings";
 #define NVS_KEY_LED_VU_FLOOR  "led_vu_flr"
 #define NVS_KEY_LED_VU_WEIGHT "led_vu_wgt"
 #define NVS_KEY_LED_VU_BALL   "led_vu_bal"
+// One die, three states.  Stored as 0x00RRGGBB, with 0xFFFFFFFF meaning "never
+// set" so a stored 0 (the user asked for dark) is not mistaken for a default.
+#define NVS_KEY_LED_COL_STBY  "led_col_stb"
+#define NVS_KEY_LED_COL_PLAY  "led_col_ply"
+#define NVS_KEY_LED_COL_PAUSE "led_col_pau"
 #define NVS_KEY_CHANNEL_MODE   "chan_mode"
 #define NVS_KEY_SUB_OFFSET     "sub_off"
 #define NVS_KEY_AMP_GAIN       "amp_gain"
@@ -498,6 +503,45 @@ esp_err_t settings_set_led_vu(int floor_db10, int weight, int ballistics) {
   nvs_set_i32(nvs, NVS_KEY_LED_VU_FLOOR, (int32_t)floor_db10);
   nvs_set_i32(nvs, NVS_KEY_LED_VU_WEIGHT, (int32_t)weight);
   nvs_set_i32(nvs, NVS_KEY_LED_VU_BALL, (int32_t)ballistics);
+  err = nvs_commit(nvs);
+  nvs_close(nvs);
+  return err;
+}
+
+static const char *const k_led_color_keys[3] = {
+    NVS_KEY_LED_COL_STBY, NVS_KEY_LED_COL_PLAY, NVS_KEY_LED_COL_PAUSE};
+
+esp_err_t settings_get_led_colors(uint32_t colors[3]) {
+  for (int i = 0; i < 3; i++) {
+    colors[i] = UINT32_MAX;
+  }
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  for (int i = 0; i < 3; i++) {
+    uint32_t v = 0;
+    if (nvs_get_u32(nvs, k_led_color_keys[i], &v) != ESP_OK) {
+      continue; // no stored value: leave the slot unset
+    }
+    // Anything outside 0x00RRGGBB is not a colour this module could have
+    // written; treat it as unset rather than paint something arbitrary.
+    colors[i] = v <= 0x00FFFFFFu ? v : UINT32_MAX;
+  }
+  nvs_close(nvs);
+  return ESP_OK;
+}
+
+esp_err_t settings_set_led_colors(const uint32_t colors[3]) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  for (int i = 0; i < 3; i++) {
+    nvs_set_u32(nvs, k_led_color_keys[i], colors[i]);
+  }
   err = nvs_commit(nvs);
   nvs_close(nvs);
   return err;

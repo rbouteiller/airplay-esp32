@@ -88,3 +88,24 @@ void led_get_vu_params(int *floor_db10, int *weight, int *ballistics);
 /** What the meter is showing right now: bar position 0..1 and the dBFS that
  *  produced it, after weighting.  For reading the scale back over the API. */
 void led_get_meter(float *norm, float *db);
+
+/** Per-state colour, 0x00RRGGBB.  LED_COLOR_UNSET means the slot was never
+ *  stored and the compile-time default is in force; a stored 0 means the state
+ *  is meant to stay dark. */
+#define LED_COLOR_UNSET 0xFFFFFFFFu
+
+typedef enum {
+  LED_COLOR_STANDBY = 0,
+  LED_COLOR_PLAYING = 1, // the meter's own colour while audio is running
+  LED_COLOR_PAUSED = 2,
+  LED_COLOR_COUNT = 3,
+} led_color_slot_t;
+
+/** The colour a state currently resolves to, plus whether that came from the
+ *  default rather than from storage. */
+uint32_t led_get_state_color(int slot, bool *from_default);
+
+/** Set one state's colour, or LED_COLOR_UNSET to go back to the default.  The
+ *  board repaints whatever state it is in at once.  Persists to NVS; rejected
+ *  values are anything wider than 0x00RRGGBB. */
+esp_err_t led_set_state_color(int slot, uint32_t rgb);

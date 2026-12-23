@@ -321,6 +321,65 @@ static void error_led_set(bool on) {
 #endif
 
 // ============================================================================
+// Per-state colours
+// ============================================================================
+//
+// One WS2812 die is the whole display: brightness is spoken for by the meter, so
+// colour is the only thing left to hand to the user.  Three states, three
+// values.  A stored 0 is a real choice ("keep it dark"), which is exactly why
+// the store needs a separate "unset" marker - otherwise a fresh unit would read
+// every slot as 0 and never light up.
+
+// Amber: what this board hard-coded for the meter before the colour was
+// configurable, so an untouched unit looks exactly as it did.
+#define LED_RGB_PLAYING_RGB_COLOR 0xFF5A00
+#ifndef LED_RGB_PAUSED_RGB_COLOR
+// Dim green: the upstream default 0x000033 is a dark blue that reads as "no
+// reaction" on this die, and G=0x33 scaled by brightness 60 lands at ~12, the
+// dimmest clearly visible level.
+#define LED_RGB_PAUSED_RGB_COLOR 0x003300
+#endif
+
+static const char *const k_color_names[LED_COLOR_COUNT] = {"standby", "playing",
+                                                           "paused"};
+static uint32_t s_col[LED_COLOR_COUNT] = {LED_COLOR_UNSET, LED_COLOR_UNSET,
+                                          LED_COLOR_UNSET};
+
+static uint32_t color_default(int slot) {
+  switch (slot) {
+  case LED_COLOR_PLAYING:
+    return LED_RGB_PLAYING_RGB_COLOR;
+  case LED_COLOR_PAUSED:
+    return LED_RGB_PAUSED_RGB_COLOR;
+  case LED_COLOR_STANDBY:
+  default:
+#ifdef CONFIG_LED_RGB_COLOR_STANDBY
+    return CONFIG_LED_RGB_COLOR_STANDBY;
+#else
+    return 0x800000;
+#endif
+  }
+}
+
+static uint32_t color_resolve(int slot) {
+  if (slot < 0 || slot >= LED_COLOR_COUNT) {
+    return color_default(LED_COLOR_STANDBY);
+  }
+  return s_col[slot] == LED_COLOR_UNSET ? color_default(slot) : s_col[slot];
+}
+
+// One 0x00RRGGBB scaled by a 0..255 factor, in integer arithmetic.  Routing all
+// three states through the same law is what makes a stored #FF5A00 reproduce the
+// (255,90,0) this board used to hard-code, rather than something a shade off.
+static void color_scale(uint32_t rgb, uint8_t scale, uint8_t *r, uint8_t *g,
+                        uint8_t *b) {
+  uint32_t v = scale;
+  *r = (uint8_t)((((rgb >> 16) & 0xFFu) * v) / 255u);
+  *g = (uint8_t)((((rgb >> 8) & 0xFFu) * v) / 255u);
+  *b = (uint8_t)(((rgb & 0xFFu) * v) / 255u);
+}
+
+// ============================================================================
 // RGB LED (WS2812 via led_strip)
 // ============================================================================
 
@@ -414,8 +473,12 @@ static void rgb_led_set_vu(float norm) {
   // 8/255 lift kept it visibly lit however far down the needle sat.
   uint8_t val = (uint8_t)(norm * (float)s_brightness);
 
-  // Amber (255, 90, 0) scaled by val.
-  rgb_led_set_color(val, (uint8_t)((uint16_t)val * 90 / 255), 0);
+  // The level is the only thing the meter modulates; the state colour is
+  // scaled by it.  A playing colour of 0 therefore keeps the die dark however
+  // loud the program is, which is the point of allowing 0 there.
+  uint8_t r, g, b;
+  color_scale(color_resolve(LED_COLOR_PLAYING), val, &r, &g, &b);
+  rgb_led_set_color(r, g, b);
 }
 
 #else
@@ -436,15 +499,21 @@ static void rgb_led_set_vu(float norm) {
 }
 #endif
 
+// Paint one slot at a fixed level: the standby and paused indicators, which do
+// not follow the audio.  Brightness 0 still means dark, same as the meter.
+static void paint_solid(int slot) {
+  if (s_brightness == 0) {
+    rgb_led_clear();
+    return;
+  }
+  uint8_t r, g, b;
+  color_scale(color_resolve(slot), s_brightness, &r, &g, &b);
+  rgb_led_set_color(r, g, b);
+}
+
 // ============================================================================
 // RTSP Event Handler
 // ============================================================================
-
-// Pause indicator colour (0x00RRGGBB). Dim green: the dimmest clearly visible
-// level after brightness scaling, distinct from standby red and playing amber.
-#ifndef LED_RGB_PAUSED_RGB_COLOR
-#define LED_RGB_PAUSED_RGB_COLOR 0x003300
-#endif
 
 typedef enum {
   STATE_STANDBY,
@@ -465,6 +534,11 @@ static void render_state(led_state_t state) {
   case STATE_PLAYING:
     status_led_set_mode(get_status_mode_playing());
     rgb_led_set_mode(get_rgb_mode_playing());
+    // Under the metre movement the colour is applied per frame by
+    // rgb_led_set_vu; a plain steady light takes the same slot at full level.
+    if (get_rgb_mode_playing() == LED_STEADY) {
+      paint_solid(LED_COLOR_PLAYING);
+    }
     error_led_set(false);
     break;
 
@@ -472,12 +546,7 @@ static void render_state(led_state_t state) {
     status_led_set_mode(get_status_mode_paused());
     rgb_led_set_mode(get_rgb_mode_paused());
     if (get_rgb_mode_paused() == LED_STEADY) {
-      // Dim green pause indicator. Overrides CONFIG_LED_RGB_COLOR_PAUSED (the
-      // upstream default 0x000033 is a dark blue that reads as "no reaction");
-      // G=0x33 scaled by brightness 60 lands at ~12, the dimmest visible level.
-      uint32_t c = LED_RGB_PAUSED_RGB_COLOR;
-      rgb_led_set_color(scale_bright((c >> 16) & 0xFF),
-                        scale_bright((c >> 8) & 0xFF), scale_bright(c & 0xFF));
+      paint_solid(LED_COLOR_PAUSED);
     }
     error_led_set(false);
     break;
@@ -486,13 +555,7 @@ static void render_state(led_state_t state) {
     status_led_set_mode(get_status_mode_standby());
     rgb_led_set_mode(get_rgb_mode_standby());
     if (get_rgb_mode_standby() == LED_STEADY) {
-#ifdef CONFIG_LED_RGB_COLOR_STANDBY
-      uint32_t c = CONFIG_LED_RGB_COLOR_STANDBY;
-      rgb_led_set_color(scale_bright((c >> 16) & 0xFF),
-                        scale_bright((c >> 8) & 0xFF), scale_bright(c & 0xFF));
-#else
-      rgb_led_set_color(0, scale_bright(0x11), 0);
-#endif
+      paint_solid(LED_COLOR_STANDBY);
     }
     error_led_set(false);
     break;
@@ -1033,6 +1096,23 @@ void led_init(void) {
     s_brightness = saved;
   }
 
+  uint32_t cols[LED_COLOR_COUNT];
+  if (settings_get_led_colors(cols) == ESP_OK) {
+    for (int i = 0; i < LED_COLOR_COUNT; i++) {
+      s_col[i] = cols[i];
+    }
+  }
+  for (int i = 0; i < LED_COLOR_COUNT; i++) {
+    if (s_col[i] == LED_COLOR_UNSET) {
+      ESP_LOGI(TAG, "  RGB %s: %06X (default)", k_color_names[i],
+               (unsigned)color_default(i));
+    } else if (s_col[i] == 0) {
+      ESP_LOGI(TAG, "  RGB %s: 0 (dark)", k_color_names[i]);
+    } else {
+      ESP_LOGI(TAG, "  RGB %s: %06X", k_color_names[i], (unsigned)s_col[i]);
+    }
+  }
+
   if (settings_get_led_vu(&s_vu_floor_db10, &s_vu_weight_pref,
                           &s_vu_ballistics) == ESP_OK) {
     // One-time migration: -44.3 dBFS was the floor of the old linear-RMS law,
@@ -1120,6 +1200,51 @@ void led_get_vu_params(int *floor_db10, int *weight, int *ballistics) {
   // show the choice it will restore when the movement goes back to VU.
   if (weight) *weight = s_vu_weight_pref;
   if (ballistics) *ballistics = s_vu_ballistics;
+}
+
+uint32_t led_get_state_color(int slot, bool *from_default) {
+  if (slot < 0 || slot >= LED_COLOR_COUNT) {
+    if (from_default) *from_default = true;
+    return color_default(LED_COLOR_STANDBY);
+  }
+  if (from_default) *from_default = s_col[slot] == LED_COLOR_UNSET;
+  return color_resolve(slot);
+}
+
+esp_err_t led_set_state_color(int slot, uint32_t rgb) {
+  if (slot < 0 || slot >= LED_COLOR_COUNT) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  if (rgb != LED_COLOR_UNSET && rgb > 0x00FFFFFFu) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  uint32_t next[LED_COLOR_COUNT];
+  for (int i = 0; i < LED_COLOR_COUNT; i++) {
+    next[i] = s_col[i];
+  }
+  next[slot] = rgb;
+  esp_err_t err = settings_set_led_colors(next);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to save the %s colour: %s", k_color_names[slot],
+             esp_err_to_name(err));
+    return err;
+  }
+  s_col[slot] = rgb;
+
+  if (rgb == LED_COLOR_UNSET) {
+    ESP_LOGI(TAG, "RGB %s: back to the default %06X", k_color_names[slot],
+             (unsigned)color_default(slot));
+  } else if (rgb == 0) {
+    ESP_LOGI(TAG, "RGB %s: 0 (dark)", k_color_names[slot]);
+  } else {
+    ESP_LOGI(TAG, "RGB %s: %06X", k_color_names[slot], (unsigned)rgb);
+  }
+
+  // Repaint at once: a colour change that waits for the next state transition
+  // is indistinguishable from a rejected one.
+  render_state(s_current_state);
+  return ESP_OK;
 }
 
 void led_set_error(bool error) {

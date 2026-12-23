@@ -724,6 +724,167 @@ static esp_err_t metadata_post_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
+// ---- LED per-state colours ---------------------------------------------------
+// One text field takes `0` (dark), `#RRGGBB`, or `reset` (back to the compiled
+// default).  Nothing else: a lenient parser would leave the page and the board
+// disagreeing about what a bare `FF0000` means, and the page is where the user
+// would find out.
+typedef enum {
+  LED_COLOR_PARSE_BAD = 0,
+  LED_COLOR_PARSE_SET,
+  LED_COLOR_PARSE_RESET,
+} led_color_parse_t;
+
+static const char *const k_color_slot_names[LED_COLOR_COUNT] = {"standby",
+                                                               "playing",
+                                                               "paused"};
+
+static int hex_nibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+static const char *skip_spaces(const char *s) {
+  while (*s == ' ' || *s == '\t') s++;
+  return s;
+}
+
+static bool is_reset_keyword(const char *s) {
+  static const char kw[] = "reset";
+  for (int i = 0; i < 5; i++) {
+    char c = s[i];
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    if (c != kw[i]) return false;
+  }
+  return *skip_spaces(s + 5) == '\0';
+}
+
+static led_color_parse_t parse_led_color(const char *s, uint32_t *out) {
+  s = skip_spaces(s);
+  if (is_reset_keyword(s)) {
+    return LED_COLOR_PARSE_RESET;
+  }
+  if (*s == '0' && *skip_spaces(s + 1) == '\0') {
+    *out = 0;
+    return LED_COLOR_PARSE_SET;
+  }
+  if (*s != '#') {
+    return LED_COLOR_PARSE_BAD;
+  }
+  s++;
+  uint32_t v = 0;
+  for (int i = 0; i < 6; i++) {
+    int n = hex_nibble(s[i]);
+    if (n < 0) return LED_COLOR_PARSE_BAD;
+    v = (v << 4) | (uint32_t)n;
+  }
+  if (*skip_spaces(s + 6) != '\0') {
+    return LED_COLOR_PARSE_BAD;
+  }
+  *out = v;
+  return LED_COLOR_PARSE_SET;
+}
+
+// "0" when dark, "#RRGGBB" otherwise.  `default` says the slot holds nothing
+// and the firmware default is what the board is actually showing, so the page
+// can tell "dark because you asked" from "dark because nothing was stored".
+static void add_color_json(cJSON *parent, int slot) {
+  bool is_default = false;
+  uint32_t rgb = led_get_state_color(slot, &is_default);
+  char text[12];
+  if (rgb == 0) {
+    snprintf(text, sizeof(text), "0");
+  } else {
+    snprintf(text, sizeof(text), "#%06X", (unsigned)rgb);
+  }
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddStringToObject(o, "value", text);
+  cJSON_AddBoolToObject(o, "default", is_default);
+  cJSON_AddItemToObject(parent, k_color_slot_names[slot], o);
+}
+
+static void send_colors(httpd_req_t *req, bool success) {
+  cJSON *json = cJSON_CreateObject();
+  cJSON *colors = cJSON_CreateObject();
+  cJSON_AddItemToObject(json, "colors", colors);
+  for (int i = 0; i < LED_COLOR_COUNT; i++) {
+    add_color_json(colors, i);
+  }
+  cJSON_AddBoolToObject(json, "success", success);
+  char *out = cJSON_Print(json);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, out, HTTPD_RESP_USE_STRLEN);
+  free(out);
+  cJSON_Delete(json);
+}
+
+static esp_err_t led_colors_get_handler(httpd_req_t *req) {
+  send_colors(req, true);
+  return ESP_OK;
+}
+
+static esp_err_t led_colors_post_handler(httpd_req_t *req) {
+  char content[192];
+  int ret = httpd_req_recv(req, content, sizeof(content) - 1);
+  if (ret <= 0) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  content[ret] = '\0';
+
+  cJSON *json = cJSON_Parse(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  // Parse every slot before touching any: a request that turns out to be
+  // malformed must not leave half of it applied.
+  bool set[LED_COLOR_COUNT] = {false};
+  uint32_t want[LED_COLOR_COUNT] = {0};
+  bool bad = false;
+  for (int i = 0; i < LED_COLOR_COUNT; i++) {
+    cJSON *v = cJSON_GetObjectItem(json, k_color_slot_names[i]);
+    if (!v) continue;
+    uint32_t rgb = 0;
+    led_color_parse_t parsed =
+        cJSON_IsString(v) ? parse_led_color(v->valuestring, &rgb)
+                          : LED_COLOR_PARSE_BAD;
+    if (parsed == LED_COLOR_PARSE_BAD) {
+      bad = true;
+      break;
+    }
+    set[i] = true;
+    want[i] = parsed == LED_COLOR_PARSE_RESET ? LED_COLOR_UNSET : rgb;
+  }
+  cJSON_Delete(json);
+
+  if (bad) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                        "expect 0, #RRGGBB or reset");
+    return ESP_FAIL;
+  }
+
+  bool any = false;
+  esp_err_t err = ESP_OK;
+  for (int i = 0; i < LED_COLOR_COUNT; i++) {
+    if (!set[i]) continue;
+    any = true;
+    if (led_set_state_color(i, want[i]) != ESP_OK) {
+      err = ESP_FAIL;
+    }
+  }
+  if (!any) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no colour in the request");
+    return ESP_FAIL;
+  }
+
+  send_colors(req, err == ESP_OK);
+  return ESP_OK;
+}
+
 // ---- LED meter ---------------------------------------------------------------
 // floor is tenths of dBFS and ballistics is a led_vu_ballistics_t; the ceiling
 // is full scale by construction and weight only applies to the VU movement, so
@@ -3903,6 +4064,16 @@ esp_err_t web_server_start(uint16_t port) {
                                          .handler =
                                              led_brightness_post_handler};
   register_uri(&led_brightness_post_uri);
+
+  httpd_uri_t led_colors_get_uri = {.uri = "/api/led/colors",
+                                    .method = HTTP_GET,
+                                    .handler = led_colors_get_handler};
+  register_uri(&led_colors_get_uri);
+
+  httpd_uri_t led_colors_post_uri = {.uri = "/api/led/colors",
+                                     .method = HTTP_POST,
+                                     .handler = led_colors_post_handler};
+  register_uri(&led_colors_post_uri);
 
   httpd_uri_t util_log_post_uri = {.uri = "/api/util/log",
                                    .method = HTTP_POST,

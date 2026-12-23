@@ -5,6 +5,7 @@
 
 #include "esp_err.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 /**
  * Persistent settings storage (NVS)
@@ -204,6 +205,18 @@ esp_err_t settings_get_led_vu(int *floor_db10, int *weight, int *ballistics);
 
 /** Save the meter shaping. Values are expected to be already clamped. */
 esp_err_t settings_set_led_vu(int floor_db10, int weight, int ballistics);
+
+/**
+ * Get the per-state LED colours as 0x00RRGGBB, indexed by led_color_slot_t
+ * (standby, playing, paused).  A slot holding LED_COLOR_UNSET was never set and
+ * falls back to the compile-time default - that is the only thing separating
+ * "the user asked for dark" (0) from "nothing stored".
+ */
+esp_err_t settings_get_led_colors(uint32_t colors[3]);
+
+/** Save all three slots at once. LED_COLOR_UNSET clears a slot back to the
+ *  default. Takes effect immediately; the caller repaints. */
+esp_err_t settings_set_led_colors(const uint32_t colors[3]);
 
 // ---- AirPlay latency tunables ----
 //
