@@ -410,7 +410,7 @@ drawer.appendChild(dh);drawer.appendChild(dl);
 body.appendChild(drawer);
 
 var LEVELS={E:1,W:2,I:3,D:4,V:5};
-var MAX_LINES=2500;
+var MAX_LINES=4000;
 var lines=[];
 var partial='';
 var prev={lvl:'I',tag:''};
@@ -427,8 +427,8 @@ var filt={max:5,inc:[],exc:[]};
  * from there.  The backlog the socket then replays is older than that tail, so
  * the first batch is cut against the seed's newest uptime instead of being
  * appended a second time. */
-var SEED_BYTES=90112;      /* ~2200 lines, close to what MAX_LINES keeps */
-var SEED_TIMEOUT=4000;
+var SEED_BYTES=524288;     /* the whole history ring: ~3100 lines at the ~160 B this firmware emits */
+var SEED_TIMEOUT=8000;     /* 512 KB lands in well under a second on Wi-Fi; this only guards a stuck fetch */
 var seeded=false,seeding=false,pend='';
 /* seedSet holds the seed's lines at its newest uptime: bursts share one
  * millisecond, so the boundary cannot be decided on the last line alone. */
