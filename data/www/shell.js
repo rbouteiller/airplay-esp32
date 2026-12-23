@@ -435,6 +435,7 @@ var seeded=false,seeding=false,pend='';
 var seedMax=-1,seedSet={},boundOn=false,dropping=false;
 var seedTimer=0;
 var seedSeq=0;             /* invalidates a tail fetched for a discarded stream */
+var park=[];               /* lines detached by parkDrawer(), kept until a seed lands */
 
 function parseFilter(){
   filt.max=Number(lvlSel.value)||5;
@@ -507,23 +508,33 @@ function giveUpSeed(){
   if(!seeding)return;
   seeding=false;
   clearTimeout(seedTimer);
-  // Nothing to compare against, so the boundary stays off: the socket's
-  // backlog is shown as it arrives, which is what the drawer did before.
+  // No tail to compare against, so put back what was parked and show the
+  // socket's backlog as it arrives, which is what the drawer did before.
+  restoreParked();
   seedMax=-1;boundOn=false;
   flushPending();
 }
-function resetDrawer(){
-  /* Everything on screen was drawn against a stream that no longer exists, and
-   * the uptimes in it describe a boot that may be over.  Throw it away and let
-   * the next socket seed from the history ring again: one snapshot of the
-   * device's own log, so nothing is shown twice and a reboot needs no special
-   * case -- the fresh tail already carries the new, smaller uptimes. */
-  lines.forEach(function(e){dl.removeChild(e.node);});
-  lines=[];
+function parkDrawer(){
+  /* The stream that is gone cannot be continued: its uptimes describe a boot
+   * that may be over.  Park what is on screen -- detached, not thrown away --
+   * so the replacement socket can seed from the history ring.  If that seed
+   * fails, the parked lines come back, so an unreachable history endpoint or an
+   * empty tail costs a possible duplicate instead of the whole drawer. */
+  seedSeq++;
+  clearTimeout(seedTimer);
+  seeding=false;seeded=false;
   partial='';pend='';dropping=false;boundOn=false;
   seedMax=-1;seedSet={};
-  seeding=false;seeded=false;seedSeq++;
-  clearTimeout(seedTimer);
+  park=lines;
+  lines=[];
+  park.forEach(function(e){dl.removeChild(e.node);});
+}
+function restoreParked(){
+  if(!park.length)return;
+  park.forEach(function(e){dl.appendChild(e.node);});
+  lines=park.concat(lines);
+  park=[];
+  while(lines.length>MAX_LINES){dl.removeChild(lines.shift().node);}
 }
 function seedHistory(){
   if(seeded)return;
@@ -533,12 +544,21 @@ function seedHistory(){
   fetch('/api/log/history?tail='+SEED_BYTES,{cache:'no-store'})
     .then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.text();})
     .then(function(t){
-      // A tail that arrives after the drawer was reset belongs to a stream that
-      // has been thrown away; the current one has its own seed.
+      // A tail that arrives after the drawer moved on belongs to a stream that
+      // is gone; the current one has its own seed.
       if(seq!==seedSeq||!seeding)return;
+      var had=lines.length;
       addText(t);          /* seeding is still set, so this records the tail */
       seeding=false;
       clearTimeout(seedTimer);
+      if(lines.length===had){       /* empty or unparseable tail: keep the old lines */
+        restoreParked();
+        seedMax=-1;boundOn=false;
+        dropping=false;
+        flushPending();
+        return;
+      }
+      park=[];                      /* the tail replaces whatever it parked */
       boundOn=seedMax>=0;
       dropping=false;
       flushPending();
@@ -558,7 +578,7 @@ function connect(){
   ws.onclose=function(){
     dDot.className='sh-dot err';
     ws=null;
-    resetDrawer();
+    parkDrawer();
     if(root.classList.contains('sh-logs'))wsTimer=setTimeout(connect,2000);
   };
   if(root.classList.contains('sh-logs'))seedHistory();
