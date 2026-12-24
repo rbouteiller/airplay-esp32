@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "freertos/timers.h"
 #include "board_config.h"
 #include "driver/ledc.h"
@@ -14,6 +15,7 @@
 #include "settings.h"
 
 #include <math.h>
+#include <string.h>
 
 static const char *TAG = "led";
 
@@ -504,6 +506,49 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
 // Audio VU Processing
 // ============================================================================
 
+/* The meter is fed from the I2S playback task, which must never wait on
+ * anything but the DMA ring.  Driving the LEDs from there meant an RMT
+ * transmit plus a blocking wait for it, 30 times a second, on the one task
+ * that keeps the DAC fed.  The playback task now only computes the level and
+ * posts it; this task, at low priority on core 0, drives the LEDs. */
+static TaskHandle_t s_vu_task;
+static volatile uint32_t s_vu_norm_bits;
+static volatile uint32_t s_vu_bass_bits;
+
+static inline uint32_t float_bits(float f) {
+  uint32_t u;
+  memcpy(&u, &f, sizeof(u));
+  return u;
+}
+
+static inline float bits_float(uint32_t u) {
+  float f;
+  memcpy(&f, &u, sizeof(f));
+  return f;
+}
+
+static void vu_task(void *arg) {
+  (void)arg;
+  for (;;) {
+    (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    const float norm = bits_float(s_vu_norm_bits);
+    const float bass = bits_float(s_vu_bass_bits);
+    status_led_set_vu(norm);
+    rgb_led_set_vu(norm, bass);
+  }
+}
+
+static void vu_post(float norm, float bass_ratio) {
+  s_vu_norm_bits = float_bits(norm);
+  s_vu_bass_bits = float_bits(bass_ratio);
+  if (s_vu_task) {
+    xTaskNotifyGive(s_vu_task);
+  } else {
+    status_led_set_vu(norm);
+    rgb_led_set_vu(norm, bass_ratio);
+  }
+}
+
 #define SILENCE_THRESH     200
 #define UPDATE_INTERVAL_US (1000000 / 30) // ~30 Hz
 
@@ -565,8 +610,7 @@ static void audio_feed(const int16_t *pcm16, const int32_t *pcm32,
     }
   }
 
-  status_led_set_vu(norm);
-  rgb_led_set_vu(norm, bass_ratio);
+  vu_post(norm, bass_ratio);
 }
 
 void led_audio_feed(const int16_t *pcm, size_t stereo_samples) {
@@ -602,6 +646,12 @@ void led_init(void) {
   status_led_init();
   error_led_init();
   rgb_led_init();
+
+  if (xTaskCreatePinnedToCore(vu_task, "led_vu", 2560, NULL, 2, &s_vu_task,
+                              0) != pdPASS) {
+    s_vu_task = NULL; /* fall back to driving the LEDs inline */
+    ESP_LOGW(TAG, "VU task not created; metering inline");
+  }
 
   playback_events_register(on_playback_event, NULL);
 

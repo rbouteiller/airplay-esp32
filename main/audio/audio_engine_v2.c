@@ -6,6 +6,8 @@
 #include <inttypes.h>
 #include <string.h>
 
+#include "audio_output.h"
+#include "audio_rt_log.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -17,6 +19,9 @@ static const char *TAG = "audio_v2";
  * shorter slice keeps the decode task responsive to epoch changes even if the
  * consumer never signals. */
 #define AUDIO_V2_PUSH_WAIT_SLICE_MS 50U
+/* Blocks of a new phase in a row, nothing playing, before it replaces what is
+ * held: ~0.2 s of AAC, far more than a seek's stray backlog. */
+#define AUDIO_V2_PHASE_SWITCH_RUN 8U
 
 /* Startup watchdog: first report, then the interval between repeats. */
 #define START_STALL_AFTER_US  3000000LL
@@ -45,6 +50,9 @@ esp_err_t audio_engine_v2_init(audio_engine_v2_t *engine,
       (uint32_t)((uint64_t)format->sample_rate * 180U / 1000U);
   audio_scheduler_init(&engine->scheduler, preroll_samples, 1000000LL);
   engine->playing = false;
+  audio_declick_reset(&engine->declick);
+  /* The playback task logs through this, never through the console. */
+  audio_rt_log_init();
   engine->initialized = true;
   audio_scheduler_begin_epoch(&engine->scheduler,
                               audio_epoch_get(&engine->epoch), 0);
@@ -205,6 +213,33 @@ bool audio_engine_v2_set_anchor(audio_engine_v2_t *engine, uint32_t anchor_rtp,
   bool ok = audio_clock_map_set(
       &engine->clock_map, (uint32_t)engine->format.sample_rate, anchor_rtp,
       anchor_network_ns, playout_offset_ns);
+  if (ok && engine->scheduler.state != AUDIO_SCHED_PLAYING) {
+    /* The anchor says which stream is wanted.  Starting to cast while a song
+     * is already playing, a phone sends a burst of blocks from somewhere
+     * else entirely first (on the board: 23 blocks 1.8 hours of RTP away),
+     * then the stream itself.  Whichever came first fixed the timeline's
+     * phase, so the real stream was turned away block after block and the
+     * start waited forever on audio that was being dropped.  Blocks nowhere
+     * near the anchor are not its stream: they go. */
+    audio_timeline_diag_t diag;
+    const int32_t window = 10 * (int32_t)engine->format.sample_rate;
+    if (audio_timeline_get_diag(&engine->timeline, engine->scheduler.epoch,
+                                anchor_rtp, &diag) &&
+        diag.count > 0U && diag.has_oldest && diag.has_newest) {
+      const int32_t oldest_from_anchor =
+          (int32_t)(diag.oldest_rtp - anchor_rtp);
+      const int32_t newest_from_anchor =
+          (int32_t)(diag.newest_end_rtp - anchor_rtp);
+      if (oldest_from_anchor > window || newest_from_anchor < -window) {
+        ESP_LOGW(TAG,
+                 "Dropping %u held blocks: rtp %" PRIu32 "..%" PRIu32
+                 " is nowhere near the anchor at %" PRIu32,
+                 (unsigned)diag.count, diag.oldest_rtp, diag.newest_end_rtp,
+                 anchor_rtp);
+        audio_timeline_clear(&engine->timeline);
+      }
+    }
+  }
   if (ok) {
     if (engine->scheduler.state == AUDIO_SCHED_WAIT_ANCHOR) {
       engine->scheduler.state = AUDIO_SCHED_PREROLL;
@@ -431,19 +466,27 @@ bool audio_engine_v2_push_pcm_wait(audio_engine_v2_t *engine, uint32_t epoch,
         (engine->scheduler.state == AUDIO_SCHED_WAIT_ANCHOR ||
          engine->scheduler.state == AUDIO_SCHED_IDLE)) {
       const size_t held = audio_timeline_count(&engine->timeline);
-      if (held > 8U) {
-        ESP_LOGW(TAG,
-                 "Dropping rtp=%" PRIu32
-                 ": another phase than the %u blocks held",
-                 first_rtp, (unsigned)held);
+      /* A stray block or two of another phase is the odd one out, but a
+       * steady run of them is the stream, and what is held is the stray
+       * burst that got in ahead of it (see audio_engine_v2_set_anchor()):
+       * nothing plays yet, so switching costs nothing. */
+      if (held > 8U && ++engine->phase_drop_run < AUDIO_V2_PHASE_SWITCH_RUN) {
+        if (engine->phase_drop_run == 1U) {
+          ESP_LOGW(TAG,
+                   "Dropping rtp=%" PRIu32
+                   ": another phase than the %u blocks held",
+                   first_rtp, (unsigned)held);
+        }
         return false;
       }
       ESP_LOGW(TAG, "Dropping %u blocks of another phase ahead of rtp=%" PRIu32,
                (unsigned)held, first_rtp);
       audio_timeline_clear(&engine->timeline);
+      engine->phase_drop_run = 0;
     }
     if (!audio_timeline_phase_blocked(&engine->timeline, epoch, first_rtp) &&
         audio_timeline_free_slots(&engine->timeline) > 0U) {
+      engine->phase_drop_run = 0;
       return audio_engine_v2_push_pcm(engine, epoch, first_rtp, pcm, samples,
                                       channels);
     }
@@ -476,6 +519,10 @@ size_t audio_engine_v2_render(audio_engine_v2_t *engine,
   __atomic_add_fetch(&engine->render_calls, 1, __ATOMIC_RELAXED);
   if (!engine->playing) {
     memset(out, 0, samples * engine->format.channels * sizeof(int16_t));
+    /* A pause lands here at once: let the last frame played decay instead of
+     * stepping to zero. */
+    audio_declick_process(&engine->declick, out, samples,
+                          (uint8_t)engine->format.channels, false);
     start_watchdog_check(engine, esp_timer_get_time());
     return samples;
   }
@@ -490,10 +537,23 @@ size_t audio_engine_v2_render(audio_engine_v2_t *engine,
   if (engine->scheduler.state == AUDIO_SCHED_PLAYING) {
     engine->start_watchdog_armed = false;
   }
+  /* Only PLAYING renders stream audio; every other state renders the silence
+   * of a stop, a flush/seek, a preroll or a wait for the clock. */
+  audio_declick_process(&engine->declick, out, produced,
+                        (uint8_t)engine->format.channels,
+                        engine->scheduler.state == AUDIO_SCHED_PLAYING);
+  if (engine->scheduler.state == AUDIO_SCHED_PLAYING) {
+    const size_t n = produced * (size_t)engine->format.channels;
+    uint32_t clipped = 0;
+    for (size_t i = 0; i < n; i++) {
+      clipped += (out[i] >= 32767 || out[i] <= -32767) ? 1U : 0U;
+    }
+    engine->clipped_samples += clipped;
+  }
 
   if (state_before != AUDIO_SCHED_PLAYING &&
       engine->scheduler.state == AUDIO_SCHED_PLAYING) {
-    ESP_LOGI(
+    audio_rt_logi(
         TAG,
         "start decision: epoch=%" PRIu32 " wanted=%" PRIu32 " start=%" PRIu32
         " delta=%" PRId32 " blocks=%u attempts=%" PRIu64 " fallback=%" PRIu64,
@@ -550,19 +610,75 @@ size_t audio_engine_v2_render(audio_engine_v2_t *engine,
     const uint32_t new_trims =
         engine->scheduler.drift_servo_trims - engine->drift_servo_trims_logged;
     engine->drift_servo_trims_logged = engine->scheduler.drift_servo_trims;
-    ESP_LOGI(TAG,
-             "playout: raw=%s%" PRIu32 ".%03" PRIu32 " ms span=%" PRId32
-             " us filt=%s%" PRIu32 ".%03" PRIu32 " ms (%" PRId32
-             " smp) drift=%" PRId32 " ppm trims=%" PRIu32 "/s (%" PRIu32
-             ") steps=%" PRIu32 " buffered=%u concealed=%" PRIu64
-             " holes=%" PRIu64 " (+%" PRIu64 ")",
-             raw_us < 0 ? "-" : "", raw_abs_us / 1000U, raw_abs_us % 1000U,
-             span_us, filtered_us < 0 ? "-" : "", filtered_abs_us / 1000U,
-             filtered_abs_us % 1000U, filtered_samples,
-             engine->scheduler.estimated_drift_ppm, new_trims,
-             engine->scheduler.drift_servo_trims, engine->scheduler.drift_steps,
-             (unsigned)audio_timeline_count(&engine->timeline),
-             engine->concealed_samples, engine->conceal_events, new_conceals);
+    /* Output health: underruns are the DAC running dry (heard as a click),
+     * dma_min how close the window came to one, gap_max the longest the
+     * playback task was away from the ring. */
+    static uint32_t s_underruns_logged;
+    const uint32_t underruns = audio_output_get_underruns();
+    const uint32_t new_underruns = underruns - s_underruns_logged;
+    s_underruns_logged = underruns;
+    audio_output_health_t health = {0};
+    const bool have_health = audio_output_take_health(&health);
+
+    /* Measured every second, printed every second only with detailed logs
+     * on, or when something went wrong (the DAC ran dry, audio was lost,
+     * the playout was stepped).  Otherwise one line every 10 s sums up. */
+    static struct {
+      uint32_t lines;
+      uint32_t trims;
+      uint64_t conceals;
+      uint32_t underruns;
+      uint32_t dma_min_us;
+      uint32_t gap_max_us;
+      uint32_t steps_logged;
+      int64_t last_print_us;
+    } w = {.dma_min_us = UINT32_MAX};
+    w.lines++;
+    w.trims += new_trims;
+    w.conceals += new_conceals;
+    w.underruns += new_underruns;
+    if (have_health) {
+      if (health.min_queue_us < w.dma_min_us) {
+        w.dma_min_us = health.min_queue_us;
+      }
+      if (health.max_gap_us > w.gap_max_us) {
+        w.gap_max_us = health.max_gap_us;
+      }
+    }
+    const bool eventful = new_underruns > 0U || new_conceals > 0U ||
+                          engine->scheduler.drift_steps != w.steps_logged;
+    if (eventful || now_us - w.last_print_us >= 10000000LL) {
+      const uint32_t dma_min_us =
+          w.dma_min_us == UINT32_MAX ? 0U : w.dma_min_us;
+      /* Formatted here, printed by a low-priority task: this is the I2S
+       * playback task, which must not wait on the console. */
+      audio_rt_logi(
+          TAG,
+          "playout: raw=%s%" PRIu32 ".%03" PRIu32 " ms span=%" PRId32
+          " us filt=%s%" PRIu32 ".%03" PRIu32 " ms (%" PRId32
+          " smp) drift=%" PRId32 " ppm trims=+%" PRIu32 " (%" PRIu32
+          ") steps=%" PRIu32 " buffered=%u concealed=%" PRIu64 " holes=%" PRIu64
+          " (+%" PRIu64 ") xruns=%" PRIu32 " (+%" PRIu32 ") dma_min=%" PRIu32
+          ".%" PRIu32 " ms gap_max=%" PRIu32 ".%" PRIu32 " ms clip=%" PRIu64
+          " (+%" PRIu64 ") over %" PRIu32 " s",
+          raw_us < 0 ? "-" : "", raw_abs_us / 1000U, raw_abs_us % 1000U,
+          span_us, filtered_us < 0 ? "-" : "", filtered_abs_us / 1000U,
+          filtered_abs_us % 1000U, filtered_samples,
+          engine->scheduler.estimated_drift_ppm, w.trims,
+          engine->scheduler.drift_servo_trims, engine->scheduler.drift_steps,
+          (unsigned)audio_timeline_count(&engine->timeline),
+          engine->concealed_samples, engine->conceal_events, w.conceals,
+          underruns, w.underruns, dma_min_us / 1000U,
+          (dma_min_us % 1000U) / 100U, w.gap_max_us / 1000U,
+          (w.gap_max_us % 1000U) / 100U, engine->clipped_samples,
+          engine->clipped_samples - engine->clipped_samples_logged, w.lines);
+      engine->clipped_samples_logged = engine->clipped_samples;
+      const int64_t keep_print_us = now_us;
+      memset(&w, 0, sizeof(w));
+      w.dma_min_us = UINT32_MAX;
+      w.steps_logged = engine->scheduler.drift_steps;
+      w.last_print_us = keep_print_us;
+    }
   }
   return produced;
 }

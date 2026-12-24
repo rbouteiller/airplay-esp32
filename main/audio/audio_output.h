@@ -200,6 +200,21 @@ size_t audio_output_read_source(int16_t *buffer, size_t samples);
 uint32_t audio_output_get_underruns(void);
 
 /**
+ * How close the playback task came to starving the DAC since the last call.
+ *  - min_queue_us: the least audio left in the DMA ring when the task came
+ *    back to refill it.  Near zero means the next stall is an underrun.
+ *  - max_gap_us: the longest the task spent away from the ring between two
+ *    writes (rendering, processing, or preempted by another task).
+ * Each call starts a new window.  Playback task only.  Returns false for a
+ * backend that does not measure this.
+ */
+typedef struct {
+  uint32_t min_queue_us;
+  uint32_t max_gap_us;
+} audio_output_health_t;
+bool audio_output_take_health(audio_output_health_t *health);
+
+/**
  * Cycle the output channel mode: STEREO -> LEFT -> RIGHT -> MONO -> STEREO.
  * The new mode is persisted to NVS.
  * @return the new mode after cycling.
