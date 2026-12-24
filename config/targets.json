@@ -37,6 +37,12 @@
     "esp32c5": {
       "target": "esp32c5"
     },
+    "esp32c5-n16r8": {
+      "target": "esp32c5",
+      "defaults": [
+        "config/sdkconfig.defaults.esp32c5-n16r8"
+      ]
+    },
     "esp32s31": {
       "target": "esp32s31",
       "ci": false
@@ -56,6 +62,9 @@
       "image": "esp32c5",
       "publish": true,
       "core": true
+    },
+    "esp32c5-wroom16": {
+      "image": "esp32c5-n16r8"
     },
     "squeezeamp": {
       "image": "esp32",

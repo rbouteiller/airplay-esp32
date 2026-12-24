@@ -1,0 +1,20 @@
+{
+  "id": "esp32c5-wroom16",
+  "name": "ESP32-C5-WROOM-1-N16R8",
+  "chip": "esp32c5",
+  "generic": false,
+  "i2s": {
+    "mclk": 4,
+    "bck": 8,
+    "ws": 10,
+    "dout": 9
+  },
+  "dac": {
+    "type": "none"
+  },
+  "led": {
+    "status": -1,
+    "error": -1,
+    "rgb": 24
+  }
+}

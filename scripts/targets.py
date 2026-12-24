@@ -180,8 +180,8 @@ def main():
     images, boards = load()
     cmd = sys.argv[1]
     if cmd == "presets":
-        PRESETS.write_text(render_presets(images, boards))
-        PLATFORMIO.write_text(render_platformio(images, boards))
+        PRESETS.write_text(render_presets(images, boards), newline="\n")
+        PLATFORMIO.write_text(render_platformio(images, boards), newline="\n")
     elif cmd == "check":
         check(images, boards)
     elif cmd == "matrix" and len(sys.argv) == 3:
