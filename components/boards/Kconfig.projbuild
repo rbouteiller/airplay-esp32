@@ -153,14 +153,32 @@ menu "Board Configuration"
 
     endchoice
 
+    # Every ESP32-C5 preset shares one board implementation
+    # (components/boards/esp32c5-generic); only the reported identity and the
+    # pin defaults in config/sdkconfig.defaults.* differ between them.
+    config BOARD_C5_NAME
+        string "ESP32-C5 board display name"
+        depends on IDF_TARGET_ESP32C5
+        default "Seeed XIAO ESP32-C5" if BOARD_ESP32C5_XIAO
+        default "ESP32-C5-WROOM-1-N16R8" if BOARD_ESP32C5_WROOM16
+        help
+            Reported by iot_board_get_info() and shown in the web UI.
+            Override this for a hand-wired C5 board.
+
+    config BOARD_C5_DESC
+        string "ESP32-C5 board description"
+        depends on IDF_TARGET_ESP32C5
+        default "Seeed Studio XIAO ESP32-C5 with external I2S DAC" if BOARD_ESP32C5_XIAO
+        default "ESP32-C5-WROOM-1-N16R8 (16 MB flash, 8 MB PSRAM) with external I2S DAC" if BOARD_ESP32C5_WROOM16
+
     config BOARD_TARGET_PATH
         string
         default "squeezeamp" if BOARD_SQUEEZEAMP
         default "squeezeamp" if BOARD_SQUEEZEAMP_4M
         default "esp32s2-generic" if BOARD_ESP32S2_GENERIC
         default "esp32s3-generic" if BOARD_ESP32S3_GENERIC
-        default "esp32c5-xiao" if BOARD_ESP32C5_XIAO
-        default "esp32c5-wroom16" if BOARD_ESP32C5_WROOM16
+        default "esp32c5-generic" if BOARD_ESP32C5_XIAO
+        default "esp32c5-generic" if BOARD_ESP32C5_WROOM16
         default "esp32-generic" if BOARD_ESP32_GENERIC
         default "esparagus-audio-brick" if BOARD_ESPARAGUS_AUDIO_BRICK
         default "esparagus-audio-brick" if BOARD_ESPARAGUS_AUDIO_BRICK_S3

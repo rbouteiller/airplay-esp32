@@ -3,10 +3,12 @@
 
 /**
  * @file board.c
- * @brief ESP32-C5-WROOM-1-N16R8 board implementation
+ * @brief ESP32-C5 generic board implementation
  *
- * Minimal implementation for the ESP32-C5-WROOM-1-N16R8 with an external
- * I2S DAC. No board-specific initialization required.
+ * Shared by every ESP32-C5 layout (Seeed XIAO ESP32-C5, ESP32-C5-WROOM-1
+ * modules, or a hand-wired C5 with an external I2S DAC). No board-specific
+ * initialization is required: the pins all come from Kconfig, and the reported
+ * identity comes from CONFIG_BOARD_C5_NAME / CONFIG_BOARD_C5_DESC.
  */
 
 #include "iot_board.h"
@@ -37,7 +39,7 @@ esp_err_t iot_board_init(void) {
   }
 
   s_board_initialized = true;
-  ESP_LOGI(TAG, "Generic board initialized (no board-specific init needed)");
+  ESP_LOGI(TAG, "%s initialized (no board-specific init needed)", BOARD_NAME);
   return ESP_OK;
 }
 

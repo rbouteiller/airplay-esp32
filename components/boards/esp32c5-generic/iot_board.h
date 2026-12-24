@@ -6,8 +6,12 @@
 #include "board_common.h"
 #include "sdkconfig.h"
 
-#define BOARD_NAME        "ESP32-C5-WROOM-1-N16R8"
-#define BOARD_DESCRIPTION "ESP32-C5-WROOM-1-N16R8 (16 MB flash, 8 MB PSRAM) with external I2S DAC"
+// Identity is a Kconfig string so every C5 layout (Seeed XIAO, WROOM-1
+// module, or a hand-wired board) shares this one implementation. The preset
+// choice in Board Configuration only changes the default name/description and
+// the pin defaults that live in config/sdkconfig.defaults.*.
+#define BOARD_NAME        CONFIG_BOARD_C5_NAME
+#define BOARD_DESCRIPTION CONFIG_BOARD_C5_DESC
 
 // I2S configuration
 #define BOARD_I2S_SCK_GPIO CONFIG_I2S_SCK_IO
