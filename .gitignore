@@ -39,5 +39,6 @@ components/dac_tas58xx/TAS58xx Tuning Guide.pdf
 data/bg/
 
 # Prebuilt firmware images are published through GitHub Releases, not tracked
-# in the tree — a single factory image is 16 MB.
-firmware/
+# in the tree — a single factory image is 16 MB. Anchored to the repo root, so
+# docs/firmware/ (the web installer manifests) keeps being tracked.
+/firmware/
