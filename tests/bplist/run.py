@@ -61,6 +61,7 @@ with tempfile.TemporaryDirectory(prefix="bplist-tests-") as temporary:
         assert decoded["statusFlags"] == 0x404
         assert decoded["pi"] == "1f0b0a39-6a4e-4d1c-9e5a-2b8f3c7d6e10"
         assert decoded["psi"] == "8c2d4e6f-0a1b-4c3d-8e5f-60718293a4b5"
+        assert decoded["initialVolume"] == -24.0  # senders read the volume here
     for encoded in INVALID_NAMES:
         result = subprocess.run(
             [str(build / "test"), encoded], capture_output=True,

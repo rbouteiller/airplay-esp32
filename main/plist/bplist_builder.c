@@ -562,18 +562,25 @@ size_t bplist_build_feedback_response(uint8_t *out, size_t capacity,
   return pos;
 }
 
-size_t bplist_build_info_response(
-    uint8_t *out, size_t capacity, const char *device_id,
-    const char *device_name, const char *model, const uint8_t *public_key,
-    size_t public_key_len, uint64_t features, int64_t protocol_version,
-    uint32_t status_flags, const char *pi, const char *psi) {
+// Defined with the other remote-control helpers further down.
+static bool bplist_write_real(uint8_t *out, size_t capacity, size_t *pos,
+                              double value);
+
+size_t bplist_build_info_response(uint8_t *out, size_t capacity,
+                                  const char *device_id,
+                                  const char *device_name, const char *model,
+                                  const uint8_t *public_key,
+                                  size_t public_key_len, uint64_t features,
+                                  int64_t protocol_version,
+                                  uint32_t status_flags, const char *pi,
+                                  const char *psi, double initial_volume_db) {
   if (!out || !device_id || !device_name || !model || !public_key ||
       public_key_len == 0 || !pi || !psi || capacity < 512) {
     return 0;
   }
 
   size_t pos = 0;
-  size_t offsets[41];
+  size_t offsets[43];
   size_t obj = 0;
 
 #define ADD_OFFSET()                                   \
@@ -768,11 +775,22 @@ size_t bplist_build_info_response(
   if (!bplist_write_ascii_string(out, capacity, &pos, psi)) {
     return 0;
   }
-  ADD_OFFSET(); // 40: top-level info dict
+  // Senders such as AirFlash read the receiver's current volume from here
+  // ("receiver does not report initialVolume" -> "Volume not synchronized").
+  ADD_OFFSET(); // 40: "initialVolume"
+  if (!bplist_write_ascii_string(out, capacity, &pos, "initialVolume")) {
+    return 0;
+  }
+  ADD_OFFSET(); // 41: initial volume in dB
+  if (!bplist_write_real(out, capacity, &pos, initial_volume_db)) {
+    return 0;
+  }
+  ADD_OFFSET(); // 42: top-level info dict
   {
-    const uint8_t keys[] = {0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 28, 38};
-    const uint8_t values[] = {1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 27, 37, 39};
-    if (!bplist_write_dict(out, capacity, &pos, keys, values, 13)) {
+    const uint8_t keys[] = {0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 28, 38, 40};
+    const uint8_t values[] = {1,  3,  5,  7,  9,  11, 13,
+                              15, 17, 19, 27, 37, 39, 41};
+    if (!bplist_write_dict(out, capacity, &pos, keys, values, 14)) {
       return 0;
     }
   }
@@ -780,7 +798,7 @@ size_t bplist_build_info_response(
 #undef ADD_OFFSET
 
   if (obj != sizeof(offsets) / sizeof(offsets[0]) ||
-      !bplist_finish(out, capacity, &pos, offsets, obj, 40)) {
+      !bplist_finish(out, capacity, &pos, offsets, obj, 42)) {
     return 0;
   }
 
