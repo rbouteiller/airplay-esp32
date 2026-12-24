@@ -145,14 +145,30 @@ static esp_err_t audio_receiver_ensure_engine_v2(audio_stream_type_t type) {
   const uint32_t frame_samples = engine_v2_frame_samples(type, stream);
 
   if (receiver.engine_v2.timeline.frame_samples != frame_samples) {
-    // Bump the epoch and drop queued work *before* the pool is re-cut.  The
-    // re-cut moves every slot address, and a decode worker or the playback
-    // task can still be copying through a pointer it took under the old
-    // stride.  A stale epoch makes new pushes fail immediately, which lets
-    // the re-cut wait the stragglers out instead of racing them.  The
-    // outgoing stream's clock map and cursor describe nothing the timeline
-    // still holds either.
-    audio_receiver_reset_engine_v2();
+    const uint32_t previous = receiver.engine_v2.timeline.frame_samples;
+    const bool queued = receiver.decode_worker &&
+                        audio_decode_worker_pending(receiver.decode_worker) > 0U;
+
+    if (queued || !audio_timeline_is_idle(&receiver.engine_v2.timeline)) {
+      // Bump the epoch and drop queued work *before* the pool is re-cut.  The
+      // re-cut moves every slot address, and a decode worker or the playback
+      // task can still be copying through a pointer it took under the old
+      // stride.  A stale epoch makes new pushes fail immediately, which lets
+      // the re-cut wait the stragglers out instead of racing them.  The
+      // outgoing stream's clock map and cursor describe nothing the timeline
+      // still holds either.
+      audio_receiver_reset_engine_v2();
+    } else {
+      // Empty pool and nothing queued: the re-cut below is a pure stride
+      // change.  A session starts with the realtime SETUP (352) and then the
+      // buffered one (1024); bumping the epoch twice there reset the pipeline
+      // counters, the conceal accounting and the start watchdog for a stream
+      // that never held a block.  Keep them, drop only the outgoing anchor: it
+      // maps an RTP origin the new cut never held.
+      receiver.engine_v2_anchor_pending = false;
+      ESP_LOGI(TAG, "re-cut frame %u -> %u on an empty pool (no epoch bump)",
+               (unsigned)previous, (unsigned)frame_samples);
+    }
   }
 
   if (!audio_engine_v2_set_frame_samples(&receiver.engine_v2, frame_samples)) {
@@ -944,4 +960,65 @@ void audio_receiver_pause(void) {
 
 uint16_t audio_receiver_get_buffered_port(void) {
   return receiver.buffered_port;
+}
+
+/* ---- Runtime latency controls (fork additions) -------------------------- */
+static int32_t s_depth_ms = 4000;
+static int32_t s_preroll_ms = 100;
+static int32_t s_ap2_buffer_kb = 512;
+
+void audio_receiver_set_depth_ms(int32_t ms) {
+  if (ms < 300) ms = 300;
+  if (ms > 8000) ms = 8000;
+  s_depth_ms = ms;
+}
+int32_t audio_receiver_get_depth_ms(void) { return s_depth_ms; }
+
+void audio_receiver_set_preroll_ms(int32_t ms) {
+  if (ms < 40) ms = 40;
+  if (ms > 500) ms = 500;
+  s_preroll_ms = ms;
+}
+int32_t audio_receiver_get_preroll_ms(void) { return s_preroll_ms; }
+
+void audio_receiver_set_ap2_buffer_kb(int32_t kb) {
+  if (kb < 32) kb = 32;
+  if (kb > 1024) kb = 1024;
+  s_ap2_buffer_kb = kb;
+}
+int32_t audio_receiver_get_ap2_buffer_kb(void) { return s_ap2_buffer_kb; }
+
+bool audio_receiver_get_diag(audio_diag_t *out) {
+  if (!out || !engine_v2_active()) {
+    return false;
+  }
+  memset(out, 0, sizeof(*out));
+  out->buffered_blocks = (int)audio_timeline_count(&receiver.engine_v2.timeline);
+  out->capacity = (int)receiver.engine_v2.timeline.capacity;
+  out->depth_limit = out->capacity;
+  out->spf = (int)receiver.engine_v2.timeline.frame_samples;
+  out->pool_samples = out->capacity * out->spf;
+  return true;
+}
+
+
+
+bool audio_receiver_get_codec_info(audio_codec_info_t *out) {
+  if (!out || !receiver.stream) {
+    return false;
+  }
+  memset(out, 0, sizeof(*out));
+  out->stream_type = receiver.stream->type;
+  out->codec = (receiver.stream->type == AUDIO_STREAM_BUFFERED) ? "AAC" : "ALAC";
+  out->sample_rate = (int)receiver.stream->format.sample_rate;
+  out->channels = receiver.stream->format.channels;
+  // SDP carries the depth in two places depending on the sender: the generic
+  // bits_per_sample, or the ALAC fmtp sample_size.  Report whichever is set so
+  // the log header can show what is actually being decoded.
+  out->bits_per_sample = receiver.stream->format.bits_per_sample > 0
+                             ? receiver.stream->format.bits_per_sample
+                             : (int)receiver.stream->format.sample_size;
+  out->frame_samples =
+      (int)engine_v2_frame_samples(receiver.stream->type, receiver.stream);
+  return true;
 }

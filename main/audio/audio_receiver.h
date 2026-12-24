@@ -268,3 +268,45 @@ void audio_receiver_stop_buffered_only(void);
  * Set the stream type (realtime vs buffered)
  */
 void audio_receiver_set_stream_type(audio_stream_type_t type);
+
+/* ---- Runtime latency controls (fork additions) ---------------------------
+ * depth_ms / preroll_ms are accepted and persisted so the web UI keeps its
+ * shape, but this build runs the upstream playout path, which has no depth
+ * cap: the ring fills as far as the sender pushes.  ap2_buffer_kb does take
+ * effect, on the next SETUP. */
+typedef struct {
+  int buffered_blocks;
+  int depth_limit;
+  int capacity;
+  /* Samples in one slot, and slots x samples: the slot count alone is not
+   * comparable across a re-cut (192 x 1024 and 558 x 352 are the same pool). */
+  int spf;
+  int pool_samples;
+  int drift_ppm;
+  int drift_steps;
+  unsigned conceal_events;
+  unsigned concealed_samples;
+  unsigned queue_drops;
+  unsigned gate_drops;
+  unsigned decode_fail;
+  unsigned blocks_rejected;
+  unsigned rx_packets;
+} audio_diag_t;
+
+void audio_receiver_set_depth_ms(int32_t ms);
+int32_t audio_receiver_get_depth_ms(void);
+void audio_receiver_set_preroll_ms(int32_t ms);
+int32_t audio_receiver_get_preroll_ms(void);
+void audio_receiver_set_ap2_buffer_kb(int32_t kb);
+int32_t audio_receiver_get_ap2_buffer_kb(void);
+bool audio_receiver_get_diag(audio_diag_t *out);
+
+typedef struct {
+  const char *codec;
+  int sample_rate;
+  int channels;
+  int bits_per_sample;
+  int frame_samples;
+  int stream_type;
+} audio_codec_info_t;
+bool audio_receiver_get_codec_info(audio_codec_info_t *out);

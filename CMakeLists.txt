@@ -5,6 +5,17 @@ cmake_minimum_required(VERSION 3.22.1)
 # built from (and -dirty if the tree has uncommitted changes) so the version
 # shown in the web UI and mDNS TXT record ("fv") identifies the exact build.
 # esp_app_format truncates PROJECT_VER to 31 chars + NUL, so this always fits.
+#
+# A local/board build can pin the whole string instead, which also skips the
+# git tagging below:
+#   idf.py -DFIRMWARE_VER=0.3.15-Astra build
+set(FIRMWARE_VER "" CACHE STRING
+    "Pin the firmware version verbatim (skips version.txt and the git suffix)")
+
+if(FIRMWARE_VER)
+    set(PROJECT_VER "${FIRMWARE_VER}")
+    message(STATUS "Firmware version pinned to ${PROJECT_VER}")
+else()
 file(READ "${CMAKE_SOURCE_DIR}/version.txt" PROJECT_VER)
 string(STRIP "${PROJECT_VER}" PROJECT_VER)
 
@@ -43,6 +54,7 @@ if(GIT_EXECUTABLE)
         endif()
     endif()
 endif()
+endif()  # FIRMWARE_VER
 
 # Add components directory
 set(EXTRA_COMPONENT_DIRS "${CMAKE_SOURCE_DIR}/components")

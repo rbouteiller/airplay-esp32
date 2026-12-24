@@ -5,6 +5,7 @@
 
 #include "esp_err.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 /**
  * Persistent settings storage (NVS)
@@ -105,6 +106,11 @@ esp_err_t settings_get_device_name(char *name, size_t len);
  */
 esp_err_t settings_set_device_name(const char *name);
 
+/** AirPlay device model override (mDNS m/model). Empty means build default. */
+#define MAX_AIRPLAY_MODEL_LEN 32
+esp_err_t settings_get_airplay_model(char *model, size_t len);
+esp_err_t settings_set_airplay_model(const char *model);
+
 /**
  * Derive a DNS/DHCP-safe hostname from a device name.
  *
@@ -188,6 +194,48 @@ esp_err_t settings_get_led_brightness(uint8_t *brightness);
  * Save LED brightness (0–255) to persistent storage.
  */
 esp_err_t settings_set_led_brightness(uint8_t brightness);
+
+/**
+ * Get the meter scale: floor in tenths of dBFS, the weighting preference, and
+ * the movement preset.  The ceiling is not stored - it is always full scale.
+ * The weighting preference is kept whatever the movement is, so switching back
+ * to a VU movement restores what the user last chose.
+ */
+esp_err_t settings_get_led_vu(int *floor_db10, int *weight, int *ballistics);
+
+/** Save the meter shaping. Values are expected to be already clamped. */
+esp_err_t settings_set_led_vu(int floor_db10, int weight, int ballistics);
+
+/**
+ * Get the per-state LED colours as 0x00RRGGBB, indexed by led_color_slot_t
+ * (standby, playing, paused).  A slot holding LED_COLOR_UNSET was never set and
+ * falls back to the compile-time default - that is the only thing separating
+ * "the user asked for dark" (0) from "nothing stored".
+ */
+esp_err_t settings_get_led_colors(uint32_t colors[3]);
+
+/** Save all three slots at once. LED_COLOR_UNSET clears a slot back to the
+ *  default. Takes effect immediately; the caller repaints. */
+esp_err_t settings_set_led_colors(const uint32_t colors[3]);
+
+// ---- AirPlay latency tunables ----
+//
+// On the buffered AAC path the sender fills the timeline and keeps it full, so
+// the depth limit *is* the end-to-end delay.  These three are runtime knobs
+// because finding the shallowest depth that still survives this link takes
+// listening, not a 12-minute rebuild.
+
+/** Timeline depth limit in milliseconds of PCM (300–4460). */
+esp_err_t settings_get_timeline_depth_ms(int32_t *depth_ms);
+esp_err_t settings_set_timeline_depth_ms(int32_t depth_ms);
+
+/** Pre-roll the scheduler wants before it starts playing (40–500 ms). */
+esp_err_t settings_get_preroll_ms(int32_t *preroll_ms);
+esp_err_t settings_set_preroll_ms(int32_t preroll_ms);
+
+/** Audio buffer size advertised to the sender in SETUP (32–1024 KB). */
+esp_err_t settings_get_ap2_buffer_kb(int32_t *kb);
+esp_err_t settings_set_ap2_buffer_kb(int32_t kb);
 
 // ---- Output channel mode ----
 

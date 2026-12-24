@@ -48,20 +48,27 @@ var CSS=
 '.sh-tick{font-size:12px;margin-left:10px;white-space:nowrap}'+
 '.sh-tick.ok{color:#3fb950}.sh-tick.err{color:#ff7b72;white-space:normal}'+
 '.sh-drawer{position:fixed;left:0;right:0;bottom:0;height:42vh;z-index:30;'+
-  'display:none;flex-direction:column;background:#0d1117;color:#c9d1d9;'+
-  'border-top:1px solid #30363d;font:12px -apple-system,system-ui,sans-serif}'+
+  'display:none;flex-direction:column;background:#16213e;color:#cfd4e0;'+
+  'border-top:1px solid rgba(255,255,255,0.12);font:12px -apple-system,system-ui,sans-serif}'+
 'html.sh-logs .sh-drawer{display:flex}'+
 'html.sh-logs body{padding-bottom:calc(42vh + 20px)}'+
 '.sh-dh{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:6px 10px;'+
-  'background:#161b22;border-bottom:1px solid #30363d}'+
-'.sh-dh b{font-size:13px;font-weight:600;margin-right:4px}'+
+  'background:rgba(255,255,255,0.04);border-bottom:1px solid rgba(255,255,255,0.08)}'+
+'.sh-dh b{font-size:13px;font-weight:600;margin-right:4px;color:#fff}'+
 '.sh-dh .sh-gap{flex:1}'+
 '.sh-dh select,.sh-dh input,.sh-dh button,.sh-dh a{width:auto;min-width:0;margin:0;'+
-  'padding:4px 8px;border:1px solid #30363d;'+
-  'border-radius:6px;background:#21262d;color:#c9d1d9;font:12px -apple-system,system-ui,sans-serif;'+
+  'padding:4px 8px;border:1px solid rgba(255,255,255,0.14);'+
+  'border-radius:6px;background:rgba(255,255,255,0.06);color:#cfd4e0;font:12px -apple-system,system-ui,sans-serif;'+
   'text-decoration:none;cursor:pointer}'+
 '.sh-dh input{width:150px;cursor:text}'+
-'.sh-dh button.on{background:#1f6feb;border-color:#1f6feb;color:#fff}'+
+'.sh-dh button.on{background:#e94560;border-color:#e94560;color:#fff}'+
+/* The live codec, shown here as well as on the full-screen log page: it is the
+   answer to "what is it decoding right now", which is not worth leaving the
+   page to read. */
+'.sh-codec{padding:3px 9px;border-radius:999px;font-size:12px;white-space:nowrap;'+
+  'color:#8e93a3;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.04);'+
+  'font-variant-numeric:tabular-nums}'+
+'.sh-codec.on{color:#ff7a8f;border-color:rgba(233,69,96,0.55);background:rgba(233,69,96,0.14)}'+
 '.sh-dl{flex:1;min-height:0;overflow-y:auto;padding:6px 10px;'+
   "font:12px/1.5 'SF Mono',Consolas,monospace;white-space:pre-wrap;word-break:break-all}"+
 '.sh-dl div[hidden]{display:none}'+
@@ -162,7 +169,7 @@ var devSub=el('span',null,' ');
 dev.appendChild(devName);dev.appendChild(devSub);
 nav.appendChild(dev);
 var links={};
-[['/','Speaker'],['/network','Network'],['/bq','Equaliser']]
+[['/','Speaker'],['/settings','Settings'],['/network','Network'],['/bq','Equaliser']]
 .forEach(function(p){
   var a=el('a',p[0]===here?'on':null,p[1]);
   a.href=p[0];
@@ -310,12 +317,21 @@ function refresh(){
     throw e;
   });
 }
+/* The speaker page plots one sample per second, so it asks for a sample a
+   second and the graph walks forward instead of jumping five at a time. Every
+   other page only needs the name/rssi/volume strip, and 5 s is plenty there.
+   A /api/status call costs about 12 ms of the device's core, so 1 Hz is ~1.2 %
+   of it — affordable, and it is only paid while that page is visible. */
+function pollDelay(){
+  if(legacy)return 30000;
+  return document.getElementById('load')?1000:5000;
+}
 function schedule(){
   clearTimeout(pollTimer);
   if(document.hidden||restarting)return;
   pollTimer=setTimeout(function(){
     refresh().then(schedule,schedule);
-  },legacy?30000:5000);
+  },pollDelay());
 }
 document.addEventListener('visibilitychange',function(){
   if(!document.hidden&&!restarting)refresh().then(schedule,schedule);
@@ -373,6 +389,8 @@ function tick(target,ok,text){
 var drawer=el('div','sh-drawer');
 var dh=el('div','sh-dh');
 var dDot=el('i','sh-dot');
+var codecChip=el('span','sh-codec','—');
+codecChip.title='Current codec and AirPlay path';
 var lvlSel=el('select');
 [['5','All levels'],['3','Info and up'],['2','Warnings and up'],['1','Errors only']]
 .forEach(function(o){var op=el('option',null,o[1]);op.value=o[0];lvlSel.appendChild(op);});
@@ -383,7 +401,7 @@ var followBtn=el('button','on','Follow');followBtn.type='button';
 var clearBtn=el('button',null,'Clear');clearBtn.type='button';
 var fullA=el('a',null,'Full screen');fullA.href='/logs';
 var closeBtn=el('button',null,'✕');closeBtn.type='button';closeBtn.title='Close';
-dh.appendChild(el('b',null,'Logs'));dh.appendChild(dDot);
+dh.appendChild(el('b',null,'Logs'));dh.appendChild(dDot);dh.appendChild(codecChip);
 dh.appendChild(lvlSel);dh.appendChild(tagIn);dh.appendChild(el('span','sh-gap'));
 dh.appendChild(followBtn);dh.appendChild(clearBtn);dh.appendChild(fullA);
 dh.appendChild(closeBtn);
@@ -392,7 +410,7 @@ drawer.appendChild(dh);drawer.appendChild(dl);
 body.appendChild(drawer);
 
 var LEVELS={E:1,W:2,I:3,D:4,V:5};
-var MAX_LINES=1500;
+var MAX_LINES=4000;
 var lines=[];
 var partial='';
 var prev={lvl:'I',tag:''};
@@ -400,6 +418,24 @@ var follow=true;
 var ws=null;
 var wsTimer=0;
 var filt={max:5,inc:[],exc:[]};
+
+/* Opening the drawer used to show only what the socket replays, and that is the
+ * 8 KB live ring, parked by the server as backlog for the next viewer -- about
+ * two minutes at the 1 Hz chatter a playing stream produces.  The 512 KB
+ * history ring behind /api/log/history is the one that is never consumed, so
+ * the drawer asks for its tail once per page load and lets the socket carry on
+ * from there.  The backlog the socket then replays is older than that tail, so
+ * the first batch is cut against the seed's newest uptime instead of being
+ * appended a second time. */
+var SEED_BYTES=524288;     /* the whole history ring: ~3100 lines at the ~160 B this firmware emits */
+var SEED_TIMEOUT=8000;     /* 512 KB lands in well under a second on Wi-Fi; this only guards a stuck fetch */
+var seeded=false,seeding=false,pend='';
+/* seedSet holds the seed's lines at its newest uptime: bursts share one
+ * millisecond, so the boundary cannot be decided on the last line alone. */
+var seedMax=-1,seedSet={},boundOn=false,dropping=false;
+var seedTimer=0;
+var seedSeq=0;             /* invalidates a tail fetched for a discarded stream */
+var park=[];               /* lines detached by parkDrawer(), kept until a seed lands */
 
 function parseFilter(){
   filt.max=Number(lvlSel.value)||5;
@@ -436,9 +472,24 @@ function addText(text){
   text.slice(0,cut).split('\n').forEach(function(raw){
     var line=raw.replace(/\x1b\[[0-9;]*m/g,'').replace(/\r$/,'');
     if(!line)return;
-    var m=/^([EWIDV]) \(\d+\) ([^:]*):/.exec(line);
+    var m=/^([EWIDV]) \((\d+)\) ([^:]*):/.exec(line);
     // A line without the prefix continues the one before it.
-    if(m)prev={lvl:m[1],tag:m[2]};
+    if(m){
+      prev={lvl:m[1],tag:m[3]};
+      var up=+m[2];
+      if(seeding){
+        if(up>seedMax){seedMax=up;seedSet={};}
+        if(up===seedMax)seedSet[line]=1;
+      }
+      if(boundOn){
+        // Older than the seed is the socket replaying its backlog.  At the
+        // seed's newest millisecond only a line the seed already shows is a
+        // duplicate; siblings in the same burst are new and must pass.
+        dropping=up<seedMax||(up===seedMax&&Object.prototype.hasOwnProperty.call(seedSet,line));
+        if(!dropping)boundOn=false;
+        if(dropping)return;
+      }else dropping=false;
+    }else if(dropping)return;
     var e={lvl:prev.lvl,tag:prev.tag,node:el('div','sh-l'+prev.lvl,line)};
     e.node.hidden=!shown(e);
     lines.push(e);
@@ -448,22 +499,103 @@ function addText(text){
   while(lines.length>MAX_LINES){dl.removeChild(lines.shift().node);}
   if(follow)dl.scrollTop=dl.scrollHeight;
 }
+function flushPending(){
+  var t=pend;
+  pend='';
+  if(t)addText(t);
+}
+function giveUpSeed(){
+  if(!seeding)return;
+  seeding=false;
+  clearTimeout(seedTimer);
+  // No tail to compare against, so put back what was parked and show the
+  // socket's backlog as it arrives, which is what the drawer did before.
+  restoreParked();
+  seedMax=-1;boundOn=false;
+  flushPending();
+}
+function parkDrawer(){
+  /* The stream that is gone cannot be continued: its uptimes describe a boot
+   * that may be over.  Park what is on screen -- detached, not thrown away --
+   * so the replacement socket can seed from the history ring.  If that seed
+   * fails, the parked lines come back, so an unreachable history endpoint or an
+   * empty tail costs a possible duplicate instead of the whole drawer. */
+  seedSeq++;
+  clearTimeout(seedTimer);
+  seeding=false;seeded=false;
+  partial='';pend='';dropping=false;boundOn=false;
+  seedMax=-1;seedSet={};
+  /* A second socket can die before a seed lands, and then `lines` is empty but
+   * the earlier park is not: keep both instead of letting the newer, emptier
+   * array overwrite what can still be restored. */
+  if(lines.length){
+    lines.forEach(function(e){dl.removeChild(e.node);});
+    park=park.concat(lines);
+    lines=[];
+  }
+}
+function restoreParked(){
+  if(!park.length)return;
+  park.forEach(function(e){dl.appendChild(e.node);});
+  lines=park.concat(lines);
+  park=[];
+  /* The filter may have moved while these were parked and refilter() only walks
+   * `lines`, so settle visibility before they become visible again. */
+  lines.forEach(function(e){e.node.hidden=!shown(e);});
+  while(lines.length>MAX_LINES){dl.removeChild(lines.shift().node);}
+}
+function seedHistory(){
+  if(seeded)return;
+  seeded=true;seeding=true;
+  var seq=++seedSeq;
+  seedTimer=setTimeout(giveUpSeed,SEED_TIMEOUT);
+  fetch('/api/log/history?tail='+SEED_BYTES,{cache:'no-store'})
+    .then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.text();})
+    .then(function(t){
+      // A tail that arrives after the drawer moved on belongs to a stream that
+      // is gone; the current one has its own seed.
+      if(seq!==seedSeq||!seeding)return;
+      var had=lines.length;
+      addText(t);          /* seeding is still set, so this records the tail */
+      seeding=false;
+      clearTimeout(seedTimer);
+      if(lines.length===had){       /* empty or unparseable tail: keep the old lines */
+        restoreParked();
+        seedMax=-1;boundOn=false;
+        dropping=false;
+        flushPending();
+        return;
+      }
+      park=[];                      /* the tail replaces whatever it parked */
+      boundOn=seedMax>=0;
+      dropping=false;
+      flushPending();
+    })
+    .catch(function(){if(seq===seedSeq)giveUpSeed();});
+}
 function connect(){
   clearTimeout(wsTimer);
   ws=new WebSocket('ws://'+location.host+'/ws/logs');
   ws.onopen=function(){dDot.className='sh-dot ok';};
-  ws.onmessage=function(e){addText(e.data);};
+  ws.onmessage=function(e){
+    // Held while the history tail is in flight so the seed lands first and the
+    // replay can be cut against it.
+    if(seeding){pend+=e.data;return;}
+    addText(e.data);
+  };
   ws.onclose=function(){
     dDot.className='sh-dot err';
     ws=null;
+    parkDrawer();
     if(root.classList.contains('sh-logs'))wsTimer=setTimeout(connect,2000);
   };
+  if(root.classList.contains('sh-logs'))seedHistory();
 }
 function openLogs(open){
   root.classList.toggle('sh-logs',open);
   logsBtn.classList.toggle('on',open);
   store('session','sh-logs',open?'1':null);
-  if(open){if(!ws)connect();if(follow)dl.scrollTop=dl.scrollHeight;}
+  if(open){if(!ws)connect();seedHistory();if(follow)dl.scrollTop=dl.scrollHeight;}
   else{
     clearTimeout(wsTimer);
     if(ws){var w=ws;ws=null;w.onclose=null;w.close();}
@@ -473,8 +605,35 @@ function openLogs(open){
   window.dispatchEvent(new Event('resize'));
 }
 logsBtn.onclick=function(){openLogs(!root.classList.contains('sh-logs'));};
+
+// Codec chip.  Polled, not pushed: it only changes on SETUP/TEARDOWN, and polling
+// keeps working while the log socket reconnects.
+function codecLabel(s){
+  if(!s||!s.codec)return null;
+  var nm=s.codec==='AppleLossless'?'ALAC':s.codec;
+  var hz=s.codec_rate?(s.codec_rate/1000).toFixed(s.codec_rate%1000?1:0)+' kHz':'';
+  // Depth is the cheapest tell when a stream misbehaves: 24 bit on a 16 bit
+  // stream means the cookie and the payload disagree, and the decoder is
+  // reading the wrong stride.
+  var bd=s.codec_bits?s.codec_bits+' bit':'';
+  var ch=s.codec_channels===1?'mono':(s.codec_channels===2?'stereo':'');
+  var path=s.codec_path==='buffered'?'AP2':'AP1';
+  return [nm,hz,bd,ch,path].filter(Boolean).join(' · ');
+}
+function pollCodec(){
+  fetch('/api/status',{cache:'no-store'}).then(function(r){return r.json();})
+    .then(function(s){
+      var t=codecLabel(s);
+      codecChip.textContent=t||'—';
+      codecChip.className='sh-codec'+(t?' on':'');
+    }).catch(function(){codecChip.textContent='—';codecChip.className='sh-codec';});
+}
+pollCodec();
+setInterval(function(){if(root.classList.contains('sh-logs'))pollCodec();},5000);
 closeBtn.onclick=function(){openLogs(false);};
-clearBtn.onclick=function(){lines=[];dl.textContent='';};
+/* Clearing has to drop the parked lines too: they are the same content, just
+ * detached while a reconnect seeds, and a failed seed would put them back. */
+clearBtn.onclick=function(){lines=[];park=[];dl.textContent='';};
 followBtn.onclick=function(){
   setFollow(!follow);
   if(follow)dl.scrollTop=dl.scrollHeight;

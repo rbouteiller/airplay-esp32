@@ -47,6 +47,9 @@ esp_err_t wifi_get_ip_str(char *ip_str, size_t len);
  */
 esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count);
 
+/** Scan without disconnecting the station (safe to call while serving HTTP). */
+esp_err_t wifi_scan_ap(wifi_ap_record_t **ap_list, uint16_t *ap_count);
+
 /**
  * Disconnect and stop WiFi
  */

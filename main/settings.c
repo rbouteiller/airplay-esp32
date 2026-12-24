@@ -21,7 +21,20 @@ static const char *TAG = "settings";
 #define NVS_KEY_WIFI_SSID      "wifi_ssid"
 #define NVS_KEY_WIFI_PASSWORD  "wifi_pass"
 #define NVS_KEY_DEVICE_NAME    "device_name"
+#define NVS_KEY_AIRPLAY_MODEL  "ap_model"
 #define NVS_KEY_LED_BRIGHTNESS "led_bright"
+// Meter scale, stored in tenths of a dBFS so it reads the same way the audio
+// path is measured.  The floor is the level that maps to dark; full brightness
+// is always 0 dBFS, so there is no ceiling to store.  The gamma key is kept
+// here only so units that stored it still load; nothing reads it any more.
+#define NVS_KEY_LED_VU_FLOOR  "led_vu_flr"
+#define NVS_KEY_LED_VU_WEIGHT "led_vu_wgt"
+#define NVS_KEY_LED_VU_BALL   "led_vu_bal"
+// One die, three states.  Stored as 0x00RRGGBB, with 0xFFFFFFFF meaning "never
+// set" so a stored 0 (the user asked for dark) is not mistaken for a default.
+#define NVS_KEY_LED_COL_STBY  "led_col_stb"
+#define NVS_KEY_LED_COL_PLAY  "led_col_ply"
+#define NVS_KEY_LED_COL_PAUSE "led_col_pau"
 #define NVS_KEY_CHANNEL_MODE   "chan_mode"
 #define NVS_KEY_SUB_OFFSET     "sub_off"
 #define NVS_KEY_AMP_GAIN       "amp_gain"
@@ -38,6 +51,9 @@ static const char *TAG = "settings";
 #define NVS_KEY_SOFTWARE_EQ_AB "sw_eq_ab"
 #define NVS_KEY_AIRPLAY_V1     "ap_v1"
 #define NVS_KEY_CH_TRIM        "ch_trim"
+#define NVS_KEY_DEPTH_MS       "depth_ms"
+#define NVS_KEY_PREROLL_MS     "preroll_ms"
+#define NVS_KEY_AP2_BUF_KB     "ap2_buf_kb"
 #define NVS_KEY_SENDSPIN       "ss_en"
 
 #define MAX_WIFI_SSID_LEN     32
@@ -355,6 +371,59 @@ esp_err_t settings_set_device_name(const char *name) {
   return err;
 }
 
+esp_err_t settings_get_airplay_model(char *model, size_t len) {
+  if (!model || len == 0) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  model[0] = '\0';
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return ESP_OK;
+  }
+
+  size_t required_size = len;
+  err = nvs_get_str(nvs, NVS_KEY_AIRPLAY_MODEL, model, &required_size);
+  nvs_close(nvs);
+  if (err != ESP_OK) {
+    // Not configured: an empty string means "use the build default".
+    model[0] = '\0';
+  }
+  return ESP_OK;
+}
+
+esp_err_t settings_set_airplay_model(const char *model) {
+  if (!model) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+
+  // An empty string erases the override and restores the build default.
+  if (model[0] == '\0') {
+    nvs_erase_key(nvs, NVS_KEY_AIRPLAY_MODEL);
+    err = nvs_commit(nvs);
+    nvs_close(nvs);
+    return err;
+  }
+
+  if (strlen(model) > MAX_AIRPLAY_MODEL_LEN) {
+    nvs_close(nvs);
+    return ESP_ERR_INVALID_SIZE;
+  }
+
+  err = nvs_set_str(nvs, NVS_KEY_AIRPLAY_MODEL, model);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+  return err;
+}
 void settings_device_name_to_hostname(const char *name, char *out,
                                       size_t out_len) {
   if (!out || out_len < 2) {
@@ -404,6 +473,76 @@ esp_err_t settings_get_led_brightness(uint8_t *brightness) {
   }
 
   err = nvs_get_u8(nvs, NVS_KEY_LED_BRIGHTNESS, brightness);
+  nvs_close(nvs);
+  return err;
+}
+
+esp_err_t settings_get_led_vu(int *floor_db10, int *weight, int *ballistics) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  int32_t v = 0;
+  *floor_db10 = -300;
+  *weight = 1; // K weighting
+  *ballistics = 0; // VU
+  if (nvs_get_i32(nvs, NVS_KEY_LED_VU_FLOOR, &v) == ESP_OK) *floor_db10 = (int)v;
+  if (nvs_get_i32(nvs, NVS_KEY_LED_VU_WEIGHT, &v) == ESP_OK) *weight = (int)v;
+  if (nvs_get_i32(nvs, NVS_KEY_LED_VU_BALL, &v) == ESP_OK) *ballistics = (int)v;
+  nvs_close(nvs);
+  return ESP_OK;
+}
+
+esp_err_t settings_set_led_vu(int floor_db10, int weight, int ballistics) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  nvs_set_i32(nvs, NVS_KEY_LED_VU_FLOOR, (int32_t)floor_db10);
+  nvs_set_i32(nvs, NVS_KEY_LED_VU_WEIGHT, (int32_t)weight);
+  nvs_set_i32(nvs, NVS_KEY_LED_VU_BALL, (int32_t)ballistics);
+  err = nvs_commit(nvs);
+  nvs_close(nvs);
+  return err;
+}
+
+static const char *const k_led_color_keys[3] = {
+    NVS_KEY_LED_COL_STBY, NVS_KEY_LED_COL_PLAY, NVS_KEY_LED_COL_PAUSE};
+
+esp_err_t settings_get_led_colors(uint32_t colors[3]) {
+  for (int i = 0; i < 3; i++) {
+    colors[i] = UINT32_MAX;
+  }
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  for (int i = 0; i < 3; i++) {
+    uint32_t v = 0;
+    if (nvs_get_u32(nvs, k_led_color_keys[i], &v) != ESP_OK) {
+      continue; // no stored value: leave the slot unset
+    }
+    // Anything outside 0x00RRGGBB is not a colour this module could have
+    // written; treat it as unset rather than paint something arbitrary.
+    colors[i] = v <= 0x00FFFFFFu ? v : UINT32_MAX;
+  }
+  nvs_close(nvs);
+  return ESP_OK;
+}
+
+esp_err_t settings_set_led_colors(const uint32_t colors[3]) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  for (int i = 0; i < 3; i++) {
+    nvs_set_u32(nvs, k_led_color_keys[i], colors[i]);
+  }
+  err = nvs_commit(nvs);
   nvs_close(nvs);
   return err;
 }
@@ -1120,3 +1259,81 @@ esp_err_t settings_set_sendspin_enabled(bool enabled) {
   return err;
 }
 #endif
+
+/* ================================================================== */
+/*  AirPlay latency tunables                                           */
+/* ================================================================== */
+
+static esp_err_t get_i32(const char *key, int32_t *out) {
+  if (!out) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return ESP_ERR_NOT_FOUND;
+  }
+  err = nvs_get_i32(nvs, key, out);
+  nvs_close(nvs);
+  return err;
+}
+
+static esp_err_t set_i32(const char *key, int32_t value) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+  err = nvs_set_i32(nvs, key, value);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved %s: %ld", key, (long)value);
+  } else {
+    ESP_LOGE(TAG, "Failed to save %s: %s", key, esp_err_to_name(err));
+  }
+  return err;
+}
+
+static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+esp_err_t settings_get_timeline_depth_ms(int32_t *depth_ms) {
+  esp_err_t err = get_i32(NVS_KEY_DEPTH_MS, depth_ms);
+  if (err == ESP_OK) {
+    *depth_ms = clamp_i32(*depth_ms, 300, 4460);
+  }
+  return err;
+}
+
+esp_err_t settings_set_timeline_depth_ms(int32_t depth_ms) {
+  return set_i32(NVS_KEY_DEPTH_MS, clamp_i32(depth_ms, 300, 4460));
+}
+
+esp_err_t settings_get_preroll_ms(int32_t *preroll_ms) {
+  esp_err_t err = get_i32(NVS_KEY_PREROLL_MS, preroll_ms);
+  if (err == ESP_OK) {
+    *preroll_ms = clamp_i32(*preroll_ms, 40, 500);
+  }
+  return err;
+}
+
+esp_err_t settings_set_preroll_ms(int32_t preroll_ms) {
+  return set_i32(NVS_KEY_PREROLL_MS, clamp_i32(preroll_ms, 40, 500));
+}
+
+esp_err_t settings_get_ap2_buffer_kb(int32_t *kb) {
+  esp_err_t err = get_i32(NVS_KEY_AP2_BUF_KB, kb);
+  if (err == ESP_OK) {
+    *kb = clamp_i32(*kb, 32, 1024);
+  }
+  return err;
+}
+
+esp_err_t settings_set_ap2_buffer_kb(int32_t kb) {
+  return set_i32(NVS_KEY_AP2_BUF_KB, clamp_i32(kb, 32, 1024));
+}

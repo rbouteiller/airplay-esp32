@@ -18,10 +18,12 @@
 #include <dirent.h>
 
 #include "esp_wifi.h"
+#include "soc/soc_caps.h"
 
 #include "playback_control.h"
 #include "settings.h"
 #include "led.h"
+#include "mdns_airplay.h"
 #include "wifi.h"
 #include "ethernet.h"
 #include "ota.h"
@@ -30,6 +32,8 @@
 #include "playback_events.h"
 #include "audio_delay.h"
 #include "audio_output.h"
+#include "audio_receiver.h"
+#include "util_stats.h"
 #include "esp_app_desc.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -182,7 +186,7 @@ bool web_request_trusted(httpd_req_t *req) {
 typedef esp_err_t (*uri_handler_fn)(httpd_req_t *req);
 
 // More than the server's max_uri_handlers can reach.
-#define API_HANDLERS_MAX 96
+#define API_HANDLERS_MAX 112
 static uri_handler_fn s_api_handlers[API_HANDLERS_MAX];
 static size_t s_api_handler_count;
 
@@ -233,6 +237,11 @@ static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
     return ESP_FAIL;
   }
   httpd_resp_set_type(req, content_type);
+  // These pages are replaced in place over /api/fs/upload, so they must not sit
+  // in a browser cache: without a freshness header the browser is free to reuse
+  // an old index.html for as long as it likes, and an upload then looks like it
+  // did nothing.
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   if (gzipped) {
     httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
   }
@@ -264,6 +273,7 @@ static const static_file_t STATIC_FILES[] = {
     {"/", "/spiffs/www/index.html", "text/html"},
     // Playback and audio settings are on the main page now.
     {"/config", "/spiffs/www/index.html", "text/html"},
+    {"/settings", "/spiffs/www/settings.html", "text/html"},
     {"/network", "/spiffs/www/network.html", "text/html"},
     // The speed test is part of the Network page now; keep old links working.
     {"/speedtest", "/spiffs/www/network.html", "text/html"},
@@ -394,20 +404,63 @@ static esp_err_t captive_windows_handler(httpd_req_t *req) {
   return captive_portal_redirect(req);
 }
 
-static esp_err_t wifi_scan_handler(httpd_req_t *req) {
+// Scan results, published out of band.
+//
+// A scan has to disconnect the station first, and the reply would travel over
+// that very link, so the request that starts a scan can never carry its own
+// answer.  The scan therefore runs on its own task and drops the JSON here,
+// where a later request picks it up once the station is back.
+static char s_scan_json[6144];
+static volatile bool s_scan_busy = false;
+static portMUX_TYPE s_scan_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void wifi_scan_task(void *arg) {
+  (void)arg;
   wifi_ap_record_t *ap_list = NULL;
   uint16_t ap_count = 0;
+  esp_err_t err = wifi_scan_ap(&ap_list, &ap_count);
 
   cJSON *json = cJSON_CreateObject();
-  esp_err_t err = wifi_scan(&ap_list, &ap_count);
-
   if (err == ESP_OK && ap_list) {
     cJSON *networks = cJSON_CreateArray();
     for (uint16_t i = 0; i < ap_count; i++) {
       cJSON *net = cJSON_CreateObject();
       cJSON_AddStringToObject(net, "ssid", (char *)ap_list[i].ssid);
+      cJSON_AddStringToObject(net, "bssid", "");
+      char bssid[18];
+      snprintf(bssid, sizeof(bssid), "%02x:%02x:%02x:%02x:%02x:%02x",
+               ap_list[i].bssid[0], ap_list[i].bssid[1], ap_list[i].bssid[2],
+               ap_list[i].bssid[3], ap_list[i].bssid[4], ap_list[i].bssid[5]);
+      cJSON_ReplaceItemInObject(net, "bssid",
+                                cJSON_CreateString(bssid));
       cJSON_AddNumberToObject(net, "rssi", ap_list[i].rssi);
       cJSON_AddNumberToObject(net, "channel", ap_list[i].primary);
+      cJSON_AddNumberToObject(net, "second", ap_list[i].second);
+      char caps[24] = "";
+      if (ap_list[i].phy_11ax) {
+        strlcat(caps, "11ax ", sizeof(caps));
+      }
+      if (ap_list[i].phy_11ac) {
+        strlcat(caps, "11ac ", sizeof(caps));
+      }
+      if (ap_list[i].phy_11a) {
+        strlcat(caps, "11a ", sizeof(caps));
+      }
+      if (ap_list[i].phy_11n) {
+        strlcat(caps, "11n ", sizeof(caps));
+      }
+      if (ap_list[i].phy_11g) {
+        strlcat(caps, "11g ", sizeof(caps));
+      }
+      if (ap_list[i].phy_11b) {
+        strlcat(caps, "11b ", sizeof(caps));
+      }
+      size_t clen = strlen(caps);
+      if (clen > 0) {
+        caps[clen - 1] = '\0';
+      }
+      cJSON_AddStringToObject(net, "caps", caps);
+      cJSON_AddNumberToObject(net, "he_color", ap_list[i].he_ap.bss_color);
       cJSON_AddItemToArray(networks, net);
     }
     cJSON_AddItemToObject(json, "networks", networks);
@@ -418,15 +471,49 @@ static esp_err_t wifi_scan_handler(httpd_req_t *req) {
     cJSON_AddStringToObject(json, "error", esp_err_to_name(err));
   }
 
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
+  char *txt = cJSON_PrintUnformatted(json);
   cJSON_Delete(json);
-
-  return ESP_OK;
+  portENTER_CRITICAL(&s_scan_mux);
+  if (txt) {
+    strlcpy(s_scan_json, txt, sizeof(s_scan_json));
+  }
+  s_scan_busy = false;
+  portEXIT_CRITICAL(&s_scan_mux);
+  free(txt);
+  vTaskDelete(NULL);
 }
 
+static esp_err_t wifi_scan_handler(httpd_req_t *req) {
+  char query[32] = "";
+  const bool refresh =
+      httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+      strstr(query, "refresh=1") != NULL;
+
+  if (refresh && !s_scan_busy) {
+    s_scan_busy = true;
+    if (xTaskCreate(wifi_scan_task, "wifi_scan_ui", 5120, NULL, 3, NULL) !=
+        pdPASS) {
+      s_scan_busy = false;
+    }
+  }
+
+  char buf[sizeof(s_scan_json)];
+  portENTER_CRITICAL(&s_scan_mux);
+  strlcpy(buf, s_scan_json, sizeof(buf));
+  const bool busy = s_scan_busy;
+  portEXIT_CRITICAL(&s_scan_mux);
+
+  httpd_resp_set_type(req, "application/json");
+  if (buf[0] == '\0') {
+    // Nothing scanned yet (or a scan is still running): say so instead of
+    // handing back a dead connection.
+    httpd_resp_sendstr(req, busy ? "{\"success\":true,\"pending\":true}"
+                                 : "{\"success\":true,\"pending\":false}");
+    return ESP_OK;
+  }
+  httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+  return ESP_OK;
+}
 static esp_err_t wifi_config_handler(httpd_req_t *req) {
   char content[512];
   int ret = httpd_req_recv(req, content, sizeof(content) - 1);
@@ -527,6 +614,61 @@ static esp_err_t device_name_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
+/* GET  /api/airplay/model -> {model: <effective>, override: <stored, may be "">}
+ * POST /api/airplay/model {"model":"AudioAccessory5,1"}  ("" clears override)
+ *
+ * The model string is what the sender looks up to pick the artwork in its
+ * AirPlay picker; the service name only changes the label. Applying it just
+ * re-publishes the mDNS records, so no reboot and no stream restart.
+ */
+static esp_err_t airplay_model_handler(httpd_req_t *req) {
+  cJSON *response = cJSON_CreateObject();
+
+  if (req->method == HTTP_POST) {
+    char content[128];
+    int ret = httpd_req_recv(req, content, sizeof(content) - 1);
+    if (ret <= 0) {
+      httpd_resp_send_500(req);
+      cJSON_Delete(response);
+      return ESP_FAIL;
+    }
+    content[ret] = '\0';
+
+    cJSON *json = cJSON_Parse(content);
+    const cJSON *item = json ? cJSON_GetObjectItem(json, "model") : NULL;
+    if (!cJSON_IsString(item)) {
+      cJSON_Delete(json);
+      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+      cJSON_Delete(response);
+      return ESP_FAIL;
+    }
+
+    esp_err_t err = settings_set_airplay_model(item->valuestring);
+    cJSON_Delete(json);
+    if (err != ESP_OK) {
+      cJSON_AddBoolToObject(response, "success", false);
+      cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
+    } else {
+      mdns_airplay_refresh();
+      cJSON_AddBoolToObject(response, "success", true);
+    }
+  } else {
+    cJSON_AddBoolToObject(response, "success", true);
+  }
+
+  char stored[33];
+  (void)settings_get_airplay_model(stored, sizeof(stored));
+  cJSON_AddStringToObject(response, "model", mdns_airplay_effective_model());
+  cJSON_AddStringToObject(response, "override", stored);
+
+  char *json_str = cJSON_Print(response);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(response);
+  return ESP_OK;
+}
 /* Copy a JSON string field into a fixed metadata slot. Absent or non-string
  * fields are left zeroed, which listeners treat as "unchanged". */
 static void metadata_copy_field(const cJSON *json, const char *key, char *dst) {
@@ -579,6 +721,299 @@ static esp_err_t metadata_post_handler(httpd_req_t *req) {
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_send(req, "{\"success\":true}", HTTPD_RESP_USE_STRLEN);
+  return ESP_OK;
+}
+
+// ---- LED per-state colours ---------------------------------------------------
+// One text field takes `0` (dark), `#RRGGBB`, or `reset` (back to the compiled
+// default).  Nothing else: a lenient parser would leave the page and the board
+// disagreeing about what a bare `FF0000` means, and the page is where the user
+// would find out.
+typedef enum {
+  LED_COLOR_PARSE_BAD = 0,
+  LED_COLOR_PARSE_SET,
+  LED_COLOR_PARSE_RESET,
+} led_color_parse_t;
+
+static const char *const k_color_slot_names[LED_COLOR_COUNT] = {"standby",
+                                                               "playing",
+                                                               "paused"};
+
+static int hex_nibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+static const char *skip_spaces(const char *s) {
+  while (*s == ' ' || *s == '\t') s++;
+  return s;
+}
+
+static bool is_reset_keyword(const char *s) {
+  static const char kw[] = "reset";
+  for (int i = 0; i < 5; i++) {
+    char c = s[i];
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    if (c != kw[i]) return false;
+  }
+  return *skip_spaces(s + 5) == '\0';
+}
+
+static led_color_parse_t parse_led_color(const char *s, uint32_t *out) {
+  s = skip_spaces(s);
+  if (is_reset_keyword(s)) {
+    return LED_COLOR_PARSE_RESET;
+  }
+  if (*s == '0' && *skip_spaces(s + 1) == '\0') {
+    *out = 0;
+    return LED_COLOR_PARSE_SET;
+  }
+  if (*s != '#') {
+    return LED_COLOR_PARSE_BAD;
+  }
+  s++;
+  uint32_t v = 0;
+  for (int i = 0; i < 6; i++) {
+    int n = hex_nibble(s[i]);
+    if (n < 0) return LED_COLOR_PARSE_BAD;
+    v = (v << 4) | (uint32_t)n;
+  }
+  if (*skip_spaces(s + 6) != '\0') {
+    return LED_COLOR_PARSE_BAD;
+  }
+  *out = v;
+  return LED_COLOR_PARSE_SET;
+}
+
+// "0" when dark, "#RRGGBB" otherwise.  `default` says the slot holds nothing
+// and the firmware default is what the board is actually showing, so the page
+// can tell "dark because you asked" from "dark because nothing was stored".
+static void add_color_json(cJSON *parent, int slot) {
+  bool is_default = false;
+  uint32_t rgb = led_get_state_color(slot, &is_default);
+  char text[12];
+  if (rgb == 0) {
+    snprintf(text, sizeof(text), "0");
+  } else {
+    snprintf(text, sizeof(text), "#%06X", (unsigned)rgb);
+  }
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddStringToObject(o, "value", text);
+  cJSON_AddBoolToObject(o, "default", is_default);
+  cJSON_AddItemToObject(parent, k_color_slot_names[slot], o);
+}
+
+static void send_colors(httpd_req_t *req) {
+  cJSON *json = cJSON_CreateObject();
+  cJSON *colors = cJSON_CreateObject();
+  cJSON_AddItemToObject(json, "colors", colors);
+  for (int i = 0; i < LED_COLOR_COUNT; i++) {
+    add_color_json(colors, i);
+  }
+  cJSON_AddBoolToObject(json, "success", true);
+  char *out = cJSON_Print(json);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, out, HTTPD_RESP_USE_STRLEN);
+  free(out);
+  cJSON_Delete(json);
+}
+
+static esp_err_t led_colors_get_handler(httpd_req_t *req) {
+  send_colors(req);
+  return ESP_OK;
+}
+
+static esp_err_t led_colors_post_handler(httpd_req_t *req) {
+  char content[192];
+  int ret = httpd_req_recv(req, content, sizeof(content) - 1);
+  if (ret <= 0) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  content[ret] = '\0';
+
+  cJSON *json = cJSON_Parse(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  // Parse every slot before touching any: a request that turns out to be
+  // malformed must not leave half of it applied.
+  bool set[LED_COLOR_COUNT] = {false};
+  uint32_t want[LED_COLOR_COUNT] = {0};
+  bool bad = false;
+  for (int i = 0; i < LED_COLOR_COUNT; i++) {
+    cJSON *v = cJSON_GetObjectItem(json, k_color_slot_names[i]);
+    if (!v) continue;
+    uint32_t rgb = 0;
+    led_color_parse_t parsed =
+        cJSON_IsString(v) ? parse_led_color(v->valuestring, &rgb)
+                          : LED_COLOR_PARSE_BAD;
+    if (parsed == LED_COLOR_PARSE_BAD) {
+      bad = true;
+      break;
+    }
+    set[i] = true;
+    want[i] = parsed == LED_COLOR_PARSE_RESET ? LED_COLOR_UNSET : rgb;
+  }
+  cJSON_Delete(json);
+
+  if (bad) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                        "expect 0, #RRGGBB or reset");
+    return ESP_FAIL;
+  }
+
+  bool any = false;
+  esp_err_t err = ESP_OK;
+  for (int i = 0; i < LED_COLOR_COUNT; i++) {
+    if (!set[i]) continue;
+    any = true;
+    if (led_set_state_color(i, want[i]) != ESP_OK) {
+      err = ESP_FAIL;
+    }
+  }
+  if (!any) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no colour in the request");
+    return ESP_FAIL;
+  }
+  // A failed NVS write is a server-side fault, so it must not ride back on a
+  // 200: the page only sees the status code and would report a save that did
+  // not happen.
+  if (err != ESP_OK) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+
+  send_colors(req);
+  return ESP_OK;
+}
+
+// ---- LED meter ---------------------------------------------------------------
+// floor is tenths of dBFS and ballistics is a led_vu_ballistics_t; the ceiling
+// is full scale by construction and weight only applies to the VU movement, so
+// the reply says which of the two the meter is actually running.
+static esp_err_t led_vu_get_handler(httpd_req_t *req) {
+  int floor_db10 = -300, weight = 1, ballistics = 0;
+  led_get_vu_params(&floor_db10, &weight, &ballistics);
+
+  cJSON *json = cJSON_CreateObject();
+  cJSON_AddNumberToObject(json, "floor_db10", floor_db10);
+  cJSON_AddNumberToObject(json, "ceil_db10", LED_VU_CEIL_DB10);
+  cJSON_AddNumberToObject(json, "weight", weight);
+  cJSON_AddBoolToObject(json, "weight_locked",
+                        ballistics != LED_VU_BALLISTICS_VU);
+  cJSON_AddNumberToObject(json, "ballistics", ballistics);
+  float norm = 0.0f, db = -100.0f;
+  led_get_meter(&norm, &db);
+  cJSON_AddNumberToObject(json, "norm", norm);
+  cJSON_AddNumberToObject(json, "db10", (int)lroundf(db * 10.0f));
+  cJSON_AddBoolToObject(json, "success", true);
+  char *json_str = cJSON_Print(json);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  return ESP_OK;
+}
+
+/* Turns the one-second `util:` log line on or off at runtime. Off is for an
+ * overnight session where the numbers matter less than the space in the history
+ * ring; the samples themselves keep being taken either way, so the page is
+ * unaffected. Not saved: a reboot logs again. */
+static esp_err_t util_log_post_handler(httpd_req_t *req) {
+  char content[64];
+  int ret = httpd_req_recv(req, content, sizeof(content) - 1);
+  if (ret <= 0) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  content[ret] = '\0';
+
+  cJSON *json = cJSON_Parse(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+  cJSON *v = cJSON_GetObjectItem(json, "on");
+  const bool on = (v && cJSON_IsBool(v)) ? cJSON_IsTrue(v)
+                                         : util_stats_log_enabled();
+  cJSON *b = cJSON_GetObjectItem(json, "beat");
+  if (b && cJSON_IsBool(b)) {
+    util_stats_set_beat(cJSON_IsTrue(b));
+  }
+  cJSON_Delete(json);
+
+  util_stats_set_log(on);
+
+  cJSON *resp = cJSON_CreateObject();
+  cJSON_AddBoolToObject(resp, "success", true);
+  cJSON_AddBoolToObject(resp, "on", util_stats_log_enabled());
+  cJSON_AddBoolToObject(resp, "beat", util_stats_beat_enabled());
+  char *json_str = cJSON_PrintUnformatted(resp);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(resp);
+  return ESP_OK;
+}
+
+static esp_err_t led_vu_post_handler(httpd_req_t *req) {
+  char content[128];
+  int ret = httpd_req_recv(req, content, sizeof(content) - 1);
+  if (ret <= 0) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  content[ret] = '\0';
+
+  cJSON *json = cJSON_Parse(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  int floor_db10 = -300, weight = 1, ballistics = 0;
+  led_get_vu_params(&floor_db10, &weight, &ballistics);
+
+  cJSON *v = cJSON_GetObjectItem(json, "floor_db10");
+  if (v && cJSON_IsNumber(v)) floor_db10 = (int)v->valuedouble;
+  // A ceiling in the request is ignored on purpose: the meter tops out at full
+  // scale, and an old client that still sends one must not be rejected for it.
+  v = cJSON_GetObjectItem(json, "weight");
+  if (v && cJSON_IsNumber(v)) weight = (int)v->valuedouble;
+  v = cJSON_GetObjectItem(json, "ballistics");
+  if (v && cJSON_IsNumber(v)) ballistics = (int)v->valuedouble;
+  cJSON_Delete(json);
+
+  // Clamp: floor -70..-6 dBFS (0 dBFS is a fixed ceiling, and 6 dB is the least
+  // window the meter can divide into), weight flat/K/A, movement VU/PPM/fast.
+  if (floor_db10 < -700) floor_db10 = -700;
+  if (floor_db10 > -60) floor_db10 = -60;
+  if (weight < 0) weight = 0;
+  if (weight > 2) weight = 2;
+  if (ballistics < 0) ballistics = 0;
+  if (ballistics > 2) ballistics = 2;
+
+  esp_err_t err = led_set_vu_params(floor_db10, weight, ballistics);
+  led_get_vu_params(&floor_db10, &weight, &ballistics);
+
+  cJSON *resp = cJSON_CreateObject();
+  cJSON_AddNumberToObject(resp, "floor_db10", floor_db10);
+  cJSON_AddNumberToObject(resp, "ceil_db10", LED_VU_CEIL_DB10);
+  cJSON_AddNumberToObject(resp, "weight", weight);
+  cJSON_AddBoolToObject(resp, "weight_locked",
+                        ballistics != LED_VU_BALLISTICS_VU);
+  cJSON_AddNumberToObject(resp, "ballistics", ballistics);
+  cJSON_AddBoolToObject(resp, "success", err == ESP_OK);
+  char *out = cJSON_Print(resp);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, out, HTTPD_RESP_USE_STRLEN);
+  free(out);
+  cJSON_Delete(resp);
   return ESP_OK;
 }
 
@@ -638,6 +1073,95 @@ static esp_err_t led_brightness_post_handler(httpd_req_t *req) {
   free(json_str);
   cJSON_Delete(json);
   cJSON_Delete(response);
+  return ESP_OK;
+}
+
+static char *recv_body(httpd_req_t *req, size_t max_len);
+
+/* Latency tunables.  On the buffered path the sender keeps the PCM timeline
+ * full, so its depth is the delay the listener hears; these three knobs make
+ * that depth, the pre-roll and the advertised sender buffer adjustable from the
+ * web UI instead of needing a rebuild per trial. */
+static esp_err_t latency_get_handler(httpd_req_t *req) {
+  cJSON *json = cJSON_CreateObject();
+  cJSON_AddNumberToObject(json, "depth_ms", audio_receiver_get_depth_ms());
+  cJSON_AddNumberToObject(json, "preroll_ms",
+                          audio_receiver_get_preroll_ms());
+  cJSON_AddNumberToObject(json, "ap2_buffer_kb",
+                          audio_receiver_get_ap2_buffer_kb());
+  cJSON_AddBoolToObject(json, "success", true);
+  char *json_str = cJSON_Print(json);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  return ESP_OK;
+}
+
+static esp_err_t latency_post_handler(httpd_req_t *req) {
+  char *body = recv_body(req, 256);
+  if (!body) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid body");
+    return ESP_FAIL;
+  }
+  cJSON *json = cJSON_Parse(body);
+  free(body);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  cJSON *response = cJSON_CreateObject();
+  const cJSON *depth = cJSON_GetObjectItem(json, "depth_ms");
+  const cJSON *preroll = cJSON_GetObjectItem(json, "preroll_ms");
+  const cJSON *bufkb = cJSON_GetObjectItem(json, "ap2_buffer_kb");
+
+  if (depth && cJSON_IsNumber(depth)) {
+    int v = (int)depth->valuedouble;
+    if (v < 300) {
+      v = 300;
+    }
+    if (v > 4460) {
+      v = 4460;
+    }
+    audio_receiver_set_depth_ms(v);
+    (void)settings_set_timeline_depth_ms(v);
+  }
+  if (preroll && cJSON_IsNumber(preroll)) {
+    int v = (int)preroll->valuedouble;
+    if (v < 40) {
+      v = 40;
+    }
+    if (v > 500) {
+      v = 500;
+    }
+    audio_receiver_set_preroll_ms(v);
+    (void)settings_set_preroll_ms(v);
+  }
+  if (bufkb && cJSON_IsNumber(bufkb)) {
+    int v = (int)bufkb->valuedouble;
+    if (v < 32) {
+      v = 32;
+    }
+    if (v > 1024) {
+      v = 1024;
+    }
+    audio_receiver_set_ap2_buffer_kb(v);
+    (void)settings_set_ap2_buffer_kb(v);
+  }
+
+  cJSON_AddBoolToObject(response, "success", true);
+  cJSON_AddNumberToObject(response, "depth_ms", audio_receiver_get_depth_ms());
+  cJSON_AddNumberToObject(response, "preroll_ms",
+                          audio_receiver_get_preroll_ms());
+  cJSON_AddNumberToObject(response, "ap2_buffer_kb",
+                          audio_receiver_get_ap2_buffer_kb());
+  char *json_str = cJSON_Print(response);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(response);
+  cJSON_Delete(json);
   return ESP_OK;
 }
 
@@ -1419,21 +1943,94 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
       snprintf(bssid_buf, sizeof(bssid_buf), "%02x:%02x:%02x:%02x:%02x:%02x",
                ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4],
                ap.bssid[5]);
-      const char *phy = "?";
-      if (ap.phy_11n) {
-        phy = "11n";
-      } else if (ap.phy_11g) {
-        phy = "11g";
-      } else if (ap.phy_11b) {
-        phy = "11b";
-      } else if (ap.phy_lr) {
-        phy = "LR";
+      // What the AP advertises.  Note phy_11n is set by any 11n-capable AP, a
+      // Wi-Fi 6 one included, so this alone never says what the link runs at.
+      char caps[24] = "";
+      if (ap.phy_11ax) {
+        strlcat(caps, "11ax ", sizeof(caps));
       }
+      if (ap.phy_11ac) {
+        strlcat(caps, "11ac ", sizeof(caps));
+      }
+      if (ap.phy_11a) {
+        strlcat(caps, "11a ", sizeof(caps));
+      }
+      if (ap.phy_11n) {
+        strlcat(caps, "11n ", sizeof(caps));
+      }
+      if (ap.phy_11g) {
+        strlcat(caps, "11g ", sizeof(caps));
+      }
+      if (ap.phy_11b) {
+        strlcat(caps, "11b ", sizeof(caps));
+      }
+      size_t caps_len = strlen(caps);
+      if (caps_len > 0) {
+        caps[caps_len - 1] = '\0';
+      }
+
+      // What the link actually negotiated.  This is the field that answers
+      // "is it really 11ax?", because it reports the running PHY mode rather
+      // than the AP's capability list.
+      const char *phymode = "?";
+      wifi_phy_mode_t mode;
+      if (esp_wifi_sta_get_negotiated_phymode(&mode) == ESP_OK) {
+        switch (mode) {
+          case WIFI_PHY_MODE_11B:   phymode = "11b";       break;
+          case WIFI_PHY_MODE_11G:   phymode = "11g";       break;
+          case WIFI_PHY_MODE_11A:   phymode = "11a";       break;
+          case WIFI_PHY_MODE_HT20:  phymode = "11n·HT20";  break;
+          case WIFI_PHY_MODE_HT40:  phymode = "11n·HT40";  break;
+          case WIFI_PHY_MODE_VHT20: phymode = "11ac·VHT20"; break;
+          case WIFI_PHY_MODE_HE20:  phymode = "11ax·HE20"; break;
+          case WIFI_PHY_MODE_LR:    phymode = "LR";        break;
+          default:                  phymode = "unknown";   break;
+        }
+      }
+
       cJSON_AddStringToObject(info, "wifi_ssid", ssid_buf);
       cJSON_AddStringToObject(info, "wifi_bssid", bssid_buf);
       cJSON_AddNumberToObject(info, "wifi_rssi", ap.rssi);
       cJSON_AddNumberToObject(info, "wifi_channel", ap.primary);
-      cJSON_AddStringToObject(info, "wifi_phy", phy);
+      cJSON_AddStringToObject(info, "wifi_phy", phymode);
+      cJSON_AddStringToObject(info, "wifi_ap_caps", caps);
+      cJSON_AddStringToObject(info, "wifi_band",
+                              ap.primary > 14 ? "5GHz" : "2.4GHz");
+      // What the AP's beacon says about its own airtime: HT/VHT/HE bandwidth
+      // and the HE BSS colour.  A Wi-Fi 6 AP that runs HE advertises a colour;
+      // one that has 11ax switched off (or is 11n only) leaves it at zero.
+      const char *bw = "?";
+      switch (ap.bandwidth) {
+        case WIFI_BW20:     bw = "20MHz"; break;
+        case WIFI_BW40:     bw = "40MHz"; break;
+        case WIFI_BW80:     bw = "80MHz"; break;
+        case WIFI_BW160:    bw = "160MHz"; break;
+        default: break;
+      }
+      cJSON_AddStringToObject(info, "wifi_ap_bw", bw);
+      cJSON_AddNumberToObject(info, "wifi_ap_second", ap.second);
+      cJSON_AddNumberToObject(info, "wifi_he_bss_color", ap.he_ap.bss_color);
+      cJSON_AddNumberToObject(info, "wifi_he_disabled",
+                              ap.he_ap.bss_color_disabled);
+      cJSON_AddNumberToObject(info, "wifi_authmode", ap.authmode);
+      // What this chip can do, independent of the AP.
+      cJSON_AddBoolToObject(info, "wifi_he_capable", SOC_WIFI_HE_SUPPORT != 0);
+      // The configured protocol mask, per band.  The single-mask
+      // esp_wifi_get_protocol() is simply invalid on this part: the C5 runs in
+      // WIFI_BAND_MODE_AUTO, and that mode rejects the single-band accessors
+      // ("can not get wifi protocol under WiFi band mode AUTO"), which is why
+      // this field used to come back missing on every request.
+      wifi_protocols_t sta_proto = {0};
+      if (esp_wifi_get_protocols(WIFI_IF_STA, &sta_proto) == ESP_OK) {
+        cJSON_AddNumberToObject(info, "wifi_sta_protocol_2g", sta_proto.ghz_2g);
+        cJSON_AddNumberToObject(info, "wifi_sta_protocol_5g", sta_proto.ghz_5g);
+      }
+      wifi_bandwidths_t sta_bw = {0};
+      if (esp_wifi_get_bandwidths(WIFI_IF_STA, &sta_bw) == ESP_OK) {
+        cJSON_AddNumberToObject(info, "wifi_sta_bw_2g", sta_bw.ghz_2g);
+        cJSON_AddNumberToObject(info, "wifi_sta_bw_5g", sta_bw.ghz_5g);
+      }
+      cJSON_AddBoolToObject(info, "wifi_5g_capable", SOC_WIFI_SUPPORT_5G != 0);
     }
   }
   const esp_app_desc_t *app_desc = esp_app_get_description();
@@ -1588,6 +2185,94 @@ static esp_err_t status_handler(httpd_req_t *req) {
                          cJSON_CreateString("Second amplifier wiring"));
   }
 #endif
+  // Which codec the live session is decoding, and over which AirPlay path.
+  // Read from the active stream, so the log page header follows a sender that
+  // picks buffered AAC over realtime ALAC without anyone parsing the log.
+  audio_codec_info_t codec_info;
+  if (audio_receiver_get_codec_info(&codec_info)) {
+    cJSON_AddStringToObject(json, "codec", codec_info.codec);
+    cJSON_AddNumberToObject(json, "codec_rate", codec_info.sample_rate);
+    cJSON_AddNumberToObject(json, "codec_bits", codec_info.bits_per_sample);
+    cJSON_AddNumberToObject(json, "codec_channels", codec_info.channels);
+    cJSON_AddNumberToObject(json, "codec_frame", codec_info.frame_samples);
+    cJSON_AddStringToObject(json, "codec_path",
+                            codec_info.stream_type == AUDIO_STREAM_BUFFERED
+                                ? "buffered"
+                                : "realtime");
+  }
+  // Playout forensics.  These are the counters that tell a network dropout from
+  // a receiver-side stall without reading the serial log: concealed/steps
+  // rising means the cursor ran dry, queue_drops/gate_drops rising means packets
+  // never reached the timeline.
+  audio_diag_t diag;
+  if (audio_receiver_get_diag(&diag)) {
+    cJSON *d = cJSON_AddObjectToObject(json, "diag");
+    cJSON_AddNumberToObject(d, "buffered_blocks", diag.buffered_blocks);
+    cJSON_AddNumberToObject(d, "depth_limit", diag.depth_limit);
+    cJSON_AddNumberToObject(d, "capacity", diag.capacity);
+    cJSON_AddNumberToObject(d, "spf", diag.spf);
+    cJSON_AddNumberToObject(d, "pool_samples", diag.pool_samples);
+    cJSON_AddNumberToObject(d, "drift_ppm", diag.drift_ppm);
+    cJSON_AddNumberToObject(d, "drift_steps", diag.drift_steps);
+    cJSON_AddNumberToObject(d, "conceal_events", diag.conceal_events);
+    cJSON_AddNumberToObject(d, "concealed_samples", diag.concealed_samples);
+    cJSON_AddNumberToObject(d, "queue_drops", diag.queue_drops);
+    cJSON_AddNumberToObject(d, "gate_drops", diag.gate_drops);
+    cJSON_AddNumberToObject(d, "decode_fail", diag.decode_fail);
+    cJSON_AddNumberToObject(d, "blocks_rejected", diag.blocks_rejected);
+    cJSON_AddNumberToObject(d, "rx_packets", diag.rx_packets);
+  }
+
+  // Load, from the same one-second samples the serial log prints, so the card
+  // and the log can be lined up against each other after a dropout.
+  util_sample_t util;
+  if (util_stats_get(&util)) {
+    cJSON *u = cJSON_AddObjectToObject(json, "util");
+    cJSON_AddNumberToObject(u, "cpu", util.cpu_pm);
+    cJSON_AddNumberToObject(u, "cpu_peak", util.cpu_peak_pm);
+    cJSON_AddNumberToObject(u, "cpu_avg", util.cpu_avg_pm);
+    if (!isnan(util.temp_c)) {
+      cJSON_AddNumberToObject(u, "temp_c", util.temp_c);
+    }
+    cJSON_AddNumberToObject(u, "ram", util.ram_free);
+    cJSON_AddNumberToObject(u, "ram_largest", util.ram_largest);
+    cJSON_AddNumberToObject(u, "ram_min", util.ram_min);
+    cJSON_AddNumberToObject(u, "psram", util.psram_free);
+    cJSON_AddNumberToObject(u, "psram_min", util.psram_min);
+    cJSON_AddNumberToObject(u, "pipe", util.pipe_blocks);
+    cJSON_AddNumberToObject(u, "pipe_capacity", util.pipe_capacity);
+    cJSON_AddNumberToObject(u, "pipe_spf", util.pipe_spf);
+    /* How long the idle task went without a single pass in that second, and
+     * when that stretch began: work spread evenly keeps this small, one
+     * continuous block does not. */
+    cJSON_AddNumberToObject(u, "stall_ms", util.stall_ms);
+    cJSON_AddNumberToObject(u, "stall_at", util.stall_at_ms);
+    cJSON_AddNumberToObject(u, "stalls", util.stalls);
+    /* Three lines' worth of a minute, one entry per second, oldest first. One
+     * cJSON_CreateIntArray per series rather than sixty CreateNumber calls: the
+     * page polls this every second, and the allocation storm was visible on the
+     * CPU graph it was drawing. */
+    int tmp[UTIL_HISTORY];
+    const int n = util.hist_count;
+    for (int i = 0; i < n; i++) {
+      tmp[i] = util.hist[i];
+    }
+    cJSON_AddItemToObject(u, "hist", cJSON_CreateIntArray(tmp, n));
+    for (int i = 0; i < n; i++) {
+      tmp[i] = util.hist_pipe[i];
+    }
+    cJSON_AddItemToObject(u, "hist_pipe", cJSON_CreateIntArray(tmp, n));
+    for (int i = 0; i < n; i++) {
+      tmp[i] = util.hist_ram[i];
+    }
+    cJSON_AddItemToObject(u, "hist_ram", cJSON_CreateIntArray(tmp, n));
+    for (int i = 0; i < n; i++) {
+      tmp[i] = util.hist_temp[i];
+    }
+    cJSON_AddItemToObject(u, "hist_temp", cJSON_CreateIntArray(tmp, n));
+    cJSON_AddBoolToObject(u, "log", util_stats_log_enabled());
+  }
+
   cJSON_AddBoolToObject(json, "success", true);
 
   char *json_str = cJSON_PrintUnformatted(json);
@@ -3263,6 +3948,11 @@ esp_err_t web_server_start(uint16_t port) {
   // unchecked, so an undercount silently drops whatever registers last, which
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
   config.max_uri_handlers = 43; // 37 here + /ws/logs, plus 5 spare
+  // Later additions that register outside the base table: /api/airplay/model
+  // (get+post), /api/debug/wedge, /api/log/history.  Without this headroom the
+  // pool runs out and log_stream's handlers are silently dropped (404).
+  config.max_uri_handlers += 4;
+  config.max_uri_handlers += 2; // /settings page + /api/util/log
 #ifdef CONFIG_SENDSPIN_ENABLE
   config.max_uri_handlers += 5; // /sendspin + mode get/post + unpair + reset
   // The Sendspin server holds its WebSocket open for as long as the speaker
@@ -3348,10 +4038,28 @@ esp_err_t web_server_start(uint16_t port) {
                                  .handler = wifi_config_handler};
   register_uri(&wifi_config_uri);
 
+  httpd_uri_t airplay_model_get_uri = {.uri = "/api/airplay/model",
+                                      .method = HTTP_GET,
+                                      .handler = airplay_model_handler};
+  register_uri(&airplay_model_get_uri);
+  httpd_uri_t airplay_model_post_uri = {.uri = "/api/airplay/model",
+                                       .method = HTTP_POST,
+                                       .handler = airplay_model_handler};
+  register_uri(&airplay_model_post_uri);
   httpd_uri_t device_name_uri = {.uri = "/api/device/name",
                                  .method = HTTP_POST,
                                  .handler = device_name_handler};
   register_uri(&device_name_uri);
+
+  httpd_uri_t led_vu_get_uri = {.uri = "/api/led/vu",
+                                .method = HTTP_GET,
+                                .handler = led_vu_get_handler};
+  register_uri(&led_vu_get_uri);
+
+  httpd_uri_t led_vu_post_uri = {.uri = "/api/led/vu",
+                                 .method = HTTP_POST,
+                                 .handler = led_vu_post_handler};
+  register_uri(&led_vu_post_uri);
 
   httpd_uri_t led_brightness_get_uri = {.uri = "/api/led/brightness",
                                         .method = HTTP_GET,
@@ -3364,10 +4072,35 @@ esp_err_t web_server_start(uint16_t port) {
                                              led_brightness_post_handler};
   register_uri(&led_brightness_post_uri);
 
+  httpd_uri_t led_colors_get_uri = {.uri = "/api/led/colors",
+                                    .method = HTTP_GET,
+                                    .handler = led_colors_get_handler};
+  register_uri(&led_colors_get_uri);
+
+  httpd_uri_t led_colors_post_uri = {.uri = "/api/led/colors",
+                                     .method = HTTP_POST,
+                                     .handler = led_colors_post_handler};
+  register_uri(&led_colors_post_uri);
+
+  httpd_uri_t util_log_post_uri = {.uri = "/api/util/log",
+                                   .method = HTTP_POST,
+                                   .handler = util_log_post_handler};
+  register_uri(&util_log_post_uri);
+
   httpd_uri_t channel_mode_get_uri = {.uri = "/api/audio/channel",
                                       .method = HTTP_GET,
                                       .handler = channel_mode_get_handler};
   register_uri(&channel_mode_get_uri);
+
+  httpd_uri_t latency_get_uri = {.uri = "/api/audio/latency",
+                                 .method = HTTP_GET,
+                                 .handler = latency_get_handler};
+  register_uri(&latency_get_uri);
+
+  httpd_uri_t latency_post_uri = {.uri = "/api/audio/latency",
+                                  .method = HTTP_POST,
+                                  .handler = latency_post_handler};
+  register_uri(&latency_post_uri);
 
   httpd_uri_t channel_mode_post_uri = {.uri = "/api/audio/channel",
                                        .method = HTTP_POST,
@@ -3457,6 +4190,7 @@ esp_err_t web_server_start(uint16_t port) {
                                       .handler = airplay_mode_get_handler};
   register_uri(&airplay_mode_get_uri);
 
+  
   httpd_uri_t airplay_mode_post_uri = {.uri = "/api/airplay/mode",
                                        .method = HTTP_POST,
                                        .handler = airplay_mode_post_handler};

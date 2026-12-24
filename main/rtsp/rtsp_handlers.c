@@ -41,6 +41,15 @@
 
 static const char *TAG = "rtsp_handlers";
 
+// Announced (ANNOUNCE/SDP) audio format, kept until the stream SETUP runs.
+// SETUP used to rebuild a hardcoded ALAC/44.1k/352 format, which threw away
+// everything the SDP said: a sender that announces uncompressed L16 got its
+// PCM pushed through the ALAC decoder, and an ALAC sender whose fmtp frame
+// length is not 352 got a timeline quantised to 352 while its packets carried
+// thousands of samples.  One session per receiver, so file scope is enough.
+static audio_format_t s_sdp_format;
+static bool s_sdp_format_valid;
+
 uint64_t airplay_features(void) {
   return settings_airplay_v1() ? UINT64_C(0x5C4A00) : UINT64_C(0x1C340405C4A00);
 }
@@ -1030,7 +1039,27 @@ static void parse_sdp(rtsp_conn_t *conn, const char *sdp, size_t len) {
   conn->channels = format.channels;
   conn->bits_per_sample = format.bits_per_sample;
 
+  // ALAC carries its packet length in the fmtp's first field; the default 352
+  // is only right for the 44.1 kHz Apple senders.  The timeline, the decoder
+  // and the RTP step all quantise on frame_size, so it has to follow the SDP.
+  if (format.max_samples_per_frame > 0 &&
+      (strcasecmp(format.codec, "AppleLossless") == 0 ||
+       strcasecmp(format.codec, "ALAC") == 0)) {
+    format.frame_size = (int)format.max_samples_per_frame;
+  }
+
+  s_sdp_format = format;
+  s_sdp_format_valid = true;
+
   audio_receiver_set_format(&format);
+
+  ESP_LOGI(TAG,
+           "SDP: codec=%s sr=%d ch=%d bits=%d frame=%u enc=%s (rsaaeskey=%d "
+           "aesiv=%d)",
+           format.codec, format.sample_rate, format.channels,
+           format.bits_per_sample, (unsigned)format.max_samples_per_frame,
+           encrypt.type == AUDIO_ENCRYPT_AES_CBC ? "AES-CBC" : "none",
+           rsaaeskey ? 1 : 0, aesiv_str ? 1 : 0);
 
   if (encrypt.type != AUDIO_ENCRYPT_NONE) {
     audio_receiver_set_encryption(&encrypt);
@@ -1044,7 +1073,23 @@ static void handle_announce(int socket, rtsp_conn_t *conn,
   (void)raw_len;
 
   if (req->body && req->body_len > 0) {
+    // Temporary: one-line SDP dump so a legacy client's ANNOUNCE can be
+    // diagnosed from the log history alone (encryption, codec, ports).
+    char dump[512];
+    size_t di = 0;
+    for (size_t i = 0; i < req->body_len && di < sizeof(dump) - 1; i++) {
+      const char ch = (char)req->body[i];
+      if (ch == '\r') {
+        continue;
+      }
+      dump[di++] = (ch == '\n') ? '|' : ch;
+    }
+    dump[di] = '\0';
+    ESP_LOGI(TAG, "ANNOUNCE %u B: %s", (unsigned)req->body_len, dump);
     parse_sdp(conn, (const char *)req->body, req->body_len);
+  } else {
+    ESP_LOGW(TAG, "ANNOUNCE without SDP body (len=%u)",
+             (unsigned)req->body_len);
   }
 
   rtsp_send_ok(socket, conn, req->cseq);
@@ -1252,10 +1297,25 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
       rtsp_send_response(socket, conn, 200, "OK", req->cseq, transport_response,
                          NULL, 0);
 
-      // Configure audio format — RAOP default is ALAC 44100/352
-      audio_format_t format = {0};
-      rtsp_codec_configure(2, &format, 44100, 352); // ct=2 is ALAC
-      audio_receiver_set_format(&format);
+      // Configure audio format — keep what ANNOUNCE declared.  Classic RAOP is
+      // ALAC 44100/352, but the SDP is the sender's own word on codec, rate,
+      // depth and packet length: pyatv-based bridges announce L16 and stream
+      // raw PCM (forcing ALAC there fed PCM into the ALAC decoder, which
+      // rejected every packet with -50 and stayed silent), and high-res ALAC
+      // files arrive with 4096-sample packets instead of 352.  Only fall back
+      // to the classic default when no SDP was seen.
+      if (s_sdp_format_valid) {
+        audio_receiver_set_format(&s_sdp_format);
+        ESP_LOGI(TAG,
+                 "SETUP: keeping SDP format %s sr=%d ch=%d bits=%d frame=%d",
+                 s_sdp_format.codec, s_sdp_format.sample_rate,
+                 s_sdp_format.channels, s_sdp_format.bits_per_sample,
+                 s_sdp_format.frame_size);
+      } else {
+        audio_format_t format = {0};
+        rtsp_codec_configure(2, &format, 44100, 352); // ct=2 is ALAC
+        audio_receiver_set_format(&format);
+      }
       audio_receiver_set_stream_type((audio_stream_type_t)stream_type);
 
       // Stop PTP (AirPlay 2 timing) to free socket slots for audio.
@@ -1360,10 +1420,15 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
 
   if (is_bplist) {
     uint8_t plist_body[256];
+    // Runtime override from the web UI wins; 0 falls back to the build default.
+    // Only the advertisement changes, so this takes effect on the next SETUP.
+    const int32_t ui_kb = audio_receiver_get_ap2_buffer_kb();
+    const uint32_t buffered_bytes =
+        ui_kb > 0 ? (uint32_t)ui_kb * 1024U : (uint32_t)AP2_AUDIO_BUFFER_SIZE;
     size_t plist_len = bplist_build_stream_setup(
         plist_body, sizeof(plist_body), stream_type, response_data_port,
         conn->control_port,
-        stream_type == 103 ? AP2_AUDIO_BUFFER_SIZE
+        stream_type == 103 ? buffered_bytes
                            : AP2_REALTIME_AUDIO_BUFFER_SIZE);
     if (plist_len == 0) {
       audio_receiver_stop();
