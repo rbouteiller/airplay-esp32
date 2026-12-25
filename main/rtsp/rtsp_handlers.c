@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -34,6 +35,7 @@
 #include "plist.h"
 #include "rtsp_events.h"
 #include "rtsp_fairplay.h"
+#include "rtsp_relay.h"
 #include "rtsp_rsa.h"
 #include "settings.h"
 #include "socket_utils.h"
@@ -43,6 +45,9 @@
 #include "dacp_client.h"
 
 static const char *TAG = "rtsp_handlers";
+// MediaRemote relay and remote-control connections, under their own tag so
+// they can be filtered (or raised to debug: esp_log_level_set("mrp_relay")).
+static const char *RELAY_TAG = "mrp_relay";
 
 uint64_t airplay_features(void) {
   return settings_airplay_v1() ? UINT64_C(0x5C4A00) : UINT64_C(0x1C340405C4A00);
@@ -50,11 +55,57 @@ uint64_t airplay_features(void) {
 
 #define STATUS_FLAG_AUDIO_LINK        (1U << 2)
 #define STATUS_FLAG_HK_ACCESS_CONTROL (1U << 10)
+#define STATUS_FLAG_SUPPORTS_RELAY    (1U << 11)
+
+// Set by the session owner's initial SETUP, cleared when the session ends or
+// is taken over. Read by mDNS from other tasks, hence the lock.
+static rtsp_session_advert_t s_advert;
+static portMUX_TYPE s_advert_lock = portMUX_INITIALIZER_UNLOCKED;
+static void (*s_advert_change_cb)(void);
+
+void rtsp_session_advert_get(rtsp_session_advert_t *out) {
+  taskENTER_CRITICAL(&s_advert_lock);
+  *out = s_advert;
+  taskEXIT_CRITICAL(&s_advert_lock);
+}
+
+void rtsp_session_advert_set_change_cb(void (*cb)(void)) {
+  s_advert_change_cb = cb;
+}
+
+static void session_advert_set(const rtsp_session_advert_t *advert) {
+  taskENTER_CRITICAL(&s_advert_lock);
+  bool changed = memcmp(&s_advert, advert, sizeof(s_advert)) != 0;
+  s_advert = *advert;
+  taskEXIT_CRITICAL(&s_advert_lock);
+  if (changed) {
+    ESP_LOGI(RELAY_TAG, "Advertising relay=%d group=%s leader=%d",
+             advert->relay, advert->group_uuid[0] ? advert->group_uuid : "-",
+             advert->group_has_leader);
+    if (s_advert_change_cb) {
+      s_advert_change_cb();
+    }
+  }
+}
+
+void rtsp_session_advert_clear(void) {
+  rtsp_session_advert_t none = {0};
+  session_advert_set(&none);
+}
 
 uint32_t airplay_status_flags(void) {
   uint32_t flags = STATUS_FLAG_AUDIO_LINK;
-  if (!settings_airplay_v1() && hap_homekit_access_control()) {
+  if (settings_airplay_v1()) {
+    return flags;
+  }
+  if (hap_homekit_access_control()) {
     flags |= STATUS_FLAG_HK_ACCESS_CONTROL;
+  }
+  taskENTER_CRITICAL(&s_advert_lock);
+  bool relay = s_advert.relay;
+  taskEXIT_CRITICAL(&s_advert_lock);
+  if (relay) {
+    flags |= STATUS_FLAG_SUPPORTS_RELAY;
   }
   return flags;
 }
@@ -147,6 +198,142 @@ static int rtsp_create_event_socket(uint16_t *port) {
     *port = bound_port;
   }
   return sock;
+}
+
+// What a controller sends on its own sockets is read and thrown away, but
+// logged: the first bytes of each connection, and the total when it closes.
+#define RC_DRAIN_CHUNK 256
+#define RC_LOG_BYTES   24
+
+static void rc_log_first_bytes(const char *what, int idx, const uint8_t *buf,
+                               size_t len) {
+  char hex[RC_LOG_BYTES * 2 + 1];
+  size_t n = len < RC_LOG_BYTES ? len : RC_LOG_BYTES;
+  for (size_t i = 0; i < n; i++) {
+    snprintf(hex + i * 2, 3, "%02x", buf[i]);
+  }
+  hex[n * 2] = '\0';
+  ESP_LOGD(RELAY_TAG, "Remote control: %s %d first bytes (%u): %s%s", what, idx,
+           (unsigned)len, hex, len > n ? "..." : "");
+}
+
+// Reads everything queued on sock. Returns false once the peer has closed or
+// the socket failed, so the caller closes it.
+static bool rc_drain(int sock, uint32_t *total, const char *what, int idx) {
+  uint8_t buf[RC_DRAIN_CHUNK];
+  for (;;) {
+    ssize_t n = recv(sock, buf, sizeof(buf), MSG_DONTWAIT);
+    if (n > 0) {
+      if (*total == 0) {
+        rc_log_first_bytes(what, idx, buf, (size_t)n);
+      }
+      *total += (uint32_t)n;
+      continue;
+    }
+    if (n == 0) {
+      return false;
+    }
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+  }
+}
+
+static int rc_accept(int listener, const char *what) {
+  struct sockaddr_in addr;
+  socklen_t addr_len = sizeof(addr);
+  int client = accept(listener, (struct sockaddr *)&addr, &addr_len);
+  if (client < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+    ESP_LOGW(RELAY_TAG, "Remote control: %s accept failed: %d", what, errno);
+  }
+  return client;
+}
+
+static void rc_service(rtsp_conn_t *conn) {
+  if (conn->event_socket >= 0 && conn->rc_event_client < 0) {
+    int client = rc_accept(conn->event_socket, "event");
+    if (client >= 0) {
+      // Relayed messages are written to it from the source's task: never
+      // let a controller that stopped reading hold that task for long.
+      struct timeval send_timeout = {.tv_sec = 2, .tv_usec = 0};
+      setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &send_timeout,
+                 sizeof(send_timeout));
+      rtsp_relay_set_event_client(conn, client);
+      conn->rc_event_bytes = 0;
+      // One controller per connection: the listener is done, and sockets are
+      // scarce with a session, its remote controls and the web UI all open.
+      close(conn->event_socket);
+      conn->event_socket = -1;
+      ESP_LOGD(RELAY_TAG, "Remote control: event client connected");
+    }
+  }
+  if (conn->rc_event_client >= 0 &&
+      !rc_drain(conn->rc_event_client, &conn->rc_event_bytes, "event", 0)) {
+    ESP_LOGD(RELAY_TAG, "Remote control: event connection closed, %u bytes",
+             (unsigned)conn->rc_event_bytes);
+    rtsp_relay_set_event_client(conn, -1);
+  }
+
+  while (conn->rc_data_socket >= 0) {
+    int client = rc_accept(conn->rc_data_socket, "data");
+    if (client < 0) {
+      break;
+    }
+    int slot = -1;
+    for (int i = 0; i < RTSP_RC_DATA_CLIENTS && slot < 0; i++) {
+      if (conn->rc_data_clients[i] < 0) {
+        slot = i;
+      }
+    }
+    if (slot < 0) {
+      ESP_LOGW(RELAY_TAG, "Remote control: no room for another data "
+                          "connection, closing it");
+      close(client);
+      continue;
+    }
+    conn->rc_data_clients[slot] = client;
+    conn->rc_data_bytes[slot] = 0;
+    ESP_LOGD(RELAY_TAG, "Remote control: data connection %d accepted", slot);
+  }
+  for (int i = 0; i < RTSP_RC_DATA_CLIENTS; i++) {
+    if (conn->rc_data_clients[i] >= 0 &&
+        !rc_drain(conn->rc_data_clients[i], &conn->rc_data_bytes[i], "data",
+                  i)) {
+      ESP_LOGD(RELAY_TAG, "Remote control: data connection %d closed, %u bytes",
+               i, (unsigned)conn->rc_data_bytes[i]);
+      close(conn->rc_data_clients[i]);
+      conn->rc_data_clients[i] = -1;
+    }
+  }
+}
+
+static void rc_fd_add(int fd, fd_set *set, int *max_fd) {
+  if (fd >= 0) {
+    FD_SET(fd, set);
+    if (fd > *max_fd) {
+      *max_fd = fd;
+    }
+  }
+}
+
+bool rtsp_remote_control_wait(int rtsp_socket, rtsp_conn_t *conn,
+                              int timeout_ms) {
+  fd_set readable;
+  FD_ZERO(&readable);
+  int max_fd = -1;
+  rc_fd_add(rtsp_socket, &readable, &max_fd);
+  rc_fd_add(conn->event_socket, &readable, &max_fd);
+  rc_fd_add(conn->rc_event_client, &readable, &max_fd);
+  rc_fd_add(conn->rc_data_socket, &readable, &max_fd);
+  for (int i = 0; i < RTSP_RC_DATA_CLIENTS; i++) {
+    rc_fd_add(conn->rc_data_clients[i], &readable, &max_fd);
+  }
+  struct timeval tv = {.tv_sec = timeout_ms / 1000,
+                       .tv_usec = (timeout_ms % 1000) * 1000};
+  int ready = select(max_fd + 1, &readable, NULL, NULL, &tv);
+  if (ready < 0) {
+    return true; // let the blocking read report what is wrong
+  }
+  rc_service(conn);
+  return ready > 0 && FD_ISSET(rtsp_socket, &readable);
 }
 
 static void ensure_stream_ports(rtsp_conn_t *conn, bool buffered) {
@@ -475,7 +662,7 @@ static const rtsp_method_handler_t method_handlers[] = {
 // Returns pointer to a static buffer with the trimmed value, or NULL.
 static const char *parse_raw_header(const uint8_t *raw, size_t raw_len,
                                     const char *name) {
-  static char value_buf[64];
+  static __thread char value_buf[64]; // one per RTSP task
   if (!raw || !name) {
     return NULL;
   }
@@ -526,6 +713,23 @@ static bool request_uses_rtsp(const rtsp_request_t *req) {
   return req && strncasecmp(req->protocol, "RTSP/", 5) == 0;
 }
 
+// Requests that start, stop or steer audio. On a remote-control connection
+// they are answered and nothing is done: the audio, its volume and its clock
+// belong to the device that plays (the Home app's add flow sends RECORD and
+// TEARDOWN on its remote-control session).
+static bool remote_control_ignores(const char *method) {
+  static const char *const k_methods[] = {
+      "ANNOUNCE",      "RECORD",   "SET_PARAMETER",     "PAUSE",    "FLUSH",
+      "FLUSHBUFFERED", "TEARDOWN", "SETRATEANCHORTIME", "SETPEERS", "SETPEERSX",
+  };
+  for (size_t i = 0; i < sizeof(k_methods) / sizeof(k_methods[0]); i++) {
+    if (strcasecmp(method, k_methods[i]) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 int rtsp_dispatch(int socket, rtsp_conn_t *conn, const uint8_t *raw_request,
                   size_t raw_len) {
   rtsp_request_t req;
@@ -557,6 +761,13 @@ int rtsp_dispatch(int socket, rtsp_conn_t *conn, const uint8_t *raw_request,
   // Update DACP client session when both identifiers are available
   if (conn->dacp_id[0] != '\0' && conn->active_remote[0] != '\0') {
     dacp_set_session(conn->dacp_id, conn->active_remote, conn->client_ip);
+  }
+
+  if (conn->remote_control_only && remote_control_ignores(req.method)) {
+    ESP_LOGD(RELAY_TAG, "Remote control: %s answered, nothing done",
+             req.method);
+    rtsp_send_ok(socket, conn, req.cseq);
+    return 0;
   }
 
   // Find handler in dispatch table
@@ -864,9 +1075,6 @@ static void handle_configure(int socket, rtsp_conn_t *conn,
 static void handle_post(int socket, rtsp_conn_t *conn,
                         const rtsp_request_t *req, const uint8_t *raw,
                         size_t raw_len) {
-  (void)raw;
-  (void)raw_len;
-
   const uint8_t *body = req->body;
   size_t body_len = req->body_len;
 
@@ -1040,7 +1248,29 @@ static void handle_post(int socket, rtsp_conn_t *conn,
         ESP_LOGI(TAG, "/command type=%lld", (long long)cmd_type);
       }
     }
-    rtsp_send_ok(socket, conn, req->cseq);
+    // A relayed MediaRemote message is tagged with its data stream.
+    const char *stream_header =
+        parse_raw_header(raw, raw_len, "X-Apple-StreamID:");
+    uint32_t stream_id =
+        stream_header ? (uint32_t)strtoul(stream_header, NULL, 10) : 0;
+    if (conn->remote_control_only) {
+      // A controller's messages, for the source. Answered first: passing
+      // them on waits for the source's answer.
+      rtsp_send_ok(socket, conn, req->cseq);
+      rtsp_relay_from_controller(conn, stream_id ? stream_id : 1, body,
+                                 body_len);
+    } else if (stream_id != 0) {
+      // The source's reply or update for a controller, answered with an
+      // empty plist as an AirPort Express does.
+      rtsp_relay_from_source(stream_id, body, body_len);
+      uint8_t empty[64];
+      size_t empty_len = bplist_build_empty_dict(empty, sizeof(empty));
+      rtsp_send_response(socket, conn, 200, "OK", req->cseq,
+                         "Content-Type: application/x-apple-binary-plist\r\n",
+                         (const char *)empty, empty_len);
+    } else {
+      rtsp_send_ok(socket, conn, req->cseq);
+    }
 
   } else if (strstr(req->path, "/feedback")) {
     if (body && body_len >= 8 && memcmp(body, "bplist00", 8) == 0) {
@@ -1252,6 +1482,173 @@ static void handle_announce(int socket, rtsp_conn_t *conn,
   rtsp_send_ok(socket, conn, req->cseq);
 }
 
+// Bench logging for the MediaRemote relay experiment: what a sender says about
+// relay and remote control in its SETUP. Nothing here changes how the SETUP is
+// handled.
+static const char *relay_flag(bool found, bool value) {
+  if (!found) {
+    return "absent";
+  }
+  return value ? "true" : "false";
+}
+
+typedef struct {
+  char text[384];
+  size_t len;
+} relay_strings_t;
+
+static void relay_collect_string(const char *str, void *ctx) {
+  relay_strings_t *out = ctx;
+  if (out->len + 1 >= sizeof(out->text)) {
+    return;
+  }
+  int n = snprintf(out->text + out->len, sizeof(out->text) - out->len, "%s%s",
+                   out->len ? " " : "", str);
+  if (n > 0) {
+    out->len += (size_t)n;
+    if (out->len >= sizeof(out->text)) {
+      out->len = sizeof(out->text) - 1;
+    }
+  }
+}
+
+static void log_relay_setup(const uint8_t *body, size_t body_len,
+                            bool has_streams, size_t stream_count) {
+  if (!has_streams) {
+    // Initial SETUP: the session-level keys. A second iPhone asking to remote
+    // control sends isRemoteControlOnly; a source able to relay sends
+    // senderSupportsRelay.
+    bool rc_only = false;
+    bool relay = false;
+    bool has_rc_only = bplist_find_nested_bool(body, body_len, NULL,
+                                               "isRemoteControlOnly", &rc_only);
+    bool has_relay = bplist_find_nested_bool(body, body_len, NULL,
+                                             "senderSupportsRelay", &relay);
+    char name[64] = "?";
+    char model[32] = "?";
+    char device_id[32] = "?";
+    char timing[16] = "?";
+    bplist_find_string(body, body_len, "name", name, sizeof(name));
+    bplist_find_string(body, body_len, "model", model, sizeof(model));
+    bplist_find_string(body, body_len, "deviceID", device_id,
+                       sizeof(device_id));
+    bplist_find_string(body, body_len, "timingProtocol", timing,
+                       sizeof(timing));
+    ESP_LOGD(RELAY_TAG,
+             "SETUP from \"%s\" model=%s deviceID=%s timing=%s: "
+             "isRemoteControlOnly=%s senderSupportsRelay=%s",
+             name, model, device_id, timing, relay_flag(has_rc_only, rc_only),
+             relay_flag(has_relay, relay));
+    return;
+  }
+
+  // Stream SETUP: audio is type 96 or 103; the MediaRemote data stream is
+  // type 130 (controlType 2 for remote control, 1 for a play queue).
+  bool other_stream = false;
+  for (size_t i = 0; i < stream_count; i++) {
+    bplist_kv_info_t kv[16];
+    size_t kv_count = 0;
+    int64_t type = -1;
+    int64_t control_type = -1;
+    if (!bplist_get_stream_kv_info(body, body_len, i, kv, 16, &kv_count)) {
+      continue;
+    }
+    for (size_t k = 0; k < kv_count; k++) {
+      if (kv[k].value_type != BPLIST_VALUE_INT) {
+        continue;
+      }
+      if (strcmp(kv[k].key, "type") == 0) {
+        type = kv[k].int_value;
+      } else if (strcmp(kv[k].key, "controlType") == 0) {
+        control_type = kv[k].int_value;
+      }
+    }
+    ESP_LOGD(RELAY_TAG, "SETUP stream %zu: type=%lld controlType=%lld", i,
+             (long long)type, (long long)control_type);
+    if (type != 96 && type != 103) {
+      other_stream = true;
+    }
+  }
+  if (other_stream) {
+    // Every string in the request, keys included: carries clientTypeUUID,
+    // channelID and clientUUID for a type 130 stream.
+    relay_strings_t strings = {0};
+    bplist_for_each_string(body, body_len, relay_collect_string, &strings);
+    ESP_LOGD(RELAY_TAG, "SETUP non-audio stream strings: %s", strings.text);
+  }
+}
+
+// SETUP on a remote-control connection (rtsp_conn.h): an event port of its
+// own for the initial SETUP, and for a type 130 MediaRemote data stream a
+// streamID and a data port, as Shairport Sync answers them. Never audio, NTP,
+// PTP or the session's event channel, which belong to the device that plays.
+static void handle_remote_control_setup(int socket, rtsp_conn_t *conn,
+                                        const rtsp_request_t *req,
+                                        bool has_streams, size_t stream_count) {
+  conn->protocol_version = 2;
+  uint8_t plist[128];
+  size_t plist_len = 0;
+
+  if (!has_streams) {
+    if (conn->rc_event_client >= 0) {
+      // A repeated initial SETUP: its controller connects afresh.
+      close(conn->rc_event_client);
+      conn->rc_event_client = -1;
+    }
+    if (conn->event_socket < 0) {
+      conn->event_socket =
+          socket_utils_bind_tcp_listener(0, 1, true, &conn->event_port);
+      if (conn->event_socket < 0) {
+        conn->event_port = 0;
+        rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
+                           NULL, 0);
+        return;
+      }
+    }
+    ESP_LOGD(RELAY_TAG, "Remote control: event port %u", conn->event_port);
+    plist_len =
+        bplist_build_initial_setup(plist, sizeof(plist), conn->event_port);
+  } else {
+    int64_t type = -1;
+    size_t ekey_len = 0, eiv_len = 0, shk_len = 0;
+    if (stream_count == 0 ||
+        !bplist_get_stream_info(req->body, req->body_len, 0, &type, &ekey_len,
+                                &eiv_len, &shk_len) ||
+        type != 130) {
+      // Audio belongs to the connection that owns the session.
+      ESP_LOGW(RELAY_TAG, "Remote control: stream SETUP of type %lld refused",
+               (long long)type);
+      rtsp_send_response(socket, conn, 453, "Not Enough Bandwidth", req->cseq,
+                         NULL, NULL, 0);
+      return;
+    }
+    if (conn->rc_data_socket < 0) {
+      conn->rc_data_socket =
+          socket_utils_bind_tcp_listener(0, 1, true, &conn->rc_data_port);
+      if (conn->rc_data_socket < 0) {
+        conn->rc_data_port = 0;
+        rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
+                           NULL, 0);
+        return;
+      }
+    }
+    conn->rc_stream_cnt++;
+    ESP_LOGD(RELAY_TAG, "Remote control: MediaRemote stream %u, data port %u",
+             (unsigned)conn->rc_stream_cnt, conn->rc_data_port);
+    plist_len = bplist_build_remote_control_stream_setup(
+        plist, sizeof(plist), conn->rc_stream_cnt, conn->rc_data_port);
+  }
+
+  if (plist_len == 0) {
+    rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
+                       NULL, 0);
+    return;
+  }
+  rtsp_send_response(socket, conn, 200, "OK", req->cseq,
+                     "Content-Type: application/x-apple-binary-plist\r\n",
+                     (const char *)plist, plist_len);
+}
+
 static void handle_setup(int socket, rtsp_conn_t *conn,
                          const rtsp_request_t *req, const uint8_t *raw,
                          size_t raw_len) {
@@ -1274,6 +1671,14 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
 
   ESP_LOGI(TAG, "SETUP: has_streams=%d, stream_count=%zu", request_has_streams,
            stream_count);
+  if (is_bplist && body && body_len >= 8 && memcmp(body, "bplist00", 8) == 0) {
+    log_relay_setup(body, body_len, request_has_streams, stream_count);
+  }
+  if (conn->remote_control_only) {
+    handle_remote_control_setup(socket, conn, req, request_has_streams,
+                                stream_count);
+    return;
+  }
 
   // AirPlay v1 stream SETUP is identified by a Transport header and no bplist
   // streams array. Classify it before opening AirPlay 2-only resources.
@@ -1501,6 +1906,20 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
       bplist_find_string(body, body_len, "groupUUID", group_uuid,
                          sizeof(group_uuid));
       rtsp_events_setup(conn->hap_session, group_uuid);
+
+      // Advertise what shairport-sync advertises for its MediaRemote relay:
+      // status flag bit 11 only if this sender offered to relay, and the
+      // sender's group as ours while it plays.
+      rtsp_session_advert_t advert = {0};
+      bplist_find_nested_bool(body, body_len, NULL, "senderSupportsRelay",
+                              &advert.relay);
+      bplist_find_nested_bool(body, body_len, NULL, "groupContainsGroupLeader",
+                              &advert.group_has_leader);
+      size_t group_len = strlen(group_uuid);
+      if (group_len < sizeof(advert.group_uuid)) {
+        memcpy(advert.group_uuid, group_uuid, group_len + 1);
+      }
+      session_advert_set(&advert);
     }
 
     if (is_bplist) {

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -42,8 +43,29 @@ uint64_t airplay_features(void);
  *   Bit 2:  audio cable attached (always)
  *   Bit 10: DeviceWasSetupForHKAccessControl, once the Home app has turned
  *           HomeKit access control on through POST /configure
+ *   Bit 11: DeviceSupportsRelay, while the session belongs to a sender whose
+ *           initial SETUP said senderSupportsRelay: other devices may then
+ *           reach it for MediaRemote through this speaker
  */
 uint32_t airplay_status_flags(void);
+
+/**
+ * What the session owner's initial SETUP said about its group and the
+ * MediaRemote relay, for the mDNS records. All clear while nothing plays.
+ */
+typedef struct {
+  bool relay;            // senderSupportsRelay: status flag bit 11
+  bool group_has_leader; // groupContainsGroupLeader: gcgl
+  char group_uuid[40];   // groupUUID, empty for none
+} rtsp_session_advert_t;
+
+void rtsp_session_advert_get(rtsp_session_advert_t *out);
+
+/** Called when the session ends or another connection takes it over. */
+void rtsp_session_advert_clear(void);
+
+/** Called (from the RTSP task) whenever the advert changes. */
+void rtsp_session_advert_set_change_cb(void (*cb)(void));
 
 // Audio buffer size for buffered streams (type 103).  The sender queues this
 // much audio ahead, and on a seek/skip every queued byte is stale but still has
@@ -111,6 +133,13 @@ int rtsp_dispatch(int socket, rtsp_conn_t *conn, const uint8_t *raw_request,
  * @param len Buffer size
  */
 void rtsp_get_device_id(char *device_id, size_t len);
+
+// A remote-control connection's own sockets: accept the controller's event
+// and data connections and drain them, logging what arrives. Waits up to
+// timeout_ms for any of them or for the RTSP socket, and returns true once
+// the RTSP socket has data (or select fails), so the caller reads it.
+bool rtsp_remote_control_wait(int rtsp_socket, rtsp_conn_t *conn,
+                              int timeout_ms);
 
 // Event port task management
 esp_err_t rtsp_start_event_port_task(int listen_socket);
