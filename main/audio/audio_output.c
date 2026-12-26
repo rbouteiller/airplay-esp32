@@ -815,6 +815,10 @@ void audio_output_set_source_rate(int rate) {
   }
 }
 
+uint32_t audio_output_get_sample_rate(void) {
+  return s_output_rate;
+}
+
 uint32_t audio_output_get_hardware_latency_us(void) {
   if (s_spdif) {
     return spdif_output_get_hardware_latency_us();

@@ -1,0 +1,1236 @@
+<!DOCTYPE html><html><head>
+<meta charset='UTF-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Room Calibration - AirPlay Receiver</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,system-ui,sans-serif;background:linear-gradient(135deg,#1a1a2e 0%,#16213e 100%);min-height:100vh;padding:20px;color:#fff}
+.wrap{max-width:920px;margin:0 auto}
+.header{text-align:center;padding:12px 0 18px}
+.header h1{font-size:24px;font-weight:600;margin-bottom:4px}
+.header p{color:#888;font-size:13px}
+.card{background:rgba(255,255,255,0.05);border-radius:16px;padding:20px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.1)}
+.card h2{font-size:15px;font-weight:600;margin-bottom:12px;color:#e94560}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.fld{flex:1 1 160px}
+.fld.sm{flex:0 1 130px}
+.fld label{display:block;font-size:10px;color:#888;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+input[type=number],select{background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.12);border-radius:8px;color:#fff;padding:8px 10px;font-size:13px;width:100%}
+select option{background:#16213e}
+.btn{display:inline-block;padding:10px 18px;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;transition:all 0.2s}
+.btn-lg{padding:12px 22px;font-size:14px}
+.btn-primary{background:#e94560;color:#fff}
+.btn-primary:hover{background:#d63850}
+.btn-ok{background:#2ea043;color:#fff}
+.btn-ok:hover{background:#238636}
+.btn-secondary{background:rgba(255,255,255,0.1);color:#fff;font-weight:500}
+.btn-secondary:hover{background:rgba(255,255,255,0.2)}
+.btn-sm{padding:5px 11px;font-size:12px;margin-left:8px}
+.btn:disabled{opacity:0.4;cursor:not-allowed}
+.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.hint{color:#888;font-size:12px;margin-top:8px;line-height:1.5}
+.msg{padding:10px 13px;border-radius:8px;margin-top:10px;font-size:13px;line-height:1.45}
+.msg.ok{background:rgba(27,67,50,0.55);border:1px solid rgba(63,185,80,0.35)}
+.msg.err{background:rgba(92,26,26,0.55);border:1px solid rgba(248,81,73,0.35)}
+.msg.info{background:rgba(15,52,96,0.55);border:1px solid rgba(56,139,253,0.35)}
+.msg.warn{background:rgba(110,78,10,0.55);border:1px solid rgba(210,153,34,0.4)}
+.msg code{background:rgba(0,0,0,0.35);padding:1px 5px;border-radius:4px;font-size:12px;user-select:all}
+.steps{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.step{flex:1 1 150px;background:rgba(0,0,0,0.25);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:10px 12px;text-align:left;color:#aaa;cursor:pointer;display:flex;align-items:center;gap:9px;transition:all 0.2s}
+.step:hover{border-color:rgba(233,69,96,0.5)}
+.step.on{border-color:#e94560;background:rgba(233,69,96,0.18);color:#fff}
+.step.done{border-color:rgba(63,185,80,0.55);color:#ddd}
+.step .num{width:22px;height:22px;border-radius:50%;background:rgba(255,255,255,0.12);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex:none}
+.step.on .num{background:#e94560;color:#fff}
+.step.done .num{background:#2ea043;color:#fff}
+.step b{font-size:13px;font-weight:600}
+.mic-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.meter{flex:1 1 180px;height:10px;border-radius:5px;background:rgba(0,0,0,0.35);border:1px solid rgba(255,255,255,0.1);overflow:hidden}
+.meter-fill{height:100%;width:0%;background:linear-gradient(90deg,#3fb950 0%,#d29922 75%,#f85149 95%);transition:width 0.06s linear}
+.meter-txt{font-size:12px;color:#999;min-width:90px}
+.prog{height:6px;border-radius:3px;background:rgba(255,255,255,0.08);overflow:hidden;margin-top:12px;display:none}
+.prog.on{display:block}
+.prog-fill{height:100%;width:0%;background:#e94560;transition:width 0.1s linear}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#bbb;margin:14px 0 6px}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.plot{width:100%;height:280px;display:block;background:rgba(0,0,0,0.28);border:1px solid rgba(255,255,255,0.08);border-radius:10px;cursor:crosshair}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:12px}
+.summary div{background:rgba(0,0,0,0.25);padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.07)}
+.summary label{display:block;font-size:10px;color:#888;text-transform:uppercase;margin-bottom:3px}
+.summary b{font-size:14px;font-weight:600;color:#fff}
+details{margin-top:14px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px}
+summary{cursor:pointer;font-size:12px;color:#888;user-select:none}
+summary:hover{color:#ccc}
+.adv{margin-top:12px}
+</style></head><body>
+<script src='/shell.js'></script>
+<div class='wrap'>
+<div class='header'>
+<h1>Room Calibration</h1>
+<p>Guided speaker measurement, phase check &amp; automatic EQ</p>
+</div>
+
+<div id='ctx-warn'></div>
+<div id='gain-warn'></div>
+<div id='vol-warn'></div>
+
+<div class='card'>
+<h2>Setup</h2>
+<div class='row'>
+<div class='fld'><label for='topo'>Speaker type</label>
+<select id='topo' onchange='topoChanged()'>
+<option value='biamp'>2-Way Bi-Amp (A = Lows, B = Highs)</option>
+<option value='stereo'>Stereo Pair (Left + Right)</option>
+<option value='mono'>Mono / Single Speaker</option>
+<option value='sub21'>2.1 (A = Sub, B = Satellites)</option>
+</select></div>
+<div class='fld sm' id='xo-fld'><label for='topo-xo'>Crossover Hz</label>
+<input type='number' id='topo-xo' min='40' max='12000' step='10' value='2200' onchange='renderStep()'></div>
+<div class='fld'><label>Mic calibration (.txt, optional)</label>
+<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap'>
+<input type='file' id='cal-file' accept='.txt,.cal,.frd,.csv' onchange='loadCal(this)' hidden>
+<button class='btn btn-secondary' style='padding:8px 12px' onclick="$('cal-file').click()">Choose file</button>
+<span id='cal-info' style='font-size:12px;color:#999'>None loaded</span>
+<button class='btn btn-secondary btn-sm' id='cal-clr' onclick='clearCal()' style='display:none;margin-left:0'>&times;</button>
+</div></div>
+</div>
+<div class='mic-row' style='margin-top:14px'>
+<button class='btn btn-primary' id='mic-btn' onclick='enableMic()'>Enable Mic</button>
+<select id='mic-sel' style='display:none;max-width:260px' onchange='enableMic(this.value)'></select>
+<div class='meter'><div class='meter-fill' id='meter-fill'></div></div>
+<span class='meter-txt' id='meter-db'>Mic off</span>
+</div>
+</div>
+
+<div class='card'>
+<div class='steps' id='steps'></div>
+<h2 id='step-title' style='color:#fff;font-size:17px;margin-bottom:6px'></h2>
+<p class='hint' id='step-desc' style='margin-top:0;color:#bbb;font-size:13px'></p>
+<div id='xo-warn'></div>
+<div id='phase-warn'></div>
+
+<div class='actions' id='step-actions'></div>
+<div class='prog' id='prog'><div class='prog-fill' id='prog-fill'></div></div>
+<div id='step-msg'></div>
+<div class='summary' id='summary' style='display:none'></div>
+
+<div class='legend' id='legend'></div>
+<canvas id='fr-cv' class='plot' width='1600' height='560'></canvas>
+
+<details>
+<summary>Advanced settings &amp; exports</summary>
+<div class='adv'>
+<div class='row'>
+<div class='fld sm'><label for='sw-lvl'>Sweep dBFS</label>
+<input type='number' id='sw-lvl' min='-35' max='-6' step='1' value='-12'></div>
+<div class='fld sm'><label for='sw-dur'>Duration (s)</label>
+<select id='sw-dur'><option value='2'>2 s</option><option value='3' selected>3 s</option><option value='5'>5 s</option></select></div>
+<div class='fld sm'><label for='sw-avg'>Averages</label>
+<select id='sw-avg'><option value='1' selected>1x</option><option value='2'>2x</option><option value='3'>3x</option></select></div>
+<div class='fld sm'><label for='eq-up'>Max boost dB</label>
+<input type='number' id='eq-up' min='0' max='10' step='0.5' value='3.5' onchange='if(isApplyStep())prepareApply()'></div>
+<div class='fld sm'><label for='eq-dn'>Max cut dB</label>
+<input type='number' id='eq-dn' min='3' max='20' step='0.5' value='12' onchange='if(isApplyStep())prepareApply()'></div>
+<div class='fld sm'><label for='sm-oct'>Plot smooth</label>
+<select id='sm-oct' onchange='drawFR()'><option value='12'>1/12 oct</option><option value='6' selected>1/6 oct</option><option value='3'>1/3 oct</option></select></div>
+</div>
+<div class='actions'>
+<button class='btn btn-secondary' id='exp-btn' onclick='exportTxt()' disabled>Export REW .txt</button>
+<button class='btn btn-secondary' onclick='revertEq()'>Revert EQ to Flash</button>
+<a class='btn btn-secondary' href='/bq' style='text-decoration:none'>Open Equaliser &rarr;</a>
+</div>
+</div>
+</details>
+</div>
+</div>
+
+<script>
+'use strict';
+var P=Math.PI,LN2=Math.LN2,S2=Math.sqrt(2);
+function $(id){return document.getElementById(id);}
+function num(id){return parseFloat($(id).value);}
+function clamp(v,lo,hi){return v<lo?lo:(v>hi?hi:v);}
+function showMsg(el,html,cls){el.innerHTML=html?"<div class='msg "+cls+"'>"+html+'</div>':'';}
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';';});}
+
+var SLOTS=15,T_BYPASS=0,T_PEAK_Q=1,T_LOSHELF=3,T_HISHELF=4,T_LP=5,T_HP=6;
+var G_MIN=-20,G_MAX=20;
+
+/* ---- State ---- */
+var actx=null,micStream=null,micSrc=null,analyser=null,meterRaf=0;
+var recNode=null,recChunks=[],recording=false,aborted=false,busy=false;
+var cal=null,bqData=null,eqSupported=false,devStatus=null;
+var curStep=0,measMap={},prevVerify=null;
+var plan=null,finePlan=null;
+
+function getTopo(){return $('topo').value;}
+function getXo(){return clamp(num('topo-xo')||2200,40,12000);}
+
+function getSteps(){
+  var t=getTopo(),xo=getXo();
+  if(t==='biamp')return [
+    {id:'low',kind:'meas',ch:'left',label:'1. Lows (Woofer)',
+     title:'Step 1: Measure Lows (Output A — Woofer)',
+     desc:'Place your mic at the listening position. Plays a sweep on the woofer only (tweeter is muted automatically).',
+     f1:20,f2:Math.min(20000,Math.max(4000,Math.round(xo*3))),lo:45,hi:Math.round(xo*0.92)},
+    {id:'high',kind:'meas',ch:'right',label:'2. Highs (Tweeter)',
+     title:'Step 2: Measure Highs (Output B — Tweeter)',
+     desc:'Keep the mic in the exact same spot! Plays a tweeter-safe sweep on Output B only so we can match tweeter volume and tone to the woofer.',
+     f1:Math.max(300,Math.round(xo*0.5)),f2:20000,lo:Math.round(xo*1.08),hi:18000},
+    {id:'apply',kind:'apply',label:'3. Apply EQ & Levels',
+     title:'Step 3: Review & Apply Calibration',
+     desc:'Calculated individual driver volume trims and parametric EQ while keeping your crossover intact.'},
+    {id:'verify',kind:'meas',ch:'both',label:'4. Verify & Fine-Tune',
+     title:'Step 4: Measure Everything Together (A + B)',
+     desc:'Combined sweep to check phase/polarity alignment at the crossover and apply final fine-tuning EQ.',
+     f1:20,f2:20000,lo:45,hi:18000}
+  ];
+  if(t==='sub21')return [
+    {id:'low',kind:'meas',ch:'left',label:'1. Subwoofer',
+     title:'Step 1: Measure Subwoofer (Output A)',
+     desc:'Measures your subwoofer isolated.',
+     f1:20,f2:Math.max(250,Math.round(xo*3)),lo:25,hi:Math.round(xo*1.1)},
+    {id:'high',kind:'meas',ch:'right',label:'2. Satellites',
+     desc:'Keep the mic in the same spot. Measures satellites isolated.',
+     title:'Step 2: Measure Satellites (Output B)',
+     f1:Math.max(40,Math.round(xo*0.5)),f2:20000,lo:Math.round(xo*0.95),hi:18000},
+    {id:'apply',kind:'apply',label:'3. Apply EQ & Levels',
+     title:'Step 3: Review & Apply Calibration',
+     desc:'Calculated subwoofer/satellite level match and EQ.'},
+    {id:'verify',kind:'meas',ch:'both',label:'4. Verify & Fine-Tune',
+     title:'Step 4: Measure Everything Together',
+     desc:'Combined sweep to check sub-to-satellite phase and apply final fine-tuning EQ.',
+     f1:20,f2:20000,lo:25,hi:18000}
+  ];
+  if(t==='stereo')return [
+    {id:'low',kind:'meas',ch:'left',label:'1. Left Speaker',
+     title:'Step 1: Measure Left Speaker',
+     desc:'Place your mic at the listening position. Plays a sweep on Left only.',
+     f1:20,f2:20000,lo:40,hi:16000},
+    {id:'high',kind:'meas',ch:'right',label:'2. Right Speaker',
+     title:'Step 2: Measure Right Speaker',
+     desc:'Keep the mic in the same spot. Plays a sweep on Right only to match L/R level and tone.',
+     f1:20,f2:20000,lo:40,hi:16000},
+    {id:'apply',kind:'apply',label:'3. Apply EQ & Levels',
+     title:'Step 3: Review & Apply Calibration',
+     desc:'Calculated Left/Right level match and room EQ.'},
+    {id:'verify',kind:'meas',ch:'both',label:'4. Verify & Fine-Tune',
+     title:'Step 4: Verify Both Speakers Together',
+     desc:'Combined L + R sweep to check stereo phase polarity and apply final room fine-tuning.',
+     f1:20,f2:20000,lo:40,hi:16000}
+  ];
+  return [
+    {id:'low',kind:'meas',ch:'both',label:'1. Measure Speaker',
+     title:'Step 1: Measure Speaker',
+     desc:'Place your mic at the listening position and click Measure.',
+     f1:20,f2:20000,lo:40,hi:16000},
+    {id:'apply',kind:'apply',label:'2. Apply EQ',
+     title:'Step 2: Review & Apply EQ',
+     desc:'Calculated room EQ for your speaker.'},
+    {id:'verify',kind:'meas',ch:'both',label:'3. Verify & Fine-Tune',
+     title:'Step 3: Verify & Fine-Tune',
+     desc:'Run a verification sweep to confirm the corrected response and polish any remaining deviation.',
+     f1:20,f2:20000,lo:40,hi:16000}
+  ];
+}
+
+function isApplyStep(){var s=getSteps()[curStep];return s&&s.kind==='apply';}
+function stepDone(s){
+  if(s.kind==='meas')return !!measMap[s.ch];
+  return !!(plan&&plan.applied);
+}
+
+/* ---- Crossover & Hardware Safety Checks ---- */
+function hasCrossoverFilters(){
+  if(!bqData||!bqData.amps||!bqData.amps.length)return {lp0:false,hp1:false,any:false};
+  var a=bqData.amps[0],c0=a.channels[0]||[],c1=a.channels[1]||[];
+  var lp0=c0.some(function(b){return b.type===T_LP;});
+  var hp1=c1.some(function(b){return b.type===T_HP;});
+  var any=lp0||hp1||c0.some(function(b){return b.type===T_HP;})||c1.some(function(b){return b.type===T_LP;});
+  return {lp0:lp0,hp1:hp1,biamp:(!a.ganged&&lp0&&hp1),any:any};
+}
+
+function defaultKeepFor(chIdx){
+  if(!bqData||!bqData.amps||!bqData.amps.length)return 0;
+  var a=bqData.amps[0],c=a.channels[a.ganged?0:chIdx]||[],n=0;
+  while(n<SLOTS-1&&(c[n].type===T_LP||c[n].type===T_HP))n++;
+  return n;
+}
+
+function checkVolumeSafety(){
+  if(!devStatus||typeof devStatus.volume_db!=='number'){
+    $('vol-warn').innerHTML='';return {ok:true};
+  }
+  var v=devStatus.volume_db,m=!!devStatus.muted;
+  if(m||v<=-28){
+    showMsg($('vol-warn'),
+      '<b>Speaker is silent (volume is '+(m?'Muted':v.toFixed(0)+' dB')+'):</b> sweeps will not be audible until volume is turned up. '+
+      "<button class='btn btn-primary btn-sm' onclick='setSafeVolume(-15)'>Set Volume to &minus;15 dB</button>",
+      'warn');
+    return {ok:false,why:'silent'};
+  }
+  if(v>=-3){
+    showMsg($('vol-warn'),
+      '<b>Volume is very loud ('+v.toFixed(1)+' dB):</b> sweeping near 0 dB risks damaging tweeters or ears. '+
+      "<button class='btn btn-secondary btn-sm' onclick='setSafeVolume(-12)'>Lower to &minus;12 dB</button>",
+      'warn');
+    return {ok:true,loud:true};
+  }
+  $('vol-warn').innerHTML='';
+  return {ok:true};
+}
+
+async function setSafeVolume(db){
+  try{
+    await Shell.post('/api/audio/volume',{volume_db:db,persist:true});
+    await Shell.refresh();
+    renderStep();
+  }catch(e){showMsg($('vol-warn'),'Could not change volume: '+esc(e.message),'err');}
+}
+
+async function installLr24(){
+  if(!bqData||!bqData.amps||!bqData.amps.length)return;
+  var xo=getXo(),low=[],high=[],i;
+  for(i=0;i<SLOTS;i++){low.push(blankBq());high.push(blankBq());}
+  // Woofer: 44 Hz BW2 subsonic HPF + 2x BW2 LP (= LR24)
+  low[0]={type:T_HP,sub:1,freq:44,q:0.707,bw:100,gain:0,ripple:0.5,invert:false};
+  low[1]={type:T_LP,sub:1,freq:xo,q:0.707,bw:100,gain:0,ripple:0.5,invert:false};
+  low[2]={type:T_LP,sub:1,freq:xo,q:0.707,bw:100,gain:0,ripple:0.5,invert:false};
+  // Tweeter: 2x BW2 HP (= LR24)
+  high[0]={type:T_HP,sub:1,freq:xo,q:0.707,bw:100,gain:0,ripple:0.5,invert:false};
+  high[1]={type:T_HP,sub:1,freq:xo,q:0.707,bw:100,gain:0,ripple:0.5,invert:false};
+  try{
+    await Shell.post('/api/bq',{dev:0,ganged:false,mix:1,ch:0,filters:low});
+    await Shell.post('/api/bq',{dev:0,ch:1,filters:high});
+    bqData=await Shell.get('/api/bq');
+    showMsg($('xo-warn'),'LR24 crossover installed at '+xo+' Hz (plus 44 Hz woofer protection). Ready to measure!','ok');
+    renderStep();
+  }catch(e){showMsg($('xo-warn'),'Could not install crossover: '+esc(e.message),'err');}
+}
+
+async function removeCrossover(){
+  if(!bqData||!bqData.amps||!bqData.amps.length)return;
+  var blank=[],i;for(i=0;i<SLOTS;i++)blank.push(blankBq());
+  var wantMix=getTopo()==='mono'?1:0;
+  try{
+    await Shell.post('/api/bq',{dev:0,ganged:false,mix:wantMix,ch:0,filters:blank});
+    await Shell.post('/api/bq',{dev:0,ch:1,filters:blank});
+    await Shell.post('/api/bq',{dev:0,out:0,gain:0});
+    await Shell.post('/api/bq',{dev:0,out:1,gain:0});
+    bqData=await Shell.get('/api/bq');
+    showMsg($('xo-warn'),'Crossover filters cleared and outputs reset to full-range ('+(wantMix?'Mono':'Stereo')+').','ok');
+    renderStep();
+  }catch(e){showMsg($('xo-warn'),'Could not clear crossover: '+esc(e.message),'err');}
+}
+
+function renderStepsBar(){
+  var st=getSteps(),h='',i;
+  for(i=0;i<st.length;i++){
+    var done=stepDone(st[i]),on=i===curStep;
+    h+="<button type='button' class='step"+(on?' on':'')+(done?' done':'')+
+       "' onclick='goStep("+i+")'><span class='num'>"+(done?'&#10003;':(i+1))+
+       "</span><b>"+esc(st[i].label.replace(/^\d+\.\s*/,''))+"</b></button>";
+  }
+  $('steps').innerHTML=h;
+}
+
+function goStep(idx){
+  var st=getSteps();
+  curStep=clamp(idx,0,st.length-1);
+  renderStep();
+}
+
+function renderStep(){
+  renderStepsBar();
+  var st=getSteps(),s=st[curStep],t=getTopo();
+  $('step-title').textContent=s.title;
+  $('step-desc').textContent=s.desc;
+  $('summary').style.display='none';
+  $('xo-warn').innerHTML='';
+  $('phase-warn').innerHTML='';
+
+  var volState=checkVolumeSafety();
+  var xoInfo=hasCrossoverFilters();
+  var blockTweeter=false;
+
+  if(eqSupported&&bqData){
+    if((t==='biamp'||t==='sub21')&&!xoInfo.biamp){
+      blockTweeter=(t==='biamp'&&s.kind==='meas'&&s.ch==='right');
+      showMsg($('xo-warn'),
+        '<b>No active crossover loaded.</b> '+
+        (blockTweeter?'Sweeping the tweeter is blocked until a high-pass crossover is active to protect the driver. ':'Install an LR24 crossover at '+getXo()+' Hz so your woofer and tweeter are protected: ')+
+        "<button class='btn btn-primary btn-sm' onclick='installLr24()'>Install LR24 @ "+getXo()+" Hz</button>",
+        'warn');
+    }else if((t==='stereo'||t==='mono')&&xoInfo.biamp){
+      showMsg($('xo-warn'),
+        '<b>Bi-amp crossover filters are still active</b> (Output A = Low-Pass, Output B = High-Pass). For '+
+        (t==='stereo'?'Stereo':'Mono')+' full-range speakers, remove the crossover first: '+
+        "<button class='btn btn-primary btn-sm' onclick='removeCrossover()'>Remove Crossover &amp; Reset</button>",
+        'warn');
+    }
+  }
+
+  var ah='';
+  if(s.kind==='meas'){
+    var dis=(!actx||busy||!volState.ok||blockTweeter)?' disabled':'';
+    var btnLbl=measMap[s.ch]?'Re-measure':'Measure '+s.label.replace(/^\d+\.\s*/,'');
+    ah+="<button class='btn btn-primary btn-lg' id='go-btn' onclick='runMeasure()'"+dis+'>'+esc(btnLbl)+'</button>';
+    if(busy)ah+="<button class='btn btn-secondary' onclick='abortMeasure()'>Abort</button>";
+    if(measMap[s.ch]&&curStep+1<st.length&&!busy){
+      var okQual=measMap[s.ch].snr>=15&&measMap[s.ch].pk<=-0.5;
+      ah+="<button class='btn btn-ok btn-lg' onclick='goStep("+(curStep+1)+")'"+(okQual?'':' disabled')+'>Next: '+
+          esc(st[curStep+1].label.replace(/^\d+\.\s*/,''))+" &rarr;</button>";
+    }
+    if(s.id==='verify'&&measMap.both&&!busy){
+      analyzeVerify(ah);
+    }else{
+      $('step-actions').innerHTML=ah;
+    }
+    $('exp-btn').disabled=!measMap[s.ch];
+  }else{
+    var ready=(t==='mono')?!!measMap.both:(!!measMap.left&&!!measMap.right);
+    if(!ready){
+      $('step-actions').innerHTML="<button class='btn btn-secondary' onclick='goStep(0)'>&larr; Measure drivers first</button>";
+      showMsg($('step-msg'),'Complete the measurement step(s) first so we can calculate your EQ and driver volume levels.','info');
+    }else{
+      prepareApply();
+    }
+  }
+  drawFR();
+}
+
+function topoChanged(){
+  var t=getTopo();
+  $('xo-fld').style.display=(t==='biamp'||t==='sub21')?'block':'none';
+  if(t==='sub21'&&num('topo-xo')>500)$('topo-xo').value='80';
+  if(t==='biamp'&&num('topo-xo')<300)$('topo-xo').value='2200';
+  curStep=0;measMap={};plan=null;finePlan=null;prevVerify=null;
+  $('step-msg').innerHTML='';
+  renderStep();
+}
+
+function detectFromBq(d){
+  bqData=d;
+  if(!d||!d.amps||!d.amps.length)return;
+  var a0=d.amps[0];
+  if(a0.pbtl&&d.amps.length===1){$('topo').value='mono';topoChanged();return;}
+  if(d.amps.length>1){$('topo').value='sub21';topoChanged();return;}
+  if(!a0.ganged&&a0.channels&&a0.channels.length===2){
+    var lp=null,hp=null,i,b;
+    for(i=0;i<a0.channels[0].length;i++){b=a0.channels[0][i];if(b.type===T_LP&&!lp)lp=b.freq;}
+    for(i=0;i<a0.channels[1].length;i++){b=a0.channels[1][i];if(b.type===T_HP&&!hp)hp=b.freq;}
+    if(lp&&hp&&Math.abs(Math.log(lp/hp))<0.5){
+      $('topo').value='biamp';$('topo-xo').value=Math.round((lp+hp)/2);
+      topoChanged();return;
+    }
+  }
+  if(a0.mix===1&&!a0.ganged){$('topo').value='biamp';topoChanged();return;}
+  $('topo').value='stereo';topoChanged();
+}
+
+/* ---- Analog gain headroom guard ---- */
+function checkAnalogGain(){
+  Shell.get('/api/audio/digital-gain').then(function(g){
+    if(!g||!g.supply_mv||typeof g.clean_db!=='number')return;
+    if(!g.analog_auto&&g.analog_db>g.clean_db+0.5){
+      showMsg($('gain-warn'),
+        '<b>Amp headroom warning:</b> Analog gain ('+g.analog_db.toFixed(1)+' dB) exceeds clean limit ('+
+        g.clean_db.toFixed(1)+' dB) for your '+(g.supply_mv/1000).toFixed(1)+' V supply. '+
+        "<button class='btn btn-secondary btn-sm' onclick='fixAnalogAuto()'>Fix (Set Auto)</button>",
+        'warn');
+    }
+  }).catch(function(){});
+}
+function fixAnalogAuto(){
+  Shell.post('/api/audio/digital-gain',{analog_auto:true}).then(function(){
+    showMsg($('gain-warn'),'Analog gain set to Auto.','ok');
+  }).catch(function(){});
+}
+
+/* ---- Secure context & Mic ---- */
+function checkContext(){
+  if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)return true;
+  var orig=location.origin;
+  showMsg($('ctx-warn'),
+    '<b>Microphone blocked on HTTP.</b> In Chrome/Edge, open <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code>, add <code>'+esc(orig)+'</code>, enable &amp; relaunch. '+
+    "<button class='btn btn-secondary btn-sm' onclick=\"navigator.clipboard&&navigator.clipboard.writeText('"+esc(orig)+"')\">Copy URL</button>",
+    'warn');
+  $('mic-btn').disabled=true;
+  return false;
+}
+function parseCalText(text,name){
+  var lines=String(text).split(/\r?\n/),pts=[],i,ln,p,f,d;
+  for(i=0;i<lines.length;i++){
+    ln=lines[i].trim();if(!ln||'*#;%"\''.indexOf(ln.charAt(0))>=0)continue;
+    p=ln.split(/[\s,;]+/);if(p.length<2)continue;
+    f=parseFloat(p[0]);d=parseFloat(p[1]);if(isFinite(f)&&isFinite(d)&&f>0)pts.push([f,d]);
+  }
+  if(pts.length<4)return null;pts.sort(function(a,b){return a[0]-b[0];});
+  var o={name:name||'cal.txt',f:[],db:[]};for(i=0;i<pts.length;i++){o.f.push(pts[i][0]);o.db.push(pts[i][1]);}
+  return o;
+}
+function calOffset(freq){
+  if(!cal)return 0;var f=cal.f,d=cal.db,n=f.length;
+  if(freq<=f[0])return d[0];if(freq>=f[n-1])return d[n-1];
+  var lo=0,hi=n-1;while(hi-lo>1){var mid=(lo+hi)>>1;if(f[mid]<=freq)lo=mid;else hi=mid;}
+  return d[lo]+Math.log(freq/f[lo])/Math.log(f[hi]/f[lo])*(d[hi]-d[lo]);
+}
+function renderCalInfo(){
+  $('cal-clr').style.display=cal?'inline-block':'none';
+  $('cal-info').textContent=cal?(cal.name+' ('+cal.f.length+' pts)'):'None loaded';
+  $('cal-info').style.color=cal?'#3fb950':'#888';
+}
+function loadCal(inp){
+  var file=inp.files&&inp.files[0];inp.value='';if(!file)return;
+  var rd=new FileReader();
+  rd.onload=function(){
+    var c=parseCalText(rd.result,file.name);
+    if(!c){showMsg($('step-msg'),'Could not parse calibration file.','err');return;}
+    cal=c;try{localStorage.setItem('airplay_cal_mic',JSON.stringify({name:file.name,text:String(rd.result)}));}catch(e){}
+    renderCalInfo();
+  };
+  rd.readAsText(file);
+}
+function clearCal(){cal=null;try{localStorage.removeItem('airplay_cal_mic');}catch(e){}renderCalInfo();}
+
+function enableMic(deviceId){
+  if(meterRaf){cancelAnimationFrame(meterRaf);meterRaf=0;}
+  if(micStream){micStream.getTracks().forEach(function(t){t.stop();});micStream=null;}
+  if(actx){try{actx.close();}catch(e){}actx=null;}
+  var cfg={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1};
+  if(deviceId)cfg.deviceId={exact:deviceId};
+  navigator.mediaDevices.getUserMedia({audio:cfg}).then(function(stream){
+    micStream=stream;
+    var AC=window.AudioContext||window.webkitAudioContext;
+    actx=new AC();if(actx.state==='suspended')actx.resume();
+    micSrc=actx.createMediaStreamSource(stream);
+    analyser=actx.createAnalyser();analyser.fftSize=2048;
+    micSrc.connect(analyser);
+    var id=(stream.getAudioTracks()[0].getSettings&&stream.getAudioTracks()[0].getSettings().deviceId)||deviceId||'';
+    navigator.mediaDevices.enumerateDevices().then(function(devs){
+      var sel=$('mic-sel'),h='',n=0;
+      devs.forEach(function(d){
+        if(d.kind!=='audioinput')return;n++;
+        h+="<option value='"+esc(d.deviceId)+"'"+(d.deviceId===id?' selected':'')+'>'+esc(d.label||('Mic '+n))+'</option>';
+      });
+      sel.innerHTML=h;sel.style.display=n>1?'inline-block':'none';
+    });
+    $('mic-btn').textContent='Mic Ready';$('mic-btn').className='btn btn-ok';
+    renderStep();
+    var buf=new Float32Array(analyser.fftSize);
+    (function tick(){
+      if(!analyser)return;analyser.getFloatTimeDomainData(buf);
+      var pk=0,s2=0,i;for(i=0;i<buf.length;i++){var a=Math.abs(buf[i]);if(a>pk)pk=a;s2+=buf[i]*buf[i];}
+      var rmsDb=20*Math.log10(Math.sqrt(s2/buf.length)+1e-9),pkDb=20*Math.log10(pk+1e-9);
+      $('meter-fill').style.width=clamp((rmsDb+70)/70*100,0,100).toFixed(1)+'%';
+      $('meter-db').textContent=pkDb>-1?'CLIPPING!':(rmsDb.toFixed(0)+' dBFS');
+      meterRaf=requestAnimationFrame(tick);
+    })();
+  }).catch(function(e){showMsg($('step-msg'),'Mic error: '+esc(e.message),'err');});
+}
+function startCapture(){
+  recChunks=[];recording=true;
+  recNode=actx.createScriptProcessor(4096,1,1);
+  recNode.onaudioprocess=function(ev){if(recording)recChunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));};
+  micSrc.connect(recNode);
+  var z=actx.createGain();z.gain.value=0;recNode.connect(z);z.connect(actx.destination);recNode._sink=z;
+}
+function stopCapture(){
+  recording=false;
+  if(recNode){try{recNode.disconnect();}catch(e){}if(recNode._sink)try{recNode._sink.disconnect();}catch(e){}recNode=null;}
+  var total=0,i,off=0;for(i=0;i<recChunks.length;i++)total+=recChunks[i].length;
+  var out=new Float32Array(total);
+  for(i=0;i<recChunks.length;i++){out.set(recChunks[i],off);off+=recChunks[i].length;}
+  recChunks=[];return out;
+}
+
+/* ---- Exact 0.00 dB-flat Farina FFT Deconvolution ---- */
+function nextPow2(n){var p=1;while(p<n)p<<=1;return p;}
+function fft(re,im,inv){
+  var n=re.length,i,j,k,len,half,ang,wR,wI,uR,uI,vR,vI,tR,tI;
+  for(i=1,j=0;i<n;i++){
+    var bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;
+    if(i<j){tR=re[i];re[i]=re[j];re[j]=tR;tI=im[i];im[i]=im[j];im[j]=tI;}
+  }
+  for(len=2;len<=n;len<<=1){
+    half=len>>1;ang=(inv?2:-2)*P/len;wR=Math.cos(ang);wI=Math.sin(ang);
+    for(i=0;i<n;i+=len){
+      var cR=1,cI=0;
+      for(j=0;j<half;j++){
+        k=i+j+half;vR=re[k]*cR-im[k]*cI;vI=re[k]*cI+im[k]*cR;
+        uR=re[i+j];uI=im[i+j];re[i+j]=uR+vR;im[i+j]=uI+vI;
+        re[k]=uR-vR;im[k]=uI-vI;
+        tR=cR*wR-cI*wI;cI=cR*wI+cI*wR;cR=tR;
+      }
+    }
+  }
+  if(inv){for(i=0;i<n;i++){re[i]/=n;im[i]/=n;}}
+}
+function deconvolve(rec,sr,f1,f2,durS){
+  var N=Math.round(durS*sr),T=N/sr,L=T/Math.log(f2/f1),kPhase=2*P*f1*L;
+  var fin=Math.min(Math.round(0.02*sr),N>>2),fout=Math.min(Math.round(0.01*sr),N>>2);
+  var M=nextPow2(rec.length+N);
+  var rRe=new Float64Array(M),rIm=new Float64Array(M),iRe=new Float64Array(M),iIm=new Float64Array(M);
+  var i,pk=0;
+  for(i=0;i<rec.length;i++){rRe[i]=rec[i];var a=Math.abs(rec[i]);if(a>pk)pk=a;}
+  var scale=4*f1/(L*sr*sr);
+  for(i=0;i<N;i++){
+    var k=N-1-i,env=1;
+    if(k<fin){var t0=k/fin;env=t0*t0*(3-2*t0);}
+    else if(k+fout>=N){var t1=(N-1-k)/fout;env=t1*t1*(3-2*t1);}
+    var t=k/sr;
+    iRe[i]=Math.sin(kPhase*Math.expm1(t/L))*env*scale*Math.exp(t/L);
+  }
+  fft(rRe,rIm,false);fft(iRe,iIm,false);
+  for(i=0;i<M;i++){var aR=rRe[i],aI=rIm[i],bR=iRe[i],bI=iIm[i];rRe[i]=aR*bR-aI*bI;rIm[i]=aR*bI+aI*bR;}
+  fft(rRe,rIm,true);
+  var peakIdx=0,peakVal=0,s0=Math.min(Math.round(0.01*sr),rRe.length-1),s1=Math.min(rec.length+N,rRe.length);
+  for(i=s0;i<s1;i++){var v=Math.abs(rRe[i]);if(v>peakVal){peakVal=v;peakIdx=i;}}
+  var n0=Math.max(0,peakIdx-Math.round(0.15*sr)),n1=Math.max(n0+1,peakIdx-Math.round(0.05*sr)),ns=0;
+  for(i=n0;i<n1;i++)ns+=rRe[i]*rRe[i];
+  var snr=20*Math.log10((peakVal+1e-12)/Math.sqrt(ns/(n1-n0)+1e-24));
+  var start=Math.max(0,peakIdx-Math.round(0.004*sr)),end=Math.min(rRe.length,peakIdx+Math.round(0.5*sr));
+  var len=end-start,fftN=nextPow2(Math.max(len,16384));
+  var re=new Float64Array(fftN),im=new Float64Array(fftN);
+  var preLen=peakIdx-start,fadeOut=Math.max(8,Math.round((end-peakIdx)*0.15));
+  for(i=0;i<len;i++){
+    var w=1;
+    if(i<preLen)w=0.5*(1-Math.cos(P*i/Math.max(preLen,1)));
+    else if(i>len-fadeOut)w=0.5*(1-Math.cos(P*(len-1-i)/fadeOut));
+    re[i]=rRe[start+i]*w;
+  }
+  fft(re,im,false);
+  var loF=Math.max(15,f1),hiF=Math.min(f2,sr*0.48);
+  var pts=Math.max(120,Math.round(Math.log(hiF/loF)/LN2*48)),outF=[],outDb=[];
+  for(i=0;i<=pts;i++){
+    var freq=loF*Math.pow(hiF/loF,i/pts),bin=freq*fftN/sr;
+    var b0=clamp(Math.floor(bin),1,(fftN>>1)-2),frac=bin-b0;
+    var m0=re[b0]*re[b0]+im[b0]*im[b0],m1=re[b0+1]*re[b0+1]+im[b0+1]*im[b0+1];
+    outF.push(freq);outDb.push(20*Math.log10(Math.sqrt(m0+(m1-m0)*frac+1e-24))+calOffset(freq));
+  }
+  return {f:outF,db:outDb,snr:snr,pk:20*Math.log10(pk+1e-9)};
+}
+function smoothFR(fr,oct){
+  if(!oct||oct<=0)return fr.db.slice();
+  var f=fr.f,d=fr.db,n=f.length,half=Math.pow(2,1/(2*oct)),out=[],lo=0,hi=0,i,j,s;
+  for(i=0;i<n;i++){
+    while(lo<n&&f[lo]<f[i]/half)lo++;while(hi<n&&f[hi]<=f[i]*half)hi++;
+    s=0;for(j=lo;j<hi;j++)s+=d[j];out.push(hi>lo?s/(hi-lo):d[i]);
+  }
+  return out;
+}
+function bandAvg(fr,sm,fLo,fHi){
+  var s=0,n=0,i;for(i=0;i<fr.f.length;i++)if(fr.f[i]>=fLo&&fr.f[i]<=fHi){s+=sm[i];n++;}
+  return n?s/n:null;
+}
+
+/* ---- Sweep runner ---- */
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+function abortMeasure(){
+  aborted=true;busy=false;Shell.post('/api/sweep/stop').catch(function(){});
+  stopCapture();$('prog').classList.remove('on');renderStep();
+  showMsg($('step-msg'),'Measurement cancelled.','info');
+}
+async function runMeasure(){
+  if(!actx||busy)return;
+  if(actx.state==='suspended')await actx.resume();
+  var s=getSteps()[curStep];
+  aborted=false;busy=true;
+  if(s.id!=='verify')plan=null;
+  finePlan=null;
+  $('prog').classList.add('on');$('prog-fill').style.width='0%';
+  renderStep();
+  var dur=parseFloat($('sw-dur').value)||3;
+  var lvl=clamp(num('sw-lvl')||-12,-35,-6);
+  // Extra tweeter safety cap
+  if(getTopo()==='biamp'&&s.ch==='right')lvl=Math.min(lvl,-12);
+  var avgs=parseInt($('sw-avg').value,10)||1;
+  var iso=getTopo()!=='mono'&&s.ch!=='both';
+  var sumPow=null,gridF=null,worstPk=-120,sumSnr=0;
+  var savedEq={};
+  try{
+    // For baseline driver sweeps (Steps 1-2), temporarily bypass existing room-EQ filters
+    // in RAM while keeping protective crossover HPF/LPF filters (0..keep-1) active.
+    if(s.id!=='verify'&&eqSupported&&bqData&&bqData.amps&&bqData.amps.length){
+      var a0=bqData.amps[0];
+      var chs=s.ch==='left'?[0]:(s.ch==='right'?[1]:(a0.ganged?[0]:[0,1]));
+      for(var ci=0;ci<chs.length;ci++){
+        var cIdx=a0.ganged?0:chs[ci],kp=defaultKeepFor(cIdx),curCh=a0.channels[cIdx];
+        if(!curCh)continue;
+        var hasRoomEq=false;
+        for(var fi=kp;fi<SLOTS;fi++)if(curCh[fi].type!==T_BYPASS){hasRoomEq=true;break;}
+        if(hasRoomEq){
+          savedEq[cIdx]=JSON.parse(JSON.stringify(curCh));
+          var rawCh=[];
+          for(var fi2=0;fi2<SLOTS;fi2++)rawCh.push(fi2<kp?curCh[fi2]:blankBq());
+          await Shell.post('/api/bq',{dev:0,ch:cIdx,filters:rawCh});
+        }
+      }
+    }
+    for(var k=0;k<avgs;k++){
+      if(aborted)return;
+      showMsg($('step-msg'),'Measuring '+esc(s.label.replace(/^\d+\.\s*/,''))+
+              (avgs>1?' ('+(k+1)+'/'+avgs+')':'')+'&hellip; stay quiet.','info');
+      startCapture();await sleep(150);
+      var st=await Shell.post('/api/sweep',{
+        f_start:s.f1,f_end:s.f2,duration_s:dur,level_dbfs:lvl,
+        channel:s.ch,pre_silence_ms:350,post_silence_ms:450,isolate_output:iso
+      });
+      var waitMs=(st.total_ms||Math.round((dur+0.8)*1000))+450,t0=Date.now();
+      while(Date.now()-t0<waitMs){
+        if(aborted)return;
+        $('prog-fill').style.width=Math.min(99,(k+(Date.now()-t0)/waitMs)/avgs*100).toFixed(1)+'%';
+        await sleep(80);
+      }
+      var rec=stopCapture();if(aborted)return;
+      showMsg($('step-msg'),'Analyzing measurement&hellip;','info');await sleep(20);
+      var r=deconvolve(rec,actx.sampleRate,st.f_start,st.f_end,st.duration_s);
+      if(r.pk>worstPk)worstPk=r.pk;sumSnr+=r.snr;
+      if(!sumPow){gridF=r.f;sumPow=new Float64Array(r.db.length);}
+      for(var i=0;i<r.db.length;i++)sumPow[i]+=Math.pow(10,r.db[i]/10);
+      if(k+1<avgs)await sleep(250);
+    }
+    var db=[];for(var j=0;j<sumPow.length;j++)db.push(10*Math.log10(sumPow[j]/avgs));
+    measMap[s.ch]={f:gridF,db:db,label:s.label.replace(/^\d+\.\s*/,''),ch:s.ch,snr:sumSnr/avgs,pk:worstPk};
+    if(worstPk>-0.5){
+      showMsg($('step-msg'),'<b>Microphone clipped!</b> Lower speaker volume slightly and click <b>Re-measure</b> before continuing.','err');
+    }else if(sumSnr/avgs<15){
+      showMsg($('step-msg'),'<b>Signal too quiet (SNR '+(sumSnr/avgs).toFixed(0)+' dB)!</b> Turn speaker volume up or move mic closer, then click <b>Re-measure</b>.','err');
+    }else{
+      showMsg($('step-msg'),'<b>Measured cleanly</b> (SNR '+(sumSnr/avgs).toFixed(0)+' dB).'+
+              (curStep+1<getSteps().length?' Click <b>Next</b> to continue.':''),'ok');
+    }
+  }catch(e){
+    stopCapture();
+    if(!aborted)showMsg($('step-msg'),'Measurement failed: '+esc(e.message),'err');
+  }finally{
+    for(var rk in savedEq){
+      if(Object.prototype.hasOwnProperty.call(savedEq,rk)){
+        try{await Shell.post('/api/bq',{dev:0,ch:parseInt(rk,10),filters:savedEq[rk]});}catch(_){}
+      }
+    }
+    busy=false;$('prog').classList.remove('on');
+    renderStep();
+  }
+}
+
+/* ---- Auto-EQ & Level Trim Engine (TAS58xx PPC3 exact) ---- */
+function blankBq(){return {type:0,sub:0,freq:1000,q:0.707,bw:100,gain:0,ripple:0.5,invert:false};}
+function eqBq(gain,freq,q,sr){
+  var g=Math.pow(10,gain/20),t0=2*P*freq/sr,beta=(g>=1)?t0/(2*q):t0/(2*g*q);
+  var a2=-0.5*(1-beta)/(1+beta),a1=(0.5-a2)*Math.cos(t0),b0=(g-1)*(0.25+0.5*a2)+0.5;
+  return {b0:2*b0,b1:-2*a1,b2:2*(-(g-1)*(0.25+0.5*a2)-a2),a1:2*a1,a2:2*a2};
+}
+function shelfBq(gain,freq,sr,treble){
+  if(gain===0)return {b0:1,b1:0,b2:0,a1:0,a2:0};
+  var A=Math.pow(10,gain/20),F=(gain>=-6&&gain<=6)?Math.sqrt(A):(A>1?A/S2:A*S2);
+  var gD=Math.pow((F*F-1)/(A*A-F*F),0.25),gN=Math.sqrt(A)*gD,s=S2/2;
+  var a=Math.tan(P*(freq/sr-0.25)),aP=a*a,nP=gN*gN,dP=gD*gD,den;
+  if(treble){
+    den=1+dP+2*s*gD-2*s*gD*aP+dP*aP-2*dP*a+aP+2*a;
+    return {b0:(nP*aP+2*s*gN-2*nP*a+1-2*s*gN*aP+aP+nP+2*a)/den,
+            b1:(2-2*nP*aP+4*nP*a+4*a-2*nP+2*aP)/den,
+            b2:(1+2*s*gN*aP-2*s*gN+2*a+aP+nP-2*nP*a+nP*aP)/den,
+            a1:-(2-2*dP*aP+4*dP*a+2*aP-2*dP+4*a)/den,
+            a2:-(1-2*dP*a+2*a+dP-2*s*gD+aP+dP*aP+2*s*gD*aP)/den};
+  }
+  den=2*s*gD+1-2*s*gD*aP+dP*aP+2*dP*a+aP+dP-2*a;
+  return {b0:(1+nP*aP+aP+2*nP*a+nP+2*s*gN-2*s*gN*aP-2*a)/den,
+          b1:(-2+4*a+4*nP*a+2*nP*aP+2*nP-2*aP)/den,
+          b2:(1+2*s*gN*aP-2*a+nP-2*s*gN+2*nP*a+aP+nP*aP)/den,
+          a1:(2-2*dP*aP-4*dP*a+2*aP-2*dP-4*a)/den,
+          a2:(-dP*aP+2*a-1-2*dP*a+2*s*gD-aP-2*s*gD*aP-dP)/den};
+}
+function designFitBq(b,sr){
+  var f=clamp(b.freq,20,sr*0.49),q=clamp(b.q,0.4,8),g=clamp(b.gain,G_MIN,G_MAX);
+  if(b.type===T_LOSHELF)return shelfBq(g,f,sr,false);
+  if(b.type===T_HISHELF)return shelfBq(g,f,sr,true);
+  return eqBq(g,f,q,sr);
+}
+function bqPoly(c0,c1,c2,phi){var s=c0+c1+c2;return s*s+(c0*c2*phi-(c1*(c0+c2)+4*c0*c2))*phi;}
+function bqMagDb(c,phi){
+  var n=bqPoly(c.b0,c.b1,c.b2,phi),d=bqPoly(1,-c.a1,-c.a2,phi);
+  return (n>1e-24&&d>1e-24)?clamp(10*Math.log10(n/d),-60,60):-60;
+}
+function fitLevel(sm,eq,w){
+  var i,c=0,sw=0,it,a,ww,n2,d2;
+  for(i=0;i<w.length;i++)if(w[i]){c+=w[i]*(sm[i]+eq[i]);sw+=w[i];}
+  if(!sw)return 0;c/=sw;
+  for(it=0;it<2;it++){
+    n2=0;d2=0;
+    for(i=0;i<w.length;i++)if(w[i]){a=Math.abs(sm[i]+eq[i]-c);ww=a>6?w[i]*6/a:w[i];n2+=ww*(sm[i]+eq[i]);d2+=ww;}
+    if(d2)c=n2/d2;
+  }
+  return c;
+}
+function fitScore(sm,eq,w,gmin,gmax){
+  var c=fitLevel(sm,eq,w),i,s=0,sw=0,ex=0,a,d;
+  for(i=0;i<eq.length;i++){
+    d=eq[i]>gmax?eq[i]-gmax:(eq[i]<gmin?gmin-eq[i]:0);if(d>ex)ex=d;
+    if(w[i]){a=Math.abs(sm[i]+eq[i]-c);s+=w[i]*(a<=6?a*a:6*(2*a-6));sw+=w[i];}
+  }
+  return Math.sqrt(s/Math.max(sw,1e-9))+100*ex;
+}
+function fitDev(sm,eq,w){
+  var c=fitLevel(sm,eq,w),i,s=0,sw=0,d;
+  for(i=0;i<w.length;i++)if(w[i]){d=sm[i]+eq[i]-c;s+=w[i]*d*d;sw+=w[i];}
+  return Math.sqrt(s/Math.max(sw,1e-9));
+}
+function runAutoEq(fr,sr,loHz,hiHz,maxN,boost,cut,allowShelves,minQ,pruneDelta){
+  var qMin=minQ||0.5,pDel=pruneDelta||0.04;
+  var N=220,f0=20,f1=Math.min(20000,sr*0.49),g=[],ph=[],i,k;
+  for(i=0;i<=N;i++){var hz=f0*Math.pow(f1/f0,i/N);g.push(hz);var sn=Math.sin(P*hz/sr);ph.push(4*sn*sn);}
+  var half=Math.pow(2,1/12),sm=[],w=[],lo=0,hi=0;
+  for(i=0;i<=N;i++){
+    while(lo<fr.f.length&&fr.f[lo]<g[i]/half)lo++;while(hi<fr.f.length&&fr.f[hi]<=g[i]*half)hi++;
+    if(g[i]<fr.f[0]||g[i]>fr.f[fr.f.length-1]){sm.push(0);w.push(0);continue;}
+    var sum=0,cnt=0,j;for(j=lo;j<hi;j++){sum+=fr.db[j];cnt++;}
+    if(cnt)sm.push(sum/cnt);
+    else{j=clamp(lo,1,fr.f.length-1);sm.push(fr.db[j-1]+Math.log(g[i]/fr.f[j-1])/Math.log(fr.f[j]/fr.f[j-1])*(fr.db[j]-fr.db[j-1]));}
+    w.push(clamp(Math.min(Math.log(g[i]/loHz)/LN2/0.4+1,Math.log(hiHz/g[i])/LN2/0.4+1),0,1));
+  }
+  var zero=new Array(N+1).fill(0),before=fitDev(sm,zero,w);
+  function clampB(b){
+    var sh=b.type===T_LOSHELF||b.type===T_HISHELF;
+    var q=sh?0.707:clamp(b.q,qMin,8),gl=sh?G_MAX:(20.575/q-0.095);
+    var gLo=Math.max(G_MIN,-gl),gHi=Math.min(G_MAX,gl);
+    // Never boost a low bass shelf (protects small woofers from subsonic over-excursion)
+    if(b.type===T_LOSHELF)gHi=Math.min(gHi,0);
+    return {type:b.type,sub:0,freq:clamp(b.freq,20,f1),q:q,bw:100,
+            gain:clamp(b.gain,gLo,gHi),ripple:0.5,invert:false};
+  }
+  function evalB(b,base){
+    var c=designFitBq(b,sr),m=[],s=[],i;
+    for(i=0;i<=N;i++){var v=bqMagDb(c,ph[i]);m.push(v);s.push(base[i]+v);}
+    return {score:fitScore(sm,s,w,-cut,boost),mag:m};
+  }
+  function refine(b,base){
+    b=clampB(b);var best=evalB(b,base),sf=0.5,sq=1,sg=4,it,p,d,c,e;
+    for(it=0;it<6;it++){
+      for(p=0;p<3;p++)for(d=-1;d<=1;d+=2){
+        c={type:b.type,freq:b.freq,q:b.q,gain:b.gain};
+        if(p===0)c.freq*=Math.pow(2,d*sf);else if(p===1&&b.type===T_PEAK_Q)c.q*=Math.pow(2,d*sq);else if(p===2)c.gain+=d*sg;else continue;
+        c=clampB(c);e=evalB(c,base);if(e.score<best.score-1e-9){best=e;b=c;}
+      }
+      sf/=2;sq/=2;sg/=2;
+    }
+    return {band:b,score:best.score,mag:best.mag};
+  }
+  function sumM(mags,skip){
+    var o=new Array(N+1).fill(0),i,j;
+    for(j=0;j<mags.length;j++)if(j!==skip)for(i=0;i<=N;i++)o[i]+=mags[j][i];
+    return o;
+  }
+  function seed(eq){
+    var c=fitLevel(sm,eq,w),need=[],gain=[],pm=[],i,j,bs=0,bi=-1,bj=-1;
+    for(i=0;i<=N;i++){
+      var nd=w[i]?c-sm[i]-eq[i]:0,av=nd>0?boost-eq[i]:eq[i]+cut;need.push(nd);
+      if(!w[i]||av<=0){gain.push(0);pm.push(0);continue;}
+      var gn=Math.abs(nd)<av?nd:(nd>0?av:-av);gain.push(gn);pm.push(w[i]*Math.abs(gn)*(2*Math.abs(nd)-Math.abs(gn)));
+    }
+    for(i=0;i<=N;){
+      if(!pm[i]){i++;continue;}
+      var sg=need[i]>0?1:-1,run=0;for(j=i;j<=N&&pm[j]&&(need[j]>0?1:-1)===sg;j++)run+=pm[j];
+      if(run>bs){bs=run;bi=i;bj=j-1;}i=j;
+    }
+    if(bi<0)return [];
+    var ci=bi;for(i=bi;i<=bj;i++)if(Math.abs(gain[i])>Math.abs(gain[ci]))ci=i;
+    var bw=Math.log(g[bj]/g[bi])/LN2,oc=Math.pow(2,bw);
+    var cand=[{type:T_PEAK_Q,freq:g[ci],q:bw>0.05?Math.sqrt(oc)/(oc-1):2,gain:gain[ci]}];
+    if(allowShelves!==false){
+      var lo0=-1,hi0=-1;for(i=0;i<=N;i++)if(w[i]){if(lo0<0)lo0=i;hi0=i;}
+      if(hi0>=0&&pm[hi0])cand.push({type:T_HISHELF,freq:g[Math.max(lo0,hi0-16)],q:0.707,gain:gain[hi0]});
+      // Also seed a low-mid baffle-step treble shelf (cut-based) when mids are louder than bass
+      if(lo0>=0&&hi0-lo0>30){
+        var midIdx=Math.min(hi0,lo0+24);
+        if(gain[midIdx]<-1.5)cand.push({type:T_HISHELF,freq:g[Math.min(hi0,lo0+16)],q:0.707,gain:gain[midIdx]});
+      }
+    }
+    return cand;
+  }
+  var bands=[],mags=[],eq=zero.slice();
+  for(k=0;k<maxN;k++){
+    var cands=seed(eq),best=null;if(!cands.length)break;
+    for(i=0;i<cands.length;i++){var r=refine(cands[i],eq);if(!best||r.score<best.score)best=r;}
+    bands.push(best.band);mags.push(best.mag);eq=sumM(mags,-1);
+  }
+  var cur=fitScore(sm,eq,w,-cut,boost),rd;
+  for(rd=0;rd<5;rd++){
+    var mv=0;
+    for(k=0;k<bands.length;k++){var r2=refine(bands[k],sumM(mags,k));if(r2.score<cur-0.002)mv=1;if(r2.score<=cur){cur=r2.score;bands[k]=r2.band;mags[k]=r2.mag;}}
+    if(!mv)break;
+  }
+  for(k=bands.length-1;k>=0;k--){var sc2=fitScore(sm,sumM(mags,k),w,-cut,boost);if(sc2<cur+pDel){bands.splice(k,1);mags.splice(k,1);cur=sc2;}}
+  bands.sort(function(a,b){return a.gain-b.gain;});
+  var out=[],os=[];
+  for(k=0;k<bands.length;k++){
+    bands[k].freq=Math.round(bands[k].freq);bands[k].q=Math.round(bands[k].q*100)/100;bands[k].gain=Math.round(bands[k].gain*2)/2;
+    if(bands[k].gain){out.push(bands[k]);os.push(designFitBq(bands[k],sr));}
+  }
+  var finEq=new Array(N+1).fill(0);
+  for(k=0;k<os.length;k++)for(i=0;i<=N;i++)finEq[i]+=bqMagDb(os[k],ph[i]);
+  var postLevel=fitLevel(sm,finEq,w);
+  var predDb=[];for(i=0;i<=N;i++)predDb.push(sm[i]+finEq[i]);
+  return {bands:out,before:before,after:fitDev(sm,finEq,w),postLevel:postLevel,predF:g,predDb:predDb,lo:loHz,hi:hiHz};
+}
+
+function prepareApply(){
+  var sr=(bqData&&bqData.amps&&bqData.amps[0]&&bqData.amps[0].rate)||(bqData&&bqData.rate)||44100;
+  var boost=clamp(num('eq-up')||3.5,0,10),cut=clamp(num('eq-dn')||12,3,20);
+  var st=getSteps(),t=getTopo();
+  var gMin=(bqData&&bqData.gain_min)||-40;
+  var oldTrims=(bqData&&bqData.amps&&bqData.amps[0]&&bqData.amps[0].gains)||[0,0];
+
+  showMsg($('step-msg'),'Calculating EQ and driver volume balance&hellip;','info');
+  setTimeout(function(){
+    var chans=[],trims=[oldTrims[0]||0,oldTrims[1]||0];
+    if(t==='mono'){
+      var kp=defaultKeepFor(0),r=runAutoEq(measMap.both,sr,st[0].lo,st[0].hi,Math.min(7,SLOTS-kp),boost,cut,true);
+      chans.push({ch:0,name:'Full-range',keep:kp,res:r});
+      trims=[0,0];
+    }else{
+      var kp0=defaultKeepFor(0),kp1=defaultKeepFor(1);
+      // Reserve 2 slots per channel for Step 4 combined fine-tuning
+      var r0=runAutoEq(measMap.left,sr,st[0].lo,st[0].hi,Math.min(7,Math.max(1,SLOTS-kp0-2)),boost,cut,true);
+      var r1=runAutoEq(measMap.right,sr,st[1].lo,st[1].hi,Math.min(6,Math.max(1,SLOTS-kp1-2)),boost,cut,true);
+      chans.push({ch:0,name:st[0].label.replace(/^\d+\.\s*/,''),keep:kp0,res:r0});
+      chans.push({ch:1,name:st[1].label.replace(/^\d+\.\s*/,''),keep:kp1,res:r1});
+      var rawPost0=r0.postLevel-(oldTrims[0]||0);
+      var rawPost1=r1.postLevel-(oldTrims[1]||0);
+      var diff=rawPost1-rawPost0;
+      trims[0]=diff<0?clamp(Math.round(diff*2)/2,gMin,0):0;
+      trims[1]=diff>0?clamp(Math.round(-diff*2)/2,gMin,0):0;
+    }
+    plan={channels:chans,trims:trims,applied:false};
+    var sumH='';
+    chans.forEach(function(c){
+      sumH+='<div><label>'+esc(c.name)+' EQ</label><b>'+c.res.bands.length+' filters ('+
+            c.res.before.toFixed(1)+' &rarr; '+c.res.after.toFixed(1)+' dB)</b></div>';
+    });
+    if(t!=='mono'){
+      sumH+='<div><label>Output A Trim</label><b>'+trims[0].toFixed(1)+' dB</b></div>'+
+            '<div><label>Output B Trim</label><b>'+trims[1].toFixed(1)+' dB</b></div>';
+    }
+    $('summary').innerHTML=sumH;$('summary').style.display='grid';
+    $('step-actions').innerHTML=
+      "<button class='btn btn-ok btn-lg' id='apply-btn' onclick='applyAndSave()'>Apply &amp; Save to Speaker</button>"+
+      "<button class='btn btn-secondary' onclick='revertEq()'>Revert</button>";
+    showMsg($('step-msg'),'<b>Calibration ready!</b> Click <b>Apply &amp; Save to Speaker</b>, then run Step 4 to check phase &amp; fine-tune.','ok');
+    drawFR();
+  },20);
+}
+
+async function applyAndSave(){
+  if(!plan||!bqData||!bqData.amps||!bqData.amps.length)return;
+  var btn=$('apply-btn');if(btn)btn.disabled=true;
+  showMsg($('step-msg'),'Applying EQ filters &amp; volume trims&hellip;','info');
+  try{
+    var a=bqData.amps[0];
+    for(var c=0;c<plan.channels.length;c++){
+      var item=plan.channels[c],chIdx=a.ganged?0:item.ch,chain=[];
+      for(var i=0;i<SLOTS;i++){
+        if(i<item.keep)chain.push(a.channels[chIdx][i]);
+        else if(i-item.keep<item.res.bands.length)chain.push(item.res.bands[i-item.keep]);
+        else chain.push(blankBq());
+      }
+      await Shell.post('/api/bq',{dev:0,ch:chIdx,filters:chain});
+      a.channels[chIdx]=chain;
+    }
+    if(getTopo()!=='mono'){
+      await Shell.post('/api/bq',{dev:0,out:0,gain:plan.trims[0]});
+      await Shell.post('/api/bq',{dev:0,out:1,gain:plan.trims[1]});
+      a.gains=[plan.trims[0],plan.trims[1]];
+    }
+    await Shell.post('/api/bq/commit');
+    plan.applied=true;
+    // Remember where Step 3's filters end so Step 4 can merge/polish cleanly
+    fineBaseSlots=[0,0];
+    for(var fc=0;fc<2&&fc<a.channels.length;fc++){
+      var lastUsed=0;
+      for(var fi=0;fi<SLOTS;fi++)if(a.channels[fc][fi].type!==T_BYPASS||a.channels[fc][fi].invert)lastUsed=fi+1;
+      fineBaseSlots[fc]=lastUsed;
+    }
+    renderStepsBar();
+    var st=getSteps();
+    $('step-actions').innerHTML=
+      "<button class='btn btn-ok btn-lg' onclick='goStep("+(st.length-1)+")'>Next: Verify &amp; Fine-Tune Together &rarr;</button>"+
+      "<button class='btn btn-secondary' onclick='revertEq()'>Undo</button>";
+    showMsg($('step-msg'),'<b>Applied &amp; saved!</b> Now run the combined sweep to verify phase alignment &amp; fine-tune.','ok');
+  }catch(e){
+    if(btn)btn.disabled=false;
+    showMsg($('step-msg'),'Apply failed: '+esc(e.message),'err');
+  }
+}
+
+/* ---- Step 4: Phase/Polarity Auto-Check + Combined Fine-Tuning ---- */
+function analyzeVerify(baseActions){
+  var fr=measMap.both;if(!fr){$('step-actions').innerHTML=baseActions;return;}
+  var sm6=smoothFR(fr,6),s=getSteps()[curStep],t=getTopo(),xo=getXo();
+  var mean=0,cnt=0,sq=0,i;
+  for(i=0;i<fr.f.length;i++)if(fr.f[i]>=s.lo&&fr.f[i]<=s.hi){mean+=sm6[i];cnt++;}
+  mean=cnt?mean/cnt:0;
+  for(i=0;i<fr.f.length;i++)if(fr.f[i]>=s.lo&&fr.f[i]<=s.hi){var d=sm6[i]-mean;sq+=d*d;}
+  var std=cnt?Math.sqrt(sq/cnt):0;
+
+  // 1. Check polarity/phase
+  var phaseIssue=false,phaseTxt='Aligned';
+  if(t==='biamp'||t==='sub21'){
+    var xoA=bandAvg(fr,sm6,xo*0.71,xo*1.41),loA=bandAvg(fr,sm6,xo*0.35,xo*0.7),hiA=bandAvg(fr,sm6,xo*1.42,xo*2.8);
+    if(xoA!==null&&loA!==null&&hiA!==null){
+      var dip=((loA+hiA)/2)-xoA;
+      if(dip>4.0){
+        phaseIssue=true;
+        phaseTxt='Dip '+(-dip).toFixed(1)+' dB @ '+xo+' Hz';
+        showMsg($('phase-warn'),
+          '<b>Possible inverted polarity detected!</b> There is a '+(-dip).toFixed(1)+
+          ' dB cancellation dip near '+xo+' Hz. '+
+          "<button class='btn btn-primary btn-sm' onclick='autoInvertAndPrompt()'>Auto-Invert Output B Polarity</button>",
+          'warn');
+      }else{
+        phaseTxt='Aligned ('+(dip>=0?'-':'+')+Math.abs(dip).toFixed(1)+' dB)';
+      }
+    }
+  }else if(t==='stereo'&&measMap.left&&measMap.right){
+    var smL=smoothFR(measMap.left,6),smR=smoothFR(measMap.right,6);
+    var bBoth=bandAvg(fr,sm6,60,250),bL=bandAvg(measMap.left,smL,60,250),bR=bandAvg(measMap.right,smR,60,250);
+    if(bBoth!==null&&bL!==null&&bR!==null&&bBoth<Math.max(bL,bR)-1.5){
+      phaseIssue=true;
+      phaseTxt='Bass cancellation detected';
+      showMsg($('phase-warn'),
+        '<b>Possible reversed speaker wiring (L/R out of phase)!</b> Combined bass (60–250 Hz) is quieter than a single speaker. '+
+        "<button class='btn btn-primary btn-sm' onclick='autoInvertAndPrompt()'>Auto-Invert Right Channel Polarity</button>",
+        'warn');
+    }
+  }
+
+  // 2. If phase is OK and residual flatness > 1.3 dB, compute surgical fine-tune polish filters
+  var acts=baseActions;
+  finePlan=null;
+  if(!phaseIssue&&eqSupported&&bqData&&std>1.3&&fr.snr>=15&&fr.pk<=-0.5){
+    var sr=(bqData.amps[0]&&bqData.amps[0].rate)||bqData.rate||44100;
+    // Surgical Q >= 1.2, max 3 bands, stricter prune (0.12) so we only add stages when truly needed
+    var fRes=runAutoEq(fr,sr,s.lo,s.hi,3,2.5,5,false,1.2,0.12);
+    fRes.bands=fRes.bands.filter(function(b){return Math.abs(b.gain)>=1.0;});
+    if(fRes.bands.length&&fRes.after<fRes.before-0.25){
+      finePlan=fRes;
+      acts+="<button class='btn btn-ok btn-lg' id='fine-btn' onclick='applyFineTune()'>Apply Fine-Tune EQ ("+
+            fRes.before.toFixed(1)+" &rarr; "+fRes.after.toFixed(1)+" dB, "+fRes.bands.length+" band"+(fRes.bands.length>1?'s':'')+")</button>";
+    }
+  }
+  $('step-actions').innerHTML=acts;
+  $('summary').innerHTML=
+    '<div><label>Overall Flatness (1/6-oct)</label><b>&plusmn;'+std.toFixed(1)+' dB</b></div>'+
+    '<div><label>Phase / Polarity</label><b>'+esc(phaseTxt)+'</b></div>'+
+    '<div><label>Signal-to-Noise</label><b>'+fr.snr.toFixed(0)+' dB</b></div>';
+  $('summary').style.display='grid';
+}
+
+async function autoInvertAndPrompt(){
+  if(!bqData||!bqData.amps||!bqData.amps.length)return;
+  var a=bqData.amps[0],chIdx=a.ganged?0:1;
+  var chain=JSON.parse(JSON.stringify(a.channels[chIdx]));
+  chain[0].invert=!chain[0].invert;
+  try{
+    await Shell.post('/api/bq',{dev:0,ch:chIdx,filters:chain});
+    await Shell.post('/api/bq/commit');
+    a.channels[chIdx]=chain;
+    prevVerify=measMap.both;
+    showMsg($('phase-warn'),
+      '<b>Output B polarity '+(chain[0].invert?'inverted':'restored')+' and saved!</b> Click <b>Re-measure</b> below to confirm the cancellation dip is gone.',
+      'ok');
+    drawFR();
+  }catch(e){showMsg($('phase-warn'),'Could not invert polarity: '+esc(e.message),'err');}
+}
+
+var fineBaseSlots=null;
+async function applyFineTune(){
+  if(!finePlan||!bqData||!bqData.amps||!bqData.amps.length)return;
+  var btn=$('fine-btn');if(btn)btn.disabled=true;
+  var a=bqData.amps[0],t=getTopo(),xo=getXo();
+  if(!fineBaseSlots){
+    fineBaseSlots=[0,0];
+    for(var fc=0;fc<2&&fc<a.channels.length;fc++){
+      var lu=0;for(var fi=0;fi<SLOTS;fi++)if(a.channels[fc][fi].type!==T_BYPASS||a.channels[fc][fi].invert)lu=fi+1;
+      fineBaseSlots[fc]=lu;
+    }
+  }
+  function mergeOrAdd(ch,adds,baseIdx){
+    var changed=0;
+    for(var aIdx=0;aIdx<adds.length;aIdx++){
+      var nb=adds[aIdx],merged=false;
+      // If a previous Step-4 fine-tune filter is within +/-20% freq, update it in place instead of stacking
+      for(var i=baseIdx;i<SLOTS;i++){
+        if(ch[i].type===T_PEAK_Q&&!ch[i].invert&&Math.abs(Math.log(nb.freq/ch[i].freq))<0.2){
+          var ng=Math.round(clamp(ch[i].gain+nb.gain,-6,3.5)*2)/2;
+          if(Math.abs(ng)<0.5){ch[i]=blankBq();}
+          else{ch[i].gain=ng;ch[i].freq=Math.round((ch[i].freq+nb.freq)/2);ch[i].q=Math.round(clamp((ch[i].q+nb.q)/2,1.2,8)*100)/100;}
+          changed++;merged=true;break;
+        }
+      }
+      if(!merged){
+        for(var j=0;j<SLOTS;j++){
+          if(ch[j].type===T_BYPASS&&!ch[j].invert){ch[j]=nb;changed++;break;}
+        }
+      }
+    }
+    return changed;
+  }
+  try{
+    var applied=0;
+    if(t==='biamp'||t==='sub21'){
+      var c0=JSON.parse(JSON.stringify(a.channels[0])),c1=JSON.parse(JSON.stringify(a.channels[1]));
+      var add0=finePlan.bands.filter(function(b){return b.freq<=xo;});
+      var add1=finePlan.bands.filter(function(b){return b.freq>xo;});
+      var n0=mergeOrAdd(c0,add0,fineBaseSlots[0]),n1=mergeOrAdd(c1,add1,fineBaseSlots[1]);
+      if(n0){await Shell.post('/api/bq',{dev:0,ch:0,filters:c0});a.channels[0]=c0;applied+=n0;}
+      if(n1){await Shell.post('/api/bq',{dev:0,ch:1,filters:c1});a.channels[1]=c1;applied+=n1;}
+    }else{
+      for(var ci=0;ci<(a.ganged?1:2);ci++){
+        var ch=JSON.parse(JSON.stringify(a.channels[ci]));
+        var nc=mergeOrAdd(ch,finePlan.bands,fineBaseSlots[ci]);
+        if(nc){await Shell.post('/api/bq',{dev:0,ch:ci,filters:ch});a.channels[ci]=ch;applied+=nc;}
+      }
+    }
+    if(!applied){
+      showMsg($('step-msg'),'<b>No free EQ slots left</b> on the target channel(s). Re-run Steps 1&ndash;3 for a fresh calibration.','warn');
+      return;
+    }
+    await Shell.post('/api/bq/commit');
+    prevVerify=measMap.both;
+    showMsg($('step-msg'),'<b>Fine-tune EQ applied &amp; saved!</b> Click <b>Re-measure</b> to verify the final curve.','ok');
+  }catch(e){
+    if(btn)btn.disabled=false;
+    showMsg($('step-msg'),'Fine-tune failed: '+esc(e.message),'err');
+  }
+}
+
+async function revertEq(){
+  try{
+    await Shell.post('/api/bq/revert');
+    bqData=await Shell.get('/api/bq');
+    showMsg($('step-msg'),'Reverted to previously saved flash tuning.','info');
+  }catch(e){showMsg($('step-msg'),'Revert failed: '+esc(e.message),'err');}
+}
+
+/* ---- Plot ---- */
+function drawFR(){
+  var cv=$('fr-cv'),ctx=cv.getContext('2d'),W=cv.width,H=cv.height;
+  var padL=68,padR=22,padT=20,padB=40,pw=W-padL-padR,ph=H-padT-padB;
+  ctx.clearRect(0,0,W,H);
+  var f0=20,f1=20000,yMin=-24,yMax=24;
+  function fx(f){return padL+Math.log(f/f0)/Math.log(f1/f0)*pw;}
+  function fy(d){return padT+(yMax-d)/(yMax-yMin)*ph;}
+
+  ctx.strokeStyle='rgba(255,255,255,0.08)';ctx.lineWidth=1;
+  ctx.fillStyle='#888';ctx.font='18px -apple-system,system-ui,sans-serif';
+  [20,50,100,200,500,1000,2000,5000,10000,20000].forEach(function(f){
+    var x=fx(f);ctx.beginPath();ctx.moveTo(x,padT);ctx.lineTo(x,padT+ph);ctx.stroke();
+    ctx.textAlign='center';ctx.fillText(f>=1000?(f/1000)+'k':String(f),x,H-12);
+  });
+  for(var d=yMin;d<=yMax;d+=6){
+    var y=fy(d);ctx.strokeStyle=d===0?'rgba(255,255,255,0.22)':'rgba(255,255,255,0.08)';
+    ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(padL+pw,y);ctx.stroke();
+    ctx.textAlign='right';ctx.fillText((d>0?'+':'')+d+' dB',padL-8,y+6);
+  }
+  var t=getTopo();
+  if(t==='biamp'||t==='sub21'){
+    var xo=getXo(),xx=fx(xo);
+    ctx.save();ctx.strokeStyle='rgba(210,153,34,0.45)';ctx.setLineDash([6,6]);ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.moveTo(xx,padT);ctx.lineTo(xx,padT+ph);ctx.stroke();
+    ctx.fillStyle='#d29922';ctx.textAlign='left';ctx.font='14px -apple-system,system-ui,sans-serif';
+    ctx.fillText('XO '+xo+' Hz',xx+6,padT+16);ctx.restore();
+  }
+
+  var oct=parseInt($('sm-oct').value,10)||6,s=getSteps()[curStep],leg='';
+  function plotRaw(fr,color,lw,refOverride){
+    if(!fr)return 0;
+    var sm=smoothFR(fr,oct);
+    var ref=refOverride!==undefined?refOverride:(bandAvg(fr,sm,Math.max(fr.f[0],200),Math.min(fr.f[fr.f.length-1],4000))||0);
+    ctx.strokeStyle=color;ctx.lineWidth=lw;ctx.beginPath();
+    var st=false,i;
+    for(i=0;i<fr.f.length;i++){
+      if(fr.f[i]<f0||fr.f[i]>f1)continue;
+      var x=fx(fr.f[i]),y=fy(clamp(sm[i]-ref,yMin,yMax));
+      if(!st){ctx.moveTo(x,y);st=true;}else ctx.lineTo(x,y);
+    }
+    ctx.stroke();return ref;
+  }
+
+  if(s.kind==='apply'&&plan){
+    plan.channels.forEach(function(c,idx){
+      var m=measMap[c.ch===0?(t==='mono'?'both':'left'):'right'];
+      plotRaw(m,idx===0?'rgba(233,69,96,0.55)':'rgba(88,166,255,0.55)',2,c.res.postLevel);
+      ctx.strokeStyle='#3fb950';ctx.lineWidth=3;ctx.beginPath();
+      var st=false,i;
+      for(i=0;i<c.res.predF.length;i++){
+        var hz=c.res.predF[i];if(hz<c.res.lo||hz>c.res.hi)continue;
+        var x=fx(hz),y=fy(clamp(c.res.predDb[i]-c.res.postLevel,yMin,yMax));
+        if(!st){ctx.moveTo(x,y);st=true;}else ctx.lineTo(x,y);
+      }
+      ctx.stroke();
+    });
+    leg="<span><i style='background:rgba(233,69,96,0.7)'></i>Before (Measured)</span>"+
+        "<span><i style='background:#3fb950'></i>Predicted After EQ</span>";
+  }else{
+    if(s.id==='verify'&&prevVerify){
+      plotRaw(prevVerify,'#58a6ff',2);
+      leg+="<span><i style='background:#58a6ff'></i>Previous</span>";
+    }
+    var fr=measMap[s.ch];
+    if(fr){
+      plotRaw(fr,'#e94560',3);
+      leg+="<span><i style='background:#e94560'></i>"+esc(fr.label)+'</span>';
+      if(s.id==='verify'&&finePlan){
+        ctx.strokeStyle='#3fb950';ctx.lineWidth=2.5;ctx.beginPath();
+        var st2=false,i;
+        for(i=0;i<finePlan.predF.length;i++){
+          var hz=finePlan.predF[i];if(hz<finePlan.lo||hz>finePlan.hi)continue;
+          var x=fx(hz),y=fy(clamp(finePlan.predDb[i]-finePlan.postLevel,yMin,yMax));
+          if(!st2){ctx.moveTo(x,y);st2=true;}else ctx.lineTo(x,y);
+        }
+        ctx.stroke();
+        leg+="<span><i style='background:#3fb950'></i>Predicted Fine-Tune</span>";
+      }
+    }else if(!leg){
+      leg="<span style='color:#666'>Click Measure above to plot response</span>";
+    }
+  }
+  $('legend').innerHTML=leg;
+}
+
+function exportTxt(){
+  var s=getSteps()[curStep],fr=measMap[s.ch]||measMap.both||measMap.left||measMap.right;
+  if(!fr)return;
+  var sm=smoothFR(fr,6),ref=bandAvg(fr,sm,300,3000)||0;
+  var out='* airplay-esp32 Room Calibration ('+fr.label+')\n* Freq(Hz)\tSPL(dB)\n';
+  for(var i=0;i<fr.f.length;i++)out+=fr.f[i].toFixed(2)+'\t'+(sm[i]-ref).toFixed(3)+'\n';
+  var url=URL.createObjectURL(new Blob([out],{type:'text/plain'}));
+  var a=document.createElement('a');a.href=url;a.download='measurement-'+(fr.ch||'all')+'.txt';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(url);},5000);
+}
+
+/* Stop sweep cleanly if user closes or navigates away mid-sweep */
+window.addEventListener('beforeunload',function(){
+  if(busy&&navigator.sendBeacon)navigator.sendBeacon('/api/sweep/stop');
+});
+
+window.onload=function(){
+  checkContext();
+  try{
+    var saved=JSON.parse(localStorage.getItem('airplay_cal_mic')||'null');
+    if(saved&&saved.text){cal=parseCalText(saved.text,saved.name);renderCalInfo();}
+  }catch(e){}
+  Shell.onStatus(function(s){
+    devStatus=s;
+    if(!busy)renderStep();
+  });
+  topoChanged();
+  Shell.info().then(function(i){
+    eqSupported=!!(i&&(i.eq_supported||i.sub_supported));
+    if(eqSupported)Shell.get('/api/bq').then(detectFromBq).catch(function(){});
+    if(i&&i.supply_mv>0)checkAnalogGain();
+  }).catch(function(){});
+};
+</script></body></html>

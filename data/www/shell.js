@@ -162,12 +162,12 @@ var devSub=el('span',null,' ');
 dev.appendChild(devName);dev.appendChild(devSub);
 nav.appendChild(dev);
 var links={};
-[['/','Speaker'],['/network','Network'],['/bq','Equaliser'],['/hardware','Hardware']]
+[['/','Speaker'],['/network','Network'],['/bq','Equaliser'],['/calibrate','Calibrate'],['/hardware','Hardware']]
 .forEach(function(p){
   var a=el('a',p[0]===here?'on':null,p[1]);
   a.href=p[0];
-  // Only boards with an equaliser show it; that is known once info arrives.
-  if(p[0]==='/bq'&&here!=='/bq')a.hidden=true;
+  // Only boards with an equaliser or sweep support show these; known once info arrives.
+  if((p[0]==='/bq'||p[0]==='/calibrate')&&here!==p[0])a.hidden=true;
   links[p[0]]=a;
   nav.appendChild(a);
 });
@@ -208,6 +208,7 @@ info().then(function(i){
   else if(i.hf_supported||i.hf1_supported||i.hf3_supported){
     links['/bq'].href='/hf';links['/bq'].hidden=false;
   }
+  if(i.sweep_supported){links['/calibrate'].hidden=false;}
   if(i.firmware_version)devSub.textContent=i.firmware_version;
 }).catch(function(){});
 
@@ -243,7 +244,7 @@ function bindVolume(range,label){
 bindVolume(volRange,volVal);
 
 /* ---- status ---- */
-var SOURCES={airplay:'AirPlay',bluetooth:'Bluetooth',usb:'USB',sendspin:'Sendspin'};
+var SOURCES={airplay:'AirPlay',bluetooth:'Bluetooth',usb:'USB',sendspin:'Sendspin',sweep:'Test sweep'};
 var listeners=[];
 var last=null;
 var legacy=false;
