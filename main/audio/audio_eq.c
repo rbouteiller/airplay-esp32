@@ -133,6 +133,7 @@ static bool s_ganged = true;
 static _Atomic int s_mix = AUDIO_EQ_MIX_STEREO;
 static float s_trim_db[AUDIO_EQ_CHANNELS];
 static bool s_mute[AUDIO_EQ_CHANNELS];
+static bool s_temp_mute[AUDIO_EQ_CHANNELS];
 static uint32_t s_rate = CONFIG_OUTPUT_SAMPLE_RATE_HZ;
 static float s_preamp_db;
 /* Set by audio_eq_init_blank(), for an amplifier whose volume gives the cut
@@ -344,8 +345,9 @@ static float design(uint32_t rate, eq_config_t *cfg) {
   bool unity_gain = true;
   for (int ch = 0; ch < AUDIO_EQ_CHANNELS; ch++) {
     float db = pre_db + s_trim_db[ch];
-    cfg->in_gain[ch] = s_mute[ch] ? 0.0f : powf(10.0f, db / 20.0f);
-    if (s_mute[ch] || db != 0.0f) {
+    bool muted = s_mute[ch] || s_temp_mute[ch];
+    cfg->in_gain[ch] = muted ? 0.0f : powf(10.0f, db / 20.0f);
+    if (muted || db != 0.0f) {
       unity_gain = false;
     }
   }
@@ -926,8 +928,8 @@ void audio_eq_set_temp_mute(int ch, bool mute) {
     return;
   }
   xSemaphoreTake(s_mutex, portMAX_DELAY);
-  if (mute != s_mute[ch]) {
-    s_mute[ch] = mute;
+  if (mute != s_temp_mute[ch]) {
+    s_temp_mute[ch] = mute;
     redesign();
   }
   xSemaphoreGive(s_mutex);

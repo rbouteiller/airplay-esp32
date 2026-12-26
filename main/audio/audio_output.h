@@ -108,6 +108,11 @@ uint32_t audio_output_get_sample_rate(void);
 int audio_output_get_source_rate(void);
 
 /**
+ * True when the software EQ runs in the active output pipeline.
+ */
+bool audio_output_uses_software_eq(void);
+
+/**
  * Notify the output of the source sample rate (from AirPlay ANNOUNCE).
  * The resampler is re-initialized if the rate changes.
  */

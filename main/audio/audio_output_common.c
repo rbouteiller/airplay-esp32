@@ -121,6 +121,10 @@ __attribute__((weak)) int audio_output_get_source_rate(void) {
   return 44100;
 }
 
+__attribute__((weak)) bool audio_output_uses_software_eq(void) {
+  return false;
+}
+
 __attribute__((weak)) uint32_t audio_output_get_underruns(void) {
   return 0;
 }

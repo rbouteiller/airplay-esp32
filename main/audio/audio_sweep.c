@@ -119,8 +119,8 @@ static void restore_mutes(bool saved, int amp_count,
   }
 #endif
 #ifdef CONFIG_SOFTWARE_EQ
-  audio_eq_set_temp_mute(0, prev[0][0]);
-  audio_eq_set_temp_mute(1, prev[0][1]);
+  audio_eq_set_temp_mute(0, false);
+  audio_eq_set_temp_mute(1, false);
 #else
   (void)amp_count;
   (void)prev;
@@ -159,17 +159,16 @@ static bool apply_isolation_mutes(audio_sweep_channel_t ch, int *out_amp_count,
   }
 #endif
 #ifdef CONFIG_SOFTWARE_EQ
-  // Volatile RAM-only mute so mono-mix software EQ isolates the target output
-  // without persisting mute state to NVS/flash.
-  prev[0][0] = audio_eq_get_mute(0);
-  prev[0][1] = audio_eq_get_mute(1);
-  audio_eq_set_temp_mute(0, ch != AUDIO_SWEEP_CH_LEFT);
-  audio_eq_set_temp_mute(1, ch != AUDIO_SWEEP_CH_RIGHT);
-  return true;
-#else
+  // Separate volatile mute mask so mono-mix software EQ isolates the target
+  // output without touching persisted user mute state or NVS/flash.
+  if (audio_output_uses_software_eq()) {
+    audio_eq_set_temp_mute(0, ch != AUDIO_SWEEP_CH_LEFT);
+    audio_eq_set_temp_mute(1, ch != AUDIO_SWEEP_CH_RIGHT);
+    return true;
+  }
+#endif
   (void)prev;
   return false;
-#endif
 }
 
 static void sweep_finish_cleanup(void) {
