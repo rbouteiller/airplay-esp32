@@ -33,6 +33,7 @@
 #include "audio_delay.h"
 #include "audio_latency.h"
 #include "audio_output.h"
+#include "audio_sweep.h"
 #include "esp_app_desc.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -182,12 +183,22 @@ bool web_request_trusted(httpd_req_t *req) {
 
   len = httpd_req_get_hdr_value_len(req, "Origin");
   if (len > 0) {
-    static const char scheme[] = "http://";
+    static const char http_scheme[] = "http://";
+    static const char https_scheme[] = "https://";
     if (len >= sizeof(origin) ||
         httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) !=
-            ESP_OK ||
-        strncasecmp(origin, scheme, sizeof(scheme) - 1) != 0 ||
-        strcasecmp(origin + sizeof(scheme) - 1, host) != 0) {
+            ESP_OK) {
+      ESP_LOGW(TAG, "Refused %s: bad Origin header", req->uri);
+      return false;
+    }
+    const char *origin_host = NULL;
+    if (strncasecmp(origin, http_scheme, sizeof(http_scheme) - 1) == 0) {
+      origin_host = origin + sizeof(http_scheme) - 1;
+    } else if (strncasecmp(origin, https_scheme, sizeof(https_scheme) - 1) ==
+               0) {
+      origin_host = origin + sizeof(https_scheme) - 1;
+    }
+    if (!origin_host || strcasecmp(origin_host, host) != 0) {
       ESP_LOGW(TAG, "Refused %s: Origin %s is another site", req->uri, origin);
       return false;
     }
@@ -285,6 +296,7 @@ static const static_file_t STATIC_FILES[] = {
     {"/speedtest", "/spiffs/www/network.html", "text/html"},
     {"/logs", "/spiffs/www/logs.html", "text/html"},
     {"/hardware", "/spiffs/www/hardware.html", "text/html"},
+    {"/calibrate", "/spiffs/www/calibrate.html", "text/html"},
     {"/app.css", "/spiffs/www/app.css", "text/css; charset=utf-8"},
     {"/shell.js", "/spiffs/www/shell.js", "text/javascript; charset=utf-8"},
 };
@@ -1504,8 +1516,9 @@ static esp_err_t ota_update_handler(httpd_req_t *req) {
     return ESP_FAIL;
   }
 
-  // Stop AirPlay to free resources during OTA
+  // Stop AirPlay and any active sweep to free resources during OTA
   ESP_LOGI(TAG, "Stopping AirPlay for OTA update");
+  audio_sweep_stop();
   rtsp_server_stop();
 
   esp_err_t err = ota_start_from_http(req);
@@ -1708,6 +1721,7 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   cJSON_AddBoolToObject(info, "sendspin_supported", false);
 #endif
 
+  cJSON_AddBoolToObject(info, "sweep_supported", true);
   cJSON_AddItemToObject(json, "info", info);
   cJSON_AddBoolToObject(json, "success", true);
 
@@ -1734,6 +1748,8 @@ static const char *source_name(playback_source_t source) {
     return "usb";
   case PLAYBACK_SOURCE_SENDSPIN:
     return "sendspin";
+  case PLAYBACK_SOURCE_SWEEP:
+    return "sweep";
   default:
     return "";
   }
@@ -3972,6 +3988,146 @@ static esp_err_t bq_readback_handler(httpd_req_t *req) {
 
 #endif /* HAS_BQ_API */
 
+static const char *sweep_channel_name(audio_sweep_channel_t ch) {
+  switch (ch) {
+  case AUDIO_SWEEP_CH_LEFT:
+    return "left";
+  case AUDIO_SWEEP_CH_RIGHT:
+    return "right";
+  default:
+    return "both";
+  }
+}
+
+static cJSON *sweep_status_to_json(const audio_sweep_status_t *st) {
+  cJSON *json = cJSON_CreateObject();
+  cJSON_AddBoolToObject(json, "success", true);
+  cJSON_AddBoolToObject(json, "active", st->active);
+  cJSON_AddNumberToObject(json, "rate_hz", st->rate_hz);
+  cJSON_AddNumberToObject(json, "f_start", st->f_start_hz);
+  cJSON_AddNumberToObject(json, "f_end", st->f_end_hz);
+  cJSON_AddNumberToObject(json, "duration_s", st->duration_s);
+  cJSON_AddNumberToObject(json, "level_dbfs", st->level_dbfs);
+  cJSON_AddStringToObject(json, "channel", sweep_channel_name(st->channel));
+  cJSON_AddNumberToObject(json, "pre_silence_ms", st->pre_silence_ms);
+  cJSON_AddNumberToObject(json, "post_silence_ms", st->post_silence_ms);
+  cJSON_AddNumberToObject(json, "total_ms", st->total_ms);
+  cJSON_AddNumberToObject(json, "elapsed_ms", st->elapsed_ms);
+  return json;
+}
+
+static esp_err_t sweep_get_handler(httpd_req_t *req) {
+  audio_sweep_status_t st;
+  audio_sweep_get_status(&st);
+  cJSON *json = sweep_status_to_json(&st);
+  char *json_str = cJSON_PrintUnformatted(json);
+  cJSON_Delete(json);
+  if (!json_str) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  return ESP_OK;
+}
+
+static esp_err_t sweep_post_handler(httpd_req_t *req) {
+  audio_sweep_config_t cfg;
+  audio_sweep_default_config(&cfg);
+
+  if (req->content_len > 0) {
+    char *body = recv_body(req, 512);
+    if (!body) {
+      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Body too large");
+      return ESP_FAIL;
+    }
+    cJSON *json = cJSON_Parse(body);
+    free(body);
+    if (!json) {
+      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+      return ESP_FAIL;
+    }
+    const cJSON *v = cJSON_GetObjectItem(json, "f_start");
+    if (cJSON_IsNumber(v)) {
+      cfg.f_start_hz = (float)v->valuedouble;
+    }
+    v = cJSON_GetObjectItem(json, "f_end");
+    if (cJSON_IsNumber(v)) {
+      cfg.f_end_hz = (float)v->valuedouble;
+    }
+    v = cJSON_GetObjectItem(json, "duration_s");
+    if (cJSON_IsNumber(v)) {
+      cfg.duration_s = (float)v->valuedouble;
+    }
+    v = cJSON_GetObjectItem(json, "level_dbfs");
+    if (cJSON_IsNumber(v)) {
+      cfg.level_dbfs = (float)v->valuedouble;
+    }
+    v = cJSON_GetObjectItem(json, "pre_silence_ms");
+    if (cJSON_IsNumber(v) && v->valuedouble >= 0) {
+      cfg.pre_silence_ms = (uint32_t)v->valuedouble;
+    }
+    v = cJSON_GetObjectItem(json, "post_silence_ms");
+    if (cJSON_IsNumber(v) && v->valuedouble >= 0) {
+      cfg.post_silence_ms = (uint32_t)v->valuedouble;
+    }
+    v = cJSON_GetObjectItem(json, "isolate_output");
+    if (cJSON_IsBool(v)) {
+      cfg.isolate_output = cJSON_IsTrue(v);
+    }
+    v = cJSON_GetObjectItem(json, "channel");
+    if (cJSON_IsString(v) && v->valuestring) {
+      if (strcasecmp(v->valuestring, "left") == 0 ||
+          strcasecmp(v->valuestring, "a") == 0) {
+        cfg.channel = AUDIO_SWEEP_CH_LEFT;
+      } else if (strcasecmp(v->valuestring, "right") == 0 ||
+                 strcasecmp(v->valuestring, "b") == 0) {
+        cfg.channel = AUDIO_SWEEP_CH_RIGHT;
+      } else {
+        cfg.channel = AUDIO_SWEEP_CH_BOTH;
+      }
+    }
+    cJSON_Delete(json);
+  }
+
+  audio_sweep_status_t st;
+  esp_err_t err = audio_sweep_start(&cfg, &st);
+  if (err == ESP_ERR_INVALID_STATE) {
+    httpd_resp_set_status(req, "409 Conflict");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(
+        req, "{\"success\":false,\"error\":\"Another audio source or sweep is "
+             "already playing. Pause playback first.\"}");
+    return ESP_OK;
+  }
+  if (err != ESP_OK) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, esp_err_to_name(err));
+    return ESP_FAIL;
+  }
+
+  cJSON *json = sweep_status_to_json(&st);
+  char *json_str = cJSON_PrintUnformatted(json);
+  cJSON_Delete(json);
+  if (!json_str) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  return ESP_OK;
+}
+
+static esp_err_t sweep_stop_handler(httpd_req_t *req) {
+  audio_sweep_stop();
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_sendstr(req, "{\"success\":true}");
+  return ESP_OK;
+}
+
 esp_err_t web_server_start(uint16_t port) {
   if (s_server) {
     ESP_LOGW(TAG, "Web server already running");
@@ -3991,7 +4147,7 @@ esp_err_t web_server_start(uint16_t port) {
   // Slots are allocated up front and httpd_register_uri_handler failures are
   // unchecked, so an undercount silently drops whatever registers last, which
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
-  config.max_uri_handlers = 52; // 46 here + /ws/logs, plus 5 spare
+  config.max_uri_handlers = 56; // 50 here + /ws/logs, plus 5 spare
 #ifdef CONFIG_BT_A2DP_ENABLE
   config.max_uri_handlers += 2; // bluetooth mode get/post
 #endif
@@ -4274,6 +4430,19 @@ esp_err_t web_server_start(uint16_t port) {
                                   .handler = bt_mode_post_handler};
   register_uri(&bt_mode_post_uri);
 #endif
+
+  httpd_uri_t sweep_get_uri = {
+      .uri = "/api/sweep", .method = HTTP_GET, .handler = sweep_get_handler};
+  register_uri(&sweep_get_uri);
+
+  httpd_uri_t sweep_post_uri = {
+      .uri = "/api/sweep", .method = HTTP_POST, .handler = sweep_post_handler};
+  register_uri(&sweep_post_uri);
+
+  httpd_uri_t sweep_stop_uri = {.uri = "/api/sweep/stop",
+                                .method = HTTP_POST,
+                                .handler = sweep_stop_handler};
+  register_uri(&sweep_stop_uri);
 
 #ifdef CONFIG_SENDSPIN_ENABLE
   httpd_uri_t sendspin_mode_get_uri = {.uri = "/api/sendspin/mode",

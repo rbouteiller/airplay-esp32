@@ -97,6 +97,22 @@ esp_err_t audio_output_write_pcm(const void *data, size_t bytes,
 void audio_output_set_sample_rate(uint32_t rate);
 
 /**
+ * Current hardware output sample rate in Hz (e.g. 44100 or 48000).
+ */
+uint32_t audio_output_get_sample_rate(void);
+
+/**
+ * Current source sample rate in Hz (configured via
+ * audio_output_set_source_rate).
+ */
+int audio_output_get_source_rate(void);
+
+/**
+ * True when the software EQ runs in the active output pipeline.
+ */
+bool audio_output_uses_software_eq(void);
+
+/**
  * Notify the output of the source sample rate (from AirPlay ANNOUNCE).
  * The resampler is re-initialized if the rate changes.
  */
