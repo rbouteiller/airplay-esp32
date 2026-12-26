@@ -15,6 +15,10 @@
 #include "dac_tas58xx.h"
 #endif
 
+#ifdef CONFIG_SOFTWARE_EQ
+#include "audio_eq.h"
+#endif
+
 #ifdef CONFIG_BT_A2DP_ENABLE
 #include "a2dp_sink.h"
 #endif
@@ -106,10 +110,17 @@ static void restore_mutes(bool saved, int amp_count,
     return;
   }
 #ifdef CONFIG_DAC_TAS58XX
-  for (int dev = 0; dev < amp_count && dev < SWEEP_MAX_AMPS; dev++) {
-    dac_tas58xx_set_ch_mute(dev, 0, prev[dev][0]);
-    dac_tas58xx_set_ch_mute(dev, 1, prev[dev][1]);
+  if (amp_count > 0) {
+    for (int dev = 0; dev < amp_count && dev < SWEEP_MAX_AMPS; dev++) {
+      dac_tas58xx_set_ch_mute(dev, 0, prev[dev][0]);
+      dac_tas58xx_set_ch_mute(dev, 1, prev[dev][1]);
+    }
+    return;
   }
+#endif
+#ifdef CONFIG_SOFTWARE_EQ
+  audio_eq_set_temp_mute(0, prev[0][0]);
+  audio_eq_set_temp_mute(1, prev[0][1]);
 #else
   (void)amp_count;
   (void)prev;
@@ -146,12 +157,19 @@ static bool apply_isolation_mutes(audio_sweep_channel_t ch, int *out_amp_count,
     *out_amp_count = dev_count;
     return true;
   }
+#endif
+#ifdef CONFIG_SOFTWARE_EQ
+  // Volatile RAM-only mute so mono-mix software EQ isolates the target output
+  // without persisting mute state to NVS/flash.
+  prev[0][0] = audio_eq_get_mute(0);
+  prev[0][1] = audio_eq_get_mute(1);
+  audio_eq_set_temp_mute(0, ch != AUDIO_SWEEP_CH_LEFT);
+  audio_eq_set_temp_mute(1, ch != AUDIO_SWEEP_CH_RIGHT);
+  return true;
 #else
   (void)prev;
-#endif
-  // Non-TAS58xx (including software-EQ boards): channel isolation is handled
-  // in-memory by audio_sweep_read() without touching persistent mute state.
   return false;
+#endif
 }
 
 static void sweep_finish_cleanup(void) {

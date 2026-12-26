@@ -921,6 +921,18 @@ bool audio_eq_get_mute(int ch) {
   return ch >= 0 && ch < AUDIO_EQ_CHANNELS && s_mute[ch];
 }
 
+void audio_eq_set_temp_mute(int ch, bool mute) {
+  if (s_mutex == NULL || ch < 0 || ch >= AUDIO_EQ_CHANNELS) {
+    return;
+  }
+  xSemaphoreTake(s_mutex, portMAX_DELAY);
+  if (mute != s_mute[ch]) {
+    s_mute[ch] = mute;
+    redesign();
+  }
+  xSemaphoreGive(s_mutex);
+}
+
 float audio_eq_get_preamp_db(void) {
   return s_preamp_db;
 }

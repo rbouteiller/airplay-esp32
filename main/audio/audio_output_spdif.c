@@ -441,6 +441,10 @@ void spdif_output_set_source_rate(int rate) {
   }
 }
 
+int spdif_output_get_source_rate(void) {
+  return source_rate;
+}
+
 uint32_t spdif_output_get_hardware_latency_us(void) {
   // A model of the depth measured below, for where there is no measurement:
   // right after a blocking write the ring is N descriptors ahead, less the

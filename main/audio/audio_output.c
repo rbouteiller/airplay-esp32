@@ -820,6 +820,9 @@ uint32_t audio_output_get_sample_rate(void) {
 }
 
 int audio_output_get_source_rate(void) {
+  if (s_spdif) {
+    return spdif_output_get_source_rate();
+  }
   return source_rate;
 }
 
