@@ -32,9 +32,10 @@ typedef struct __attribute__((packed)) {
 } timing_packet_t;
 
 // Number of measurements to keep for stability
-#define TIMING_HISTORY_SIZE 8
-#define MIN_MEASUREMENTS    3
-#define TIMING_INTERVAL_MS  3000 // Send request every 3 seconds
+#define TIMING_HISTORY_SIZE     8
+#define MIN_MEASUREMENTS        3
+#define TIMING_INTERVAL_MS      3000 // Send request every 3 seconds once locked
+#define TIMING_FAST_INTERVAL_MS 200  // Poll quickly until initial lock
 
 #define NTP_STACK_SIZE 3072
 
@@ -186,14 +187,17 @@ static void ntp_task(void *pvParameters) {
   socklen_t addr_len;
 
   // Initial delay before first request
-  vTaskDelay(pdMS_TO_TICKS(300));
+  vTaskDelay(pdMS_TO_TICKS(50));
 
   TickType_t last_request = 0;
 
   while (ntp.running) {
-    // Send timing request periodically
+    // Send timing request periodically (fast until initial lock)
     TickType_t now = xTaskGetTickCount();
-    if (now - last_request >= pdMS_TO_TICKS(TIMING_INTERVAL_MS)) {
+    uint32_t interval_ms =
+        ntp.locked ? TIMING_INTERVAL_MS : TIMING_FAST_INTERVAL_MS;
+    if (last_request == 0 ||
+        (now - last_request) >= pdMS_TO_TICKS(interval_ms)) {
       send_timing_request();
       last_request = now;
     }
