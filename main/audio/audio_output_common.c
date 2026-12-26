@@ -117,6 +117,10 @@ __attribute__((weak)) uint32_t audio_output_get_sample_rate(void) {
   return CONFIG_OUTPUT_SAMPLE_RATE_HZ;
 }
 
+__attribute__((weak)) int audio_output_get_source_rate(void) {
+  return 44100;
+}
+
 __attribute__((weak)) uint32_t audio_output_get_underruns(void) {
   return 0;
 }

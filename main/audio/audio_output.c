@@ -819,6 +819,10 @@ uint32_t audio_output_get_sample_rate(void) {
   return s_output_rate;
 }
 
+int audio_output_get_source_rate(void) {
+  return source_rate;
+}
+
 uint32_t audio_output_get_hardware_latency_us(void) {
   if (s_spdif) {
     return spdif_output_get_hardware_latency_us();

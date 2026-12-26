@@ -2941,37 +2941,6 @@ window.onload=function(){
     return h;
   })();
   load().then(function(){
-    /* Pick up a measurement handed over from /calibrate, if one is waiting. */
-    try{
-      var raw=sessionStorage.getItem('airplay_cal_meas');
-      if(raw){
-        sessionStorage.removeItem('airplay_cal_meas');
-        var cm=JSON.parse(raw);
-        if(cm&&Array.isArray(cm.f)&&Array.isArray(cm.db)&&cm.f.length>=16){
-          if(data&&data.amps&&data.amps[amp]&&!isGanged(data.amps[amp])){
-            if(cm.channel==='left')ch=0;
-            else if(cm.channel==='right')ch=1;
-            drawTabs();loadRows();
-          }
-          meas={f:cm.f,db:cm.db};
-          panelShow('aeq');
-          $('aeq-keep').value=aeqDefaultKeep();
-          if(cm.fitLo>0)$('aeq-lo').value=Math.round(cm.fitLo);
-          if(cm.fitHi>0)$('aeq-hi').value=Math.round(cm.fitHi);
-          aeqRoomSync();
-          $('aeq-run').disabled=false;
-          var ro=aeqRolloff(meas),msg='Loaded measurement'+(cm.label?' ('+cm.label+')':'')+
-            ': '+meas.f.length+' points, '+Math.round(meas.f[0])+' Hz to '+
-            Math.round(meas.f[meas.f.length-1])+' Hz.';
-          if(ro>meas.f[0]*1.05)
-            msg+=' Output is already 10 dB down by '+Math.round(ro)+
-              ' Hz; starting the fit at or above that stops filters and boost being'+
-              ' spent where the driver cannot follow.';
-          $('aeq-msg').textContent=msg;
-          drawLegend();plot();
-        }
-      }
-    }catch(e){}
     /* Only to name exported files, so it waits its turn behind the tuning
        rather than taking another socket alongside it. */
     fetch('/api/system/info').then(function(r){return r.json();})

@@ -102,6 +102,12 @@ void audio_output_set_sample_rate(uint32_t rate);
 uint32_t audio_output_get_sample_rate(void);
 
 /**
+ * Current source sample rate in Hz (configured via
+ * audio_output_set_source_rate).
+ */
+int audio_output_get_source_rate(void);
+
+/**
  * Notify the output of the source sample rate (from AirPlay ANNOUNCE).
  * The resampler is re-initialized if the rate changes.
  */

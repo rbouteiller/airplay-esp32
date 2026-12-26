@@ -15,8 +15,8 @@
 #include "dac_tas58xx.h"
 #endif
 
-#ifdef CONFIG_SOFTWARE_EQ
-#include "audio_eq.h"
+#ifdef CONFIG_BT_A2DP_ENABLE
+#include "a2dp_sink.h"
 #endif
 
 #define TAG "audio_sweep"
@@ -31,13 +31,16 @@
 #define SWEEP_FADE_IN_MS    20U
 #define SWEEP_FADE_OUT_MS   10U
 #define SWEEP_CLEANUP_STACK 3072
+#define SWEEP_MAX_AMPS      2
 
 static const double kTwoPi = 6.28318530717958647692;
 
 typedef struct {
   bool active;
   bool stopping;
+  bool cleanup_pending;
   uint32_t rate_hz;
+  int prev_source_rate;
   float f_start_hz;
   float f_end_hz;
   float duration_s;
@@ -63,9 +66,11 @@ typedef struct {
   bool drive_left;
   bool drive_right;
 
-  // Saved per-output mute state for bi-amp / mono-mix isolation
+  // Saved per-output mute state for bi-amp / mono-mix isolation (TAS58xx
+  // RAM-only)
   bool mutes_saved;
-  bool prev_mute[2];
+  int muted_amp_count;
+  bool prev_mute[SWEEP_MAX_AMPS][2];
 } sweep_state_t;
 
 static sweep_state_t s_sweep;
@@ -95,67 +100,80 @@ void audio_sweep_default_config(audio_sweep_config_t *cfg) {
   cfg->isolate_output = true;
 }
 
-static void restore_mutes(bool saved, const bool prev[2]) {
+static void restore_mutes(bool saved, int amp_count,
+                          const bool prev[SWEEP_MAX_AMPS][2]) {
   if (!saved) {
     return;
   }
 #ifdef CONFIG_DAC_TAS58XX
-  if (dac_tas58xx_get_device_count() >= 1) {
-    dac_tas58xx_set_ch_mute(0, 0, prev[0]);
-    dac_tas58xx_set_ch_mute(0, 1, prev[1]);
-    return;
+  for (int dev = 0; dev < amp_count && dev < SWEEP_MAX_AMPS; dev++) {
+    dac_tas58xx_set_ch_mute(dev, 0, prev[dev][0]);
+    dac_tas58xx_set_ch_mute(dev, 1, prev[dev][1]);
   }
-#endif
-#ifdef CONFIG_SOFTWARE_EQ
-  audio_eq_set_mute(0, prev[0]);
-  audio_eq_set_mute(1, prev[1]);
 #else
+  (void)amp_count;
   (void)prev;
 #endif
 }
 
-static bool apply_isolation_mutes(audio_sweep_channel_t ch, bool prev[2]) {
+static bool apply_isolation_mutes(audio_sweep_channel_t ch, int *out_amp_count,
+                                  bool prev[SWEEP_MAX_AMPS][2]) {
+  *out_amp_count = 0;
   if (ch == AUDIO_SWEEP_CH_BOTH) {
     return false;
   }
 #ifdef CONFIG_DAC_TAS58XX
-  if (dac_tas58xx_get_device_count() >= 1) {
+  int dev_count = dac_tas58xx_get_device_count();
+  if (dev_count >= 1) {
+    if (dev_count > SWEEP_MAX_AMPS) {
+      dev_count = SWEEP_MAX_AMPS;
+    }
     if (dac_tas58xx_is_pbtl(0)) {
       return false;
     }
-    prev[0] = dac_tas58xx_get_ch_mute(0, 0);
-    prev[1] = dac_tas58xx_get_ch_mute(0, 1);
-    dac_tas58xx_set_ch_mute(0, 0, ch != AUDIO_SWEEP_CH_LEFT);
-    dac_tas58xx_set_ch_mute(0, 1, ch != AUDIO_SWEEP_CH_RIGHT);
+    for (int dev = 0; dev < dev_count; dev++) {
+      prev[dev][0] = dac_tas58xx_get_ch_mute(dev, 0);
+      prev[dev][1] = dac_tas58xx_get_ch_mute(dev, 1);
+      if (dev == 0) {
+        dac_tas58xx_set_ch_mute(dev, 0, ch != AUDIO_SWEEP_CH_LEFT);
+        dac_tas58xx_set_ch_mute(dev, 1, ch != AUDIO_SWEEP_CH_RIGHT);
+      } else {
+        // Mute secondary amplifier(s) during single-channel isolation sweeps.
+        dac_tas58xx_set_ch_mute(dev, 0, true);
+        dac_tas58xx_set_ch_mute(dev, 1, true);
+      }
+    }
+    *out_amp_count = dev_count;
     return true;
   }
-#endif
-#ifdef CONFIG_SOFTWARE_EQ
-  prev[0] = audio_eq_get_mute(0);
-  prev[1] = audio_eq_get_mute(1);
-  audio_eq_set_mute(0, ch != AUDIO_SWEEP_CH_LEFT);
-  audio_eq_set_mute(1, ch != AUDIO_SWEEP_CH_RIGHT);
-  return true;
 #else
   (void)prev;
-  return false;
 #endif
+  // Non-TAS58xx (including software-EQ boards): channel isolation is handled
+  // in-memory by audio_sweep_read() without touching persistent mute state.
+  return false;
 }
 
 static void sweep_finish_cleanup(void) {
   bool mutes_saved = false;
-  bool prev_mute[2] = {false, false};
+  int amp_count = 0;
+  bool prev_mute[SWEEP_MAX_AMPS][2] = {{false, false}, {false, false}};
+  int prev_source_rate = 0;
   bool was_active = false;
 
   taskENTER_CRITICAL(&s_mux);
-  if (s_sweep.active || s_sweep.stopping) {
+  if (s_sweep.active || s_sweep.stopping || s_sweep.cleanup_pending) {
     was_active = true;
     mutes_saved = s_sweep.mutes_saved;
-    prev_mute[0] = s_sweep.prev_mute[0];
-    prev_mute[1] = s_sweep.prev_mute[1];
+    amp_count = s_sweep.muted_amp_count;
+    memcpy(prev_mute, s_sweep.prev_mute, sizeof(prev_mute));
+    prev_source_rate = s_sweep.prev_source_rate;
     s_sweep.mutes_saved = false;
+    s_sweep.muted_amp_count = 0;
+    s_sweep.prev_source_rate = 0;
     s_sweep.active = false;
     s_sweep.stopping = false;
+    s_sweep.cleanup_pending = false;
   }
   taskEXIT_CRITICAL(&s_mux);
 
@@ -164,7 +182,10 @@ static void sweep_finish_cleanup(void) {
   }
 
   audio_output_set_source(NULL);
-  restore_mutes(mutes_saved, prev_mute);
+  if (prev_source_rate > 0) {
+    audio_output_set_source_rate(prev_source_rate);
+  }
+  restore_mutes(mutes_saved, amp_count, prev_mute);
   playback_events_emit(PLAYBACK_SOURCE_SWEEP, PLAYBACK_EVENT_DISCONNECTED,
                        NULL);
   ESP_LOGI(TAG, "Sweep finished");
@@ -189,7 +210,8 @@ static size_t audio_sweep_read(int16_t *buffer, size_t samples) {
     s_sweep.stopping = true;
     if (xTaskCreate(sweep_cleanup_task, "sweep_done", SWEEP_CLEANUP_STACK, NULL,
                     4, NULL) != pdPASS) {
-      ESP_LOGW(TAG, "Could not spawn sweep cleanup task");
+      s_sweep.cleanup_pending = true;
+      ESP_LOGW(TAG, "Could not spawn sweep cleanup task; deferring cleanup");
     }
     return 0;
   }
@@ -275,9 +297,20 @@ esp_err_t audio_sweep_start(const audio_sweep_config_t *cfg,
     return ESP_ERR_INVALID_ARG;
   }
 
+  if (s_sweep.cleanup_pending) {
+    sweep_finish_cleanup();
+  }
+
   if (playback_events_any_playing()) {
     return ESP_ERR_INVALID_STATE;
   }
+
+#ifdef CONFIG_BT_A2DP_ENABLE
+  // When Bluetooth A2DP is connected it owns the I2S output directly.
+  if (bt_a2dp_sink_is_connected()) {
+    return ESP_ERR_INVALID_STATE;
+  }
+#endif
 
   const uint32_t rate = audio_output_get_sample_rate();
   if (rate == 0) {
@@ -308,14 +341,16 @@ esp_err_t audio_sweep_start(const audio_sweep_config_t *cfg,
   s_sweep.stopping = false;
   taskEXIT_CRITICAL(&s_mux);
 
-  bool prev_mute[2] = {false, false};
+  bool prev_mute[SWEEP_MAX_AMPS][2] = {{false, false}, {false, false}};
+  int amp_count = 0;
   bool mutes_saved = false;
   if (cfg->isolate_output) {
-    mutes_saved = apply_isolation_mutes(ch, prev_mute);
+    mutes_saved = apply_isolation_mutes(ch, &amp_count, prev_mute);
   }
 
   // Match source_rate to the hardware output rate so playback_task bypasses
-  // resampling and emits exact Farina sweep phase.
+  // resampling and emits exact Farina sweep phase; restored on cleanup.
+  const int prev_source_rate = audio_output_get_source_rate();
   audio_output_set_source_rate((int)rate);
 
   const uint32_t pre_frames = (uint32_t)(((uint64_t)pre_ms * rate) / 1000ULL);
@@ -363,8 +398,9 @@ esp_err_t audio_sweep_start(const audio_sweep_config_t *cfg,
   s_sweep.drive_left = drive_both || ch == AUDIO_SWEEP_CH_LEFT;
   s_sweep.drive_right = drive_both || ch == AUDIO_SWEEP_CH_RIGHT;
   s_sweep.mutes_saved = mutes_saved;
-  s_sweep.prev_mute[0] = prev_mute[0];
-  s_sweep.prev_mute[1] = prev_mute[1];
+  s_sweep.muted_amp_count = amp_count;
+  memcpy(s_sweep.prev_mute, prev_mute, sizeof(prev_mute));
+  s_sweep.prev_source_rate = prev_source_rate;
   if (out_status) {
     fill_status_locked(out_status);
   }
@@ -397,6 +433,9 @@ bool audio_sweep_is_active(void) {
 void audio_sweep_get_status(audio_sweep_status_t *out_status) {
   if (!out_status) {
     return;
+  }
+  if (s_sweep.cleanup_pending) {
+    sweep_finish_cleanup();
   }
   taskENTER_CRITICAL(&s_mux);
   fill_status_locked(out_status);
