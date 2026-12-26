@@ -278,8 +278,16 @@ static size_t audio_sweep_read(int16_t *buffer, size_t samples) {
       }
       omega *= ratio;
     }
-    buffer[i * 2] = drive_l ? s : 0;
-    buffer[i * 2 + 1] = drive_r ? s : 0;
+    if (drive_l) {
+      buffer[i * 2] = s;
+    } else {
+      buffer[i * 2] = 0;
+    }
+    if (drive_r) {
+      buffer[i * 2 + 1] = s;
+    } else {
+      buffer[i * 2 + 1] = 0;
+    }
   }
 
   s_sweep.omega = omega;
