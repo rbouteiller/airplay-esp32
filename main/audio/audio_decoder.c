@@ -88,7 +88,7 @@ static int sample_rate_to_freq_idx(int sr) {
   for (int i = 0; i < 13; i++) {
     if (table[i] == sr) {
       return i;
-}
+    }
   }
   return 4; // default fallback to: 44100 Hz
 }
