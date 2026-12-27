@@ -253,9 +253,6 @@ bool audio_stream_decode_encoded_packet(audio_receiver_state_t *state,
 
   if (!state->decoder || !state->engine_v2_ready ||
       !audio_epoch_matches(&state->engine_v2.epoch, packet->epoch)) {
-
-    // Decoder was just reset — prime the overlap buffers on the next frames.
-    state->aac_prime_left = AAC_PRIME_FRAMES;
     xSemaphoreGive(state->decoder_mutex);
     return false;
   }
@@ -277,6 +274,8 @@ bool audio_stream_decode_encoded_packet(audio_receiver_state_t *state,
   if (decoded_samples <= 0) {
     (void)__atomic_add_fetch(&state->engine_v2.diag_decode_fail, 1U,
                              __ATOMIC_RELAXED);
+    // Decoder was just reset — prime the overlap buffers on the next frames.
+    state->aac_prime_left = AAC_PRIME_FRAMES;
     xSemaphoreGive(state->decoder_mutex);
     return false;
   }
