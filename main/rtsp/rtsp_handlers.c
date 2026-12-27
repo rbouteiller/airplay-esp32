@@ -1810,8 +1810,12 @@ static void parse_progress(const char *progress_str, uint32_t sample_rate,
       sample_rate = 44100; // Default sample rate
     }
 
-    meta->position_secs = (uint32_t)((current - start) / sample_rate);
-    meta->duration_secs = (uint32_t)((end - start) / sample_rate);
+    // RTP timestamps are 32 bits and wrap.  At a track change `current` can
+    // still lie just before `start`: that is the beginning of the track, not
+    // the huge number an unsigned difference makes of it.
+    const int32_t played = (int32_t)((uint32_t)current - (uint32_t)start);
+    meta->position_secs = played > 0 ? (uint32_t)played / sample_rate : 0;
+    meta->duration_secs = ((uint32_t)end - (uint32_t)start) / sample_rate;
 
     char pos_str[16], dur_str[16];
     format_time_mmss(meta->position_secs, pos_str, sizeof(pos_str));

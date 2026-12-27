@@ -20,6 +20,9 @@
 #define BPLIST_SET     0xC0
 #define BPLIST_DICT    0xD0
 
+// Far above what a sender's SETUP needs
+#define BPLIST_MAX_VISITS 1024U
+
 static uint64_t read_be_int(const uint8_t *data, size_t bytes) {
   uint64_t val = 0;
   for (size_t i = 0; i < bytes; i++) {
@@ -44,15 +47,31 @@ static bool bplist_parse_trailer(const uint8_t *plist, size_t plist_len,
   *top_object = read_be_int(trailer + 16, 8);
   *offset_table_offset = read_be_int(trailer + 24, 8);
 
+  // Every field here is attacker-controlled.  An object takes at least one
+  // byte, so bounding num_objects by the length keeps the index maths in range.
   return (*offset_size > 0 && *offset_size <= 8 && *ref_size > 0 &&
-          *ref_size <= 8 && *offset_table_offset < plist_len);
+          *ref_size <= 8 && *offset_table_offset < plist_len &&
+          *num_objects <= plist_len && *top_object < *num_objects &&
+          *num_objects * *offset_size <= plist_len - *offset_table_offset);
 }
 
-static uint64_t bplist_get_offset(const uint8_t *plist,
+// True if `count` items of `width` bytes fit between pos and the end.
+static bool bplist_fits(size_t plist_len, size_t pos, size_t count,
+                        size_t width) {
+  return pos <= plist_len && count <= (plist_len - pos) / width;
+}
+
+// Offset of object obj_idx, or UINT64_MAX if the index or the offset it names
+// lies outside the plist.  offset_table_offset is validated by the trailer.
+static uint64_t bplist_get_offset(const uint8_t *plist, size_t plist_len,
                                   uint64_t offset_table_offset,
                                   uint8_t offset_size, uint64_t obj_idx) {
+  if (obj_idx >= (plist_len - offset_table_offset) / offset_size) {
+    return UINT64_MAX;
+  }
   const uint8_t *entry = plist + offset_table_offset + obj_idx * offset_size;
-  return read_be_int(entry, offset_size);
+  const uint64_t offset = read_be_int(entry, offset_size);
+  return offset < plist_len ? offset : UINT64_MAX;
 }
 
 static bool bplist_read_string(const uint8_t *plist, size_t plist_len,
@@ -84,7 +103,7 @@ static bool bplist_read_string(const uint8_t *plist, size_t plist_len,
   }
 
   if (type == BPLIST_STRING) {
-    if (pos + len > plist_len || len >= out_capacity) {
+    if (!bplist_fits(plist_len, pos, len, 1) || len >= out_capacity) {
       return false;
     }
     memcpy(out, plist + pos, len);
@@ -93,8 +112,7 @@ static bool bplist_read_string(const uint8_t *plist, size_t plist_len,
   }
 
   if (type == BPLIST_UNICODE) {
-    size_t bytes = len * 2;
-    if (pos + bytes > plist_len || len >= out_capacity) {
+    if (!bplist_fits(plist_len, pos, len, 2) || len >= out_capacity) {
       return false;
     }
     for (size_t i = 0; i < len; i++) {
@@ -141,7 +159,7 @@ static bool bplist_read_data(const uint8_t *plist, size_t plist_len,
   }
 
   if (type == BPLIST_DATA) {
-    if (pos + len > plist_len || len > out_capacity) {
+    if (!bplist_fits(plist_len, pos, len, 1) || len > out_capacity) {
       return false;
     }
     memcpy(out, plist + pos, len);
@@ -180,7 +198,7 @@ static bool bplist_read_data_len(const uint8_t *plist, size_t plist_len,
   }
 
   if (type == BPLIST_DATA) {
-    if (pos + len > plist_len) {
+    if (!bplist_fits(plist_len, pos, len, 1)) {
       return false;
     }
     *out_len = len;
@@ -218,15 +236,14 @@ static bool bplist_read_string_len(const uint8_t *plist, size_t plist_len,
   }
 
   if (type == BPLIST_STRING) {
-    if (pos + len > plist_len) {
+    if (!bplist_fits(plist_len, pos, len, 1)) {
       return false;
     }
     *out_len = len;
     return true;
   }
   if (type == BPLIST_UNICODE) {
-    size_t bytes = len * 2;
-    if (pos + bytes > plist_len) {
+    if (!bplist_fits(plist_len, pos, len, 2)) {
       return false;
     }
     *out_len = len;
@@ -341,7 +358,7 @@ static bool bplist_find_data_in_dict(const uint8_t *plist, size_t plist_len,
   }
 
   size_t pos = dict_offset + header_len;
-  if (pos + dict_size * 2 * ref_size > plist_len) {
+  if (!bplist_fits(plist_len, pos, dict_size, 2U * ref_size)) {
     return false;
   }
 
@@ -350,16 +367,16 @@ static bool bplist_find_data_in_dict(const uint8_t *plist, size_t plist_len,
 
   for (size_t i = 0; i < dict_size; i++) {
     uint64_t key_idx = read_be_int(key_refs + i * ref_size, ref_size);
-    uint64_t key_offset =
-        bplist_get_offset(plist, offset_table_offset, offset_size, key_idx);
+    uint64_t key_offset = bplist_get_offset(
+        plist, plist_len, offset_table_offset, offset_size, key_idx);
 
     char found_key[64];
     if (bplist_read_string(plist, plist_len, key_offset, found_key,
                            sizeof(found_key))) {
       if (strcmp(found_key, key) == 0) {
         uint64_t val_idx = read_be_int(val_refs + i * ref_size, ref_size);
-        uint64_t val_offset =
-            bplist_get_offset(plist, offset_table_offset, offset_size, val_idx);
+        uint64_t val_offset = bplist_get_offset(
+            plist, plist_len, offset_table_offset, offset_size, val_idx);
         return bplist_read_data(plist, plist_len, val_offset, out_data,
                                 out_capacity, out_len);
       }
@@ -375,13 +392,13 @@ static bool bplist_find_data_recursive(const uint8_t *plist, size_t plist_len,
                                        uint8_t offset_size, uint8_t ref_size,
                                        const char *key, uint8_t *out_data,
                                        size_t out_capacity, size_t *out_len,
-                                       int depth) {
-  if (depth > 10) {
+                                       int depth, unsigned *visits) {
+  if (depth > 10 || (*visits)++ >= BPLIST_MAX_VISITS) {
     return false;
   }
 
-  uint64_t offset =
-      bplist_get_offset(plist, offset_table_offset, offset_size, obj_idx);
+  uint64_t offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                      offset_size, obj_idx);
   if (offset >= plist_len) {
     return false;
   }
@@ -398,7 +415,7 @@ static bool bplist_find_data_recursive(const uint8_t *plist, size_t plist_len,
     }
 
     size_t pos = offset + header_len;
-    if (pos + dict_size * 2 * ref_size > plist_len) {
+    if (!bplist_fits(plist_len, pos, dict_size, 2U * ref_size)) {
       return false;
     }
 
@@ -407,16 +424,16 @@ static bool bplist_find_data_recursive(const uint8_t *plist, size_t plist_len,
 
     for (size_t i = 0; i < dict_size; i++) {
       uint64_t key_idx = read_be_int(key_refs + i * ref_size, ref_size);
-      uint64_t key_offset =
-          bplist_get_offset(plist, offset_table_offset, offset_size, key_idx);
+      uint64_t key_offset = bplist_get_offset(
+          plist, plist_len, offset_table_offset, offset_size, key_idx);
 
       char found_key[64];
       if (bplist_read_string(plist, plist_len, key_offset, found_key,
                              sizeof(found_key))) {
         if (strcmp(found_key, key) == 0) {
           uint64_t val_idx = read_be_int(val_refs + i * ref_size, ref_size);
-          uint64_t val_offset = bplist_get_offset(plist, offset_table_offset,
-                                                  offset_size, val_idx);
+          uint64_t val_offset = bplist_get_offset(
+              plist, plist_len, offset_table_offset, offset_size, val_idx);
           return bplist_read_data(plist, plist_len, val_offset, out_data,
                                   out_capacity, out_len);
         }
@@ -425,9 +442,10 @@ static bool bplist_find_data_recursive(const uint8_t *plist, size_t plist_len,
 
     for (size_t i = 0; i < dict_size; i++) {
       uint64_t val_idx = read_be_int(val_refs + i * ref_size, ref_size);
-      if (bplist_find_data_recursive(
-              plist, plist_len, val_idx, offset_table_offset, offset_size,
-              ref_size, key, out_data, out_capacity, out_len, depth + 1)) {
+      if (bplist_find_data_recursive(plist, plist_len, val_idx,
+                                     offset_table_offset, offset_size, ref_size,
+                                     key, out_data, out_capacity, out_len,
+                                     depth + 1, visits)) {
         return true;
       }
     }
@@ -439,15 +457,15 @@ static bool bplist_find_data_recursive(const uint8_t *plist, size_t plist_len,
     }
 
     size_t pos = offset + header_len;
-    if (pos + count * ref_size > plist_len) {
+    if (!bplist_fits(plist_len, pos, count, ref_size)) {
       return false;
     }
 
     for (size_t i = 0; i < count; i++) {
       uint64_t idx = read_be_int(plist + pos + i * ref_size, ref_size);
-      if (bplist_find_data_recursive(plist, plist_len, idx, offset_table_offset,
-                                     offset_size, ref_size, key, out_data,
-                                     out_capacity, out_len, depth + 1)) {
+      if (bplist_find_data_recursive(
+              plist, plist_len, idx, offset_table_offset, offset_size, ref_size,
+              key, out_data, out_capacity, out_len, depth + 1, visits)) {
         return true;
       }
     }
@@ -472,8 +490,8 @@ bool bplist_find_data(const uint8_t *plist, size_t plist_len, const char *key,
     return false;
   }
 
-  uint64_t top_offset =
-      bplist_get_offset(plist, offset_table_offset, offset_size, top_object);
+  uint64_t top_offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                          offset_size, top_object);
   if (top_offset >= plist_len) {
     return false;
   }
@@ -501,9 +519,10 @@ bool bplist_find_data_deep(const uint8_t *plist, size_t plist_len,
   }
 
   (void)num_objects;
-  return bplist_find_data_recursive(plist, plist_len, top_object,
-                                    offset_table_offset, offset_size, ref_size,
-                                    key, out_data, out_capacity, out_len, 0);
+  unsigned visits = 0;
+  return bplist_find_data_recursive(
+      plist, plist_len, top_object, offset_table_offset, offset_size, ref_size,
+      key, out_data, out_capacity, out_len, 0, &visits);
 }
 
 bool bplist_find_int(const uint8_t *plist, size_t plist_len, const char *key,
@@ -522,8 +541,8 @@ bool bplist_find_int(const uint8_t *plist, size_t plist_len, const char *key,
     return false;
   }
 
-  uint64_t top_offset =
-      bplist_get_offset(plist, offset_table_offset, offset_size, top_object);
+  uint64_t top_offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                          offset_size, top_object);
   if (top_offset >= plist_len) {
     return false;
   }
@@ -549,7 +568,7 @@ bool bplist_find_int(const uint8_t *plist, size_t plist_len, const char *key,
     pos += len_bytes;
   }
 
-  if (pos + dict_size * 2 * ref_size > plist_len) {
+  if (!bplist_fits(plist_len, pos, dict_size, 2U * ref_size)) {
     return false;
   }
 
@@ -558,16 +577,16 @@ bool bplist_find_int(const uint8_t *plist, size_t plist_len, const char *key,
 
   for (size_t i = 0; i < dict_size; i++) {
     uint64_t key_idx = read_be_int(key_refs + i * ref_size, ref_size);
-    uint64_t key_offset =
-        bplist_get_offset(plist, offset_table_offset, offset_size, key_idx);
+    uint64_t key_offset = bplist_get_offset(
+        plist, plist_len, offset_table_offset, offset_size, key_idx);
 
     char found_key[64];
     if (bplist_read_string(plist, plist_len, key_offset, found_key,
                            sizeof(found_key))) {
       if (strcmp(found_key, key) == 0) {
         uint64_t val_idx = read_be_int(val_refs + i * ref_size, ref_size);
-        uint64_t val_offset =
-            bplist_get_offset(plist, offset_table_offset, offset_size, val_idx);
+        uint64_t val_offset = bplist_get_offset(
+            plist, plist_len, offset_table_offset, offset_size, val_idx);
         return bplist_read_int(plist, plist_len, val_offset, out_value);
       }
     }
@@ -592,8 +611,8 @@ bool bplist_find_real(const uint8_t *plist, size_t plist_len, const char *key,
     return false;
   }
 
-  uint64_t top_offset =
-      bplist_get_offset(plist, offset_table_offset, offset_size, top_object);
+  uint64_t top_offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                          offset_size, top_object);
   if (top_offset >= plist_len) {
     return false;
   }
@@ -619,7 +638,7 @@ bool bplist_find_real(const uint8_t *plist, size_t plist_len, const char *key,
     pos += len_bytes;
   }
 
-  if (pos + dict_size * 2 * ref_size > plist_len) {
+  if (!bplist_fits(plist_len, pos, dict_size, 2U * ref_size)) {
     return false;
   }
 
@@ -628,16 +647,16 @@ bool bplist_find_real(const uint8_t *plist, size_t plist_len, const char *key,
 
   for (size_t i = 0; i < dict_size; i++) {
     uint64_t key_idx = read_be_int(key_refs + i * ref_size, ref_size);
-    uint64_t key_offset =
-        bplist_get_offset(plist, offset_table_offset, offset_size, key_idx);
+    uint64_t key_offset = bplist_get_offset(
+        plist, plist_len, offset_table_offset, offset_size, key_idx);
 
     char found_key[64];
     if (bplist_read_string(plist, plist_len, key_offset, found_key,
                            sizeof(found_key))) {
       if (strcmp(found_key, key) == 0) {
         uint64_t val_idx = read_be_int(val_refs + i * ref_size, ref_size);
-        uint64_t val_offset =
-            bplist_get_offset(plist, offset_table_offset, offset_size, val_idx);
+        uint64_t val_offset = bplist_get_offset(
+            plist, plist_len, offset_table_offset, offset_size, val_idx);
         if (bplist_read_real(plist, plist_len, val_offset, out_value)) {
           return true;
         }
@@ -670,8 +689,8 @@ bool bplist_find_string(const uint8_t *plist, size_t plist_len, const char *key,
     return false;
   }
 
-  uint64_t top_offset =
-      bplist_get_offset(plist, offset_table_offset, offset_size, top_object);
+  uint64_t top_offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                          offset_size, top_object);
   if (top_offset >= plist_len) {
     return false;
   }
@@ -697,7 +716,7 @@ bool bplist_find_string(const uint8_t *plist, size_t plist_len, const char *key,
     pos += len_bytes;
   }
 
-  if (pos + dict_size * 2 * ref_size > plist_len) {
+  if (!bplist_fits(plist_len, pos, dict_size, 2U * ref_size)) {
     return false;
   }
 
@@ -706,16 +725,16 @@ bool bplist_find_string(const uint8_t *plist, size_t plist_len, const char *key,
 
   for (size_t i = 0; i < dict_size; i++) {
     uint64_t key_idx = read_be_int(key_refs + i * ref_size, ref_size);
-    uint64_t key_offset =
-        bplist_get_offset(plist, offset_table_offset, offset_size, key_idx);
+    uint64_t key_offset = bplist_get_offset(
+        plist, plist_len, offset_table_offset, offset_size, key_idx);
 
     char found_key[64];
     if (bplist_read_string(plist, plist_len, key_offset, found_key,
                            sizeof(found_key))) {
       if (strcmp(found_key, key) == 0) {
         uint64_t val_idx = read_be_int(val_refs + i * ref_size, ref_size);
-        uint64_t val_offset =
-            bplist_get_offset(plist, offset_table_offset, offset_size, val_idx);
+        uint64_t val_offset = bplist_get_offset(
+            plist, plist_len, offset_table_offset, offset_size, val_idx);
         return bplist_read_string(plist, plist_len, val_offset, out_str,
                                   out_capacity);
       }
@@ -747,8 +766,8 @@ bool bplist_get_streams_count(const uint8_t *plist, size_t plist_len,
     return false;
   }
 
-  uint64_t top_offset =
-      bplist_get_offset(plist, offset_table_offset, offset_size, top_object);
+  uint64_t top_offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                          offset_size, top_object);
   if (top_offset >= plist_len) {
     return false;
   }
@@ -756,8 +775,8 @@ bool bplist_get_streams_count(const uint8_t *plist, size_t plist_len,
   size_t streams_key_len = 0;
   uint64_t streams_key_offset = 0;
   for (uint64_t i = 0; i < num_objects; i++) {
-    uint64_t offset =
-        bplist_get_offset(plist, offset_table_offset, offset_size, i);
+    uint64_t offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                        offset_size, i);
     if (offset >= plist_len) {
       continue;
     }
@@ -799,7 +818,7 @@ bool bplist_get_streams_count(const uint8_t *plist, size_t plist_len,
     pos += len_bytes;
   }
 
-  if (pos + dict_size * 2 * ref_size > plist_len) {
+  if (!bplist_fits(plist_len, pos, dict_size, 2U * ref_size)) {
     return false;
   }
 
@@ -808,14 +827,17 @@ bool bplist_get_streams_count(const uint8_t *plist, size_t plist_len,
 
   for (size_t i = 0; i < dict_size; i++) {
     uint64_t key_idx = read_be_int(key_refs + i * ref_size, ref_size);
-    uint64_t key_offset =
-        bplist_get_offset(plist, offset_table_offset, offset_size, key_idx);
+    uint64_t key_offset = bplist_get_offset(
+        plist, plist_len, offset_table_offset, offset_size, key_idx);
 
     if (key_offset == streams_key_offset) {
       uint64_t val_idx = read_be_int(val_refs + i * ref_size, ref_size);
-      uint64_t val_offset =
-          bplist_get_offset(plist, offset_table_offset, offset_size, val_idx);
+      uint64_t val_offset = bplist_get_offset(
+          plist, plist_len, offset_table_offset, offset_size, val_idx);
 
+      if (val_offset >= plist_len) {
+        return false;
+      }
       uint8_t val_marker = plist[val_offset];
       if ((val_marker & 0xF0) != BPLIST_ARRAY) {
         return false;
@@ -868,8 +890,8 @@ bool bplist_get_stream_info(const uint8_t *plist, size_t plist_len,
     return false;
   }
 
-  uint64_t top_offset =
-      bplist_get_offset(plist, offset_table_offset, offset_size, top_object);
+  uint64_t top_offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                          offset_size, top_object);
   if (top_offset >= plist_len) {
     return false;
   }
@@ -877,8 +899,8 @@ bool bplist_get_stream_info(const uint8_t *plist, size_t plist_len,
   size_t streams_key_len = 0;
   uint64_t streams_key_offset = 0;
   for (uint64_t i = 0; i < num_objects; i++) {
-    uint64_t offset =
-        bplist_get_offset(plist, offset_table_offset, offset_size, i);
+    uint64_t offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                        offset_size, i);
     if (offset >= plist_len) {
       continue;
     }
@@ -920,7 +942,7 @@ bool bplist_get_stream_info(const uint8_t *plist, size_t plist_len,
     pos += len_bytes;
   }
 
-  if (pos + dict_size * 2 * ref_size > plist_len) {
+  if (!bplist_fits(plist_len, pos, dict_size, 2U * ref_size)) {
     return false;
   }
 
@@ -929,14 +951,17 @@ bool bplist_get_stream_info(const uint8_t *plist, size_t plist_len,
 
   for (size_t i = 0; i < dict_size; i++) {
     uint64_t key_idx = read_be_int(key_refs + i * ref_size, ref_size);
-    uint64_t key_offset =
-        bplist_get_offset(plist, offset_table_offset, offset_size, key_idx);
+    uint64_t key_offset = bplist_get_offset(
+        plist, plist_len, offset_table_offset, offset_size, key_idx);
 
     if (key_offset == streams_key_offset) {
       uint64_t val_idx = read_be_int(val_refs + i * ref_size, ref_size);
-      uint64_t val_offset =
-          bplist_get_offset(plist, offset_table_offset, offset_size, val_idx);
+      uint64_t val_offset = bplist_get_offset(
+          plist, plist_len, offset_table_offset, offset_size, val_idx);
 
+      if (val_offset >= plist_len) {
+        return false;
+      }
       uint8_t val_marker = plist[val_offset];
       if ((val_marker & 0xF0) != BPLIST_ARRAY) {
         return false;
@@ -954,15 +979,18 @@ bool bplist_get_stream_info(const uint8_t *plist, size_t plist_len,
       }
 
       size_t array_pos = val_offset + header_len;
-      if (array_pos + array_count * ref_size > plist_len) {
+      if (!bplist_fits(plist_len, array_pos, array_count, ref_size)) {
         return false;
       }
 
       uint64_t stream_idx =
           read_be_int(plist + array_pos + index * ref_size, ref_size);
-      uint64_t stream_offset = bplist_get_offset(plist, offset_table_offset,
-                                                 offset_size, stream_idx);
+      uint64_t stream_offset = bplist_get_offset(
+          plist, plist_len, offset_table_offset, offset_size, stream_idx);
 
+      if (stream_offset >= plist_len) {
+        return false;
+      }
       uint8_t stream_marker = plist[stream_offset];
       if ((stream_marker & 0xF0) != BPLIST_DICT) {
         return false;
@@ -976,7 +1004,8 @@ bool bplist_get_stream_info(const uint8_t *plist, size_t plist_len,
       }
 
       size_t stream_pos = stream_offset + stream_header_len;
-      if (stream_pos + stream_dict_size * 2 * ref_size > plist_len) {
+      if (!bplist_fits(plist_len, stream_pos, stream_dict_size,
+                       2U * ref_size)) {
         return false;
       }
 
@@ -988,7 +1017,7 @@ bool bplist_get_stream_info(const uint8_t *plist, size_t plist_len,
         uint64_t stream_key_idx =
             read_be_int(stream_key_refs + j * ref_size, ref_size);
         uint64_t stream_key_offset = bplist_get_offset(
-            plist, offset_table_offset, offset_size, stream_key_idx);
+            plist, plist_len, offset_table_offset, offset_size, stream_key_idx);
 
         char stream_key[32];
         if (!bplist_read_string(plist, plist_len, stream_key_offset, stream_key,
@@ -999,7 +1028,7 @@ bool bplist_get_stream_info(const uint8_t *plist, size_t plist_len,
         uint64_t stream_val_idx =
             read_be_int(stream_val_refs + j * ref_size, ref_size);
         uint64_t stream_val_offset = bplist_get_offset(
-            plist, offset_table_offset, offset_size, stream_val_idx);
+            plist, plist_len, offset_table_offset, offset_size, stream_val_idx);
 
         if (strcmp(stream_key, "type") == 0) {
           int64_t type_val = 0;
@@ -1045,8 +1074,8 @@ bool bplist_get_stream_kv_info(const uint8_t *plist, size_t plist_len,
     return false;
   }
 
-  uint64_t top_offset =
-      bplist_get_offset(plist, offset_table_offset, offset_size, top_object);
+  uint64_t top_offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                          offset_size, top_object);
   if (top_offset >= plist_len) {
     return false;
   }
@@ -1054,8 +1083,8 @@ bool bplist_get_stream_kv_info(const uint8_t *plist, size_t plist_len,
   size_t streams_key_len = 0;
   uint64_t streams_key_offset = 0;
   for (uint64_t i = 0; i < num_objects; i++) {
-    uint64_t offset =
-        bplist_get_offset(plist, offset_table_offset, offset_size, i);
+    uint64_t offset = bplist_get_offset(plist, plist_len, offset_table_offset,
+                                        offset_size, i);
     if (offset >= plist_len) {
       continue;
     }
@@ -1097,7 +1126,7 @@ bool bplist_get_stream_kv_info(const uint8_t *plist, size_t plist_len,
     pos += len_bytes;
   }
 
-  if (pos + dict_size * 2 * ref_size > plist_len) {
+  if (!bplist_fits(plist_len, pos, dict_size, 2U * ref_size)) {
     return false;
   }
 
@@ -1106,14 +1135,17 @@ bool bplist_get_stream_kv_info(const uint8_t *plist, size_t plist_len,
 
   for (size_t i = 0; i < dict_size; i++) {
     uint64_t key_idx = read_be_int(key_refs + i * ref_size, ref_size);
-    uint64_t key_offset =
-        bplist_get_offset(plist, offset_table_offset, offset_size, key_idx);
+    uint64_t key_offset = bplist_get_offset(
+        plist, plist_len, offset_table_offset, offset_size, key_idx);
 
     if (key_offset == streams_key_offset) {
       uint64_t val_idx = read_be_int(val_refs + i * ref_size, ref_size);
-      uint64_t val_offset =
-          bplist_get_offset(plist, offset_table_offset, offset_size, val_idx);
+      uint64_t val_offset = bplist_get_offset(
+          plist, plist_len, offset_table_offset, offset_size, val_idx);
 
+      if (val_offset >= plist_len) {
+        return false;
+      }
       uint8_t val_marker = plist[val_offset];
       if ((val_marker & 0xF0) != BPLIST_ARRAY) {
         return false;
@@ -1131,15 +1163,18 @@ bool bplist_get_stream_kv_info(const uint8_t *plist, size_t plist_len,
       }
 
       size_t array_pos = val_offset + header_len;
-      if (array_pos + array_count * ref_size > plist_len) {
+      if (!bplist_fits(plist_len, array_pos, array_count, ref_size)) {
         return false;
       }
 
       uint64_t stream_idx =
           read_be_int(plist + array_pos + index * ref_size, ref_size);
-      uint64_t stream_offset = bplist_get_offset(plist, offset_table_offset,
-                                                 offset_size, stream_idx);
+      uint64_t stream_offset = bplist_get_offset(
+          plist, plist_len, offset_table_offset, offset_size, stream_idx);
 
+      if (stream_offset >= plist_len) {
+        return false;
+      }
       uint8_t stream_marker = plist[stream_offset];
       if ((stream_marker & 0xF0) != BPLIST_DICT) {
         return false;
@@ -1153,7 +1188,8 @@ bool bplist_get_stream_kv_info(const uint8_t *plist, size_t plist_len,
       }
 
       size_t stream_pos = stream_offset + stream_header_len;
-      if (stream_pos + stream_dict_size * 2 * ref_size > plist_len) {
+      if (!bplist_fits(plist_len, stream_pos, stream_dict_size,
+                       2U * ref_size)) {
         return false;
       }
 
@@ -1166,7 +1202,7 @@ bool bplist_get_stream_kv_info(const uint8_t *plist, size_t plist_len,
         uint64_t stream_key_idx =
             read_be_int(stream_key_refs + j * ref_size, ref_size);
         uint64_t stream_key_offset = bplist_get_offset(
-            plist, offset_table_offset, offset_size, stream_key_idx);
+            plist, plist_len, offset_table_offset, offset_size, stream_key_idx);
 
         char stream_key[64];
         if (!bplist_read_string(plist, plist_len, stream_key_offset, stream_key,
@@ -1177,12 +1213,15 @@ bool bplist_get_stream_kv_info(const uint8_t *plist, size_t plist_len,
         uint64_t stream_val_idx =
             read_be_int(stream_val_refs + j * ref_size, ref_size);
         uint64_t stream_val_offset = bplist_get_offset(
-            plist, offset_table_offset, offset_size, stream_val_idx);
+            plist, plist_len, offset_table_offset, offset_size, stream_val_idx);
 
         bplist_kv_info_t *info = &out[*out_count];
         memset(info, 0, sizeof(*info));
         strlcpy(info->key, stream_key, sizeof(info->key));
 
+        if (stream_val_offset >= plist_len) {
+          return false;
+        }
         uint8_t stream_val_marker = plist[stream_val_offset];
         uint8_t stream_val_type = stream_val_marker & 0xF0;
 
@@ -1314,16 +1353,15 @@ typedef struct {
   uint64_t offset_table;
 } bplist_doc_t;
 
-// Offset of object `idx`, refusing indices outside the offset table: the
-// other readers here trust the plist, but /configure arrives from the network.
+// Offset of object `idx`, refusing indices outside the offset table
 static bool bplist_doc_object(const bplist_doc_t *doc, uint64_t idx,
                               uint64_t *offset) {
   if (idx >= doc->num_objects ||
       doc->offset_table + (idx + 1) * doc->offset_size > doc->len) {
     return false;
   }
-  *offset =
-      bplist_get_offset(doc->plist, doc->offset_table, doc->offset_size, idx);
+  *offset = bplist_get_offset(doc->plist, doc->len, doc->offset_table,
+                              doc->offset_size, idx);
   return *offset < doc->len;
 }
 
@@ -1339,7 +1377,8 @@ static bool bplist_doc_lookup(const bplist_doc_t *doc, uint64_t dict_offset,
     return false;
   }
   size_t pos = dict_offset + header;
-  if (count > doc->num_objects || pos + count * 2 * doc->ref_size > doc->len) {
+  if (count > doc->num_objects ||
+      !bplist_fits(doc->len, pos, count, 2U * doc->ref_size)) {
     return false;
   }
 

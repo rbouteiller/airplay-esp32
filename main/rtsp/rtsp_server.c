@@ -103,10 +103,12 @@ uint16_t airplay_rtsp_port(void) {
 static uint8_t *grow_buffer(uint8_t *old_buf, size_t old_size, size_t new_size,
                             size_t data_len) {
   (void)old_size;
+  // One spare byte: a message that fills the buffer is NUL-terminated just
+  // past it.
   uint8_t *new_buf =
-      heap_caps_malloc(new_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      heap_caps_malloc(new_size + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!new_buf) {
-    new_buf = malloc(new_size);
+    new_buf = malloc(new_size + 1);
   }
   if (!new_buf) {
     return NULL;
@@ -221,7 +223,7 @@ static void process_rtsp_buffer(client_slot_t *slot, uint8_t *buffer,
     }
 
     // Null-terminate so strcasestr in parse_raw_header won't read past
-    // the message boundary (buffer capacity > total_len).
+    // the message boundary (the allocation is capacity + 1).
     uint8_t saved = buffer[total_len];
     buffer[total_len] = '\0';
     if (!request_is_passive(buffer) && !claim_session(slot)) {
@@ -273,7 +275,7 @@ static void client_task(void *pvParameters) {
 
   // Allocate buffer
   size_t buf_capacity = RTSP_BUFFER_INITIAL;
-  uint8_t *buffer = malloc(buf_capacity);
+  uint8_t *buffer = malloc(buf_capacity + 1);
   if (!buffer) {
     ESP_LOGE(TAG, "Failed to allocate buffer");
     rtsp_conn_free(conn);
