@@ -88,6 +88,9 @@ jobs:
       - name: Test AirPlay binary plists (/info names, /configure)
         run: python3 tests/bplist/run.py
 
+      - name: Fuzz the binary plist parser
+        run: python3 tests/bplist_fuzz/run.py
+
       - name: Test the HomeKit pairing store and pair-add/remove/list
         run: python3 tests/hap_pairings/run.py
 
