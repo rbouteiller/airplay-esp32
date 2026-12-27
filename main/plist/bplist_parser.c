@@ -1353,8 +1353,7 @@ typedef struct {
   uint64_t offset_table;
 } bplist_doc_t;
 
-// Offset of object `idx`, refusing indices outside the offset table: the
-// other readers here trust the plist, but /configure arrives from the network.
+// Offset of object `idx`, refusing indices outside the offset table
 static bool bplist_doc_object(const bplist_doc_t *doc, uint64_t idx,
                               uint64_t *offset) {
   if (idx >= doc->num_objects ||
