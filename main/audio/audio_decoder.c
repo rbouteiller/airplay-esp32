@@ -86,8 +86,9 @@ static int sample_rate_to_freq_idx(int sr) {
   static const int table[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000,
                               22050, 16000, 12000, 11025, 8000,  7350};
   for (int i = 0; i < 13; i++) {
-    if (table[i] == sr)
+    if (table[i] == sr) {
       return i;
+}
   }
   return 4; // default fallback to: 44100 Hz
 }
