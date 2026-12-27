@@ -151,6 +151,14 @@ bool audio_timeline_is_nearly_full(audio_timeline_t *timeline);
 bool audio_timeline_phase_blocked(audio_timeline_t *timeline, uint32_t epoch,
                                   uint32_t rtp_start);
 
+/* True while the one slot `rtp_start` maps to is still held by an earlier block
+ * that has yet to play.  A free slot elsewhere in the ring is no use to this
+ * block, so producers must wait for this one rather than discard.  A holder
+ * that ends at or before `cursor_rtp` (when given) has been passed over and
+ * will never play: it is reclaimed. */
+bool audio_timeline_slot_busy(audio_timeline_t *timeline, uint32_t epoch,
+                              uint32_t rtp_start, const uint32_t *cursor_rtp);
+
 void audio_timeline_set_playback_floor(audio_timeline_t *timeline,
                                        uint32_t epoch, uint32_t floor_rtp);
 

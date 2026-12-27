@@ -381,6 +381,36 @@ bool audio_timeline_phase_blocked(audio_timeline_t *t, uint32_t epoch,
   return blocked;
 }
 
+bool audio_timeline_slot_busy(audio_timeline_t *t, uint32_t epoch,
+                              uint32_t rtp_start, const uint32_t *cursor_rtp) {
+  if (!t || !t->desc) {
+    return false;
+  }
+  bool busy = false;
+  portENTER_CRITICAL(&t->lock);
+  if (t->base_valid && t->base_epoch == epoch &&
+      rtp_diff(rtp_start, t->base_rtp) % (int32_t)t->frame_samples == 0) {
+    audio_timeline_desc_t *d = &t->desc[slot_index_for_start(t, rtp_start)];
+    if (d->writing || d->reading) {
+      busy = true;
+    } else if (d->used && d->epoch == epoch &&
+               rtp_diff(rtp_start, d->rtp_start) > 0) {
+      const uint32_t end = d->rtp_start + t->frame_samples;
+      if (cursor_rtp && rtp_diff(end, *cursor_rtp) <= 0) {
+        d->used = false;
+        if (t->count > 0U) {
+          t->count--;
+        }
+      } else {
+        busy = !(t->playback_floor_valid && t->playback_floor_epoch == epoch &&
+                 rtp_diff(end, t->playback_floor_rtp) <= 0);
+      }
+    }
+  }
+  portEXIT_CRITICAL(&t->lock);
+  return busy;
+}
+
 bool audio_timeline_wait_for_space(audio_timeline_t *t, uint32_t timeout_ms) {
   if (!t || !t->space_available) {
     return false;

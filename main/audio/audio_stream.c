@@ -291,6 +291,9 @@ bool audio_stream_decode_encoded_packet(audio_receiver_state_t *state,
   // not a break: the phone carries on from where it stopped, and muting there
   // cut a hole where its new frames joined the buffered ones.
   const uint32_t frame_samples = state->engine_v2.timeline.frame_samples;
+  const bool contiguous =
+      state->aac_diag_rtp_valid && state->aac_diag_epoch == packet->epoch &&
+      packet->rtp_timestamp - state->aac_diag_last_rtp == frame_samples;
   if (state->aac_diag_rtp_valid) {
     const int32_t delta =
         (int32_t)(packet->rtp_timestamp - state->aac_diag_last_rtp);
@@ -325,6 +328,13 @@ bool audio_stream_decode_encoded_packet(audio_receiver_state_t *state,
   uint32_t flush_until_ts = 0;
   if (audio_timing_take_deferred_flush(&state->timing, packet->rtp_timestamp,
                                        &flush_until_ts)) {
+    // The boundary rarely falls on a frame.  When this packet carries straight
+    // on from the last one, the block that straddles the boundary is already
+    // the new content (AutoMix sends it well before the boundary), so cut
+    // behind it instead of punching a hole.
+    if (contiguous) {
+      flush_until_ts = packet->rtp_timestamp;
+    }
     (void)audio_engine_v2_deferred_flush(&state->engine_v2, packet->epoch,
                                          flush_until_ts);
     state->blocks_read_in_sequence = 0;
