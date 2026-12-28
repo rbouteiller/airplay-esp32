@@ -121,8 +121,7 @@ static void apply_level(float db) {
 }
 
 // A level set on this device (buttons, web UI). An AirPlay session has to hear
-// about it as well as the DAC: on a DAC with no volume control of its own, the
-// session's level is what scales the samples.
+// about it as well as the DAC, so the sender's slider follows.
 static void set_local_level(float db) {
   apply_level(db);
   if (s_source == PLAYBACK_SOURCE_AIRPLAY) {
@@ -372,6 +371,18 @@ int playback_control_get_volume_percent(void) {
     return 0;
   }
   return playback_control_get_level_percent();
+}
+
+int32_t playback_control_get_volume_q15(void) {
+  if (s_muted) {
+    return 0;
+  }
+  float db;
+  (void)settings_get_volume(&db);
+  // Map -30..0 dB to 0..1, then square it for a perceptual curve.
+  const float level =
+      (clamp_volume(db) - VOLUME_MIN_DB) / (VOLUME_MAX_DB - VOLUME_MIN_DB);
+  return (int32_t)(level * level * 32768.0f);
 }
 
 int playback_control_get_level_percent(void) {

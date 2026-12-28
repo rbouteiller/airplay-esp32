@@ -39,6 +39,7 @@
 #include "socket_utils.h"
 #include "tlv8.h"
 
+#include "playback_control.h"
 #include "playback_events.h"
 #include "dacp_client.h"
 
@@ -1867,6 +1868,11 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
         if (vol) {
           float volume = strtof(vol + 7, NULL);
           ESP_LOGI(TAG, "SET_PARAMETER: volume=%.2f dB", volume);
+          // Turning the sender's volume lifts a mute made on this device;
+          // the sender's own mute (-144) leaves it in place.
+          if (volume > -30.0f) {
+            playback_control_set_muted(false);
+          }
           rtsp_conn_set_volume(conn, volume);
         }
       }

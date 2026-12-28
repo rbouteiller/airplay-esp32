@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "audio_output.h"
-#include "rtsp_server.h"
+#include "playback_control.h"
 
 #include "audio_delay.h"
 #include "audio_output_cursor.h"
@@ -461,8 +461,8 @@ static void playback_task(void *arg) {
                                               MAX_RESAMPLE_FRAMES);
         play_buf = resample_buf;
       }
-      const void *words =
-          process_pcm(play_buf, play_samples, airplay_get_volume_q15(), &out);
+      const void *words = process_pcm(play_buf, play_samples,
+                                      playback_control_get_volume_q15(), &out);
       feed_led(words, play_samples);
       output_stage_push(&s_stage, words, play_samples * OUT_FRAME_BYTES,
                         write_descs, NULL);
@@ -475,8 +475,8 @@ static void playback_task(void *arg) {
       // EQ tails and volume ramps carry on rather than freeze until the next
       // audio arrives.
       memset(pcm, 0, (size_t)FRAME_SAMPLES * 2 * sizeof(int16_t));
-      const void *words =
-          process_pcm(pcm, FRAME_SAMPLES, airplay_get_volume_q15(), &out);
+      const void *words = process_pcm(pcm, FRAME_SAMPLES,
+                                      playback_control_get_volume_q15(), &out);
       feed_led(words, FRAME_SAMPLES);
       output_stage_push(&s_stage, words,
                         (size_t)FRAME_SAMPLES * OUT_FRAME_BYTES, write_descs,
