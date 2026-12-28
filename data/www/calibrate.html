@@ -269,8 +269,9 @@ curStep=clamp(idx,0,st.length-1);
 renderStep();
 }
 function renderStep(){
+var st=getSteps(),s=st[curStep],t=getTopo(),has2=!!(bqData&&bqData.amps&&bqData.amps.length>1);
+$('route-fld').style.display=(has2&&(t==='biamp'||t==='sub21'))?'block':'none';
 renderStepsBar();
-var st=getSteps(),s=st[curStep],t=getTopo();
 $('step-title').textContent=s.title;
 $('step-desc').textContent=s.desc;
 $('summary').style.display='none';
@@ -324,9 +325,8 @@ drawFR();
 }
 function topoChanged(fromAuto){
 if(!fromAuto)userTouchedTopo=true;
-var t=getTopo(),has2=!!(bqData&&bqData.amps&&bqData.amps.length>1);
+var t=getTopo();
 $('xo-fld').style.display=(t==='biamp'||t==='sub21')?'block':'none';
-$('route-fld').style.display=(has2&&(t==='biamp'||t==='sub21'))?'block':'none';
 if(t==='sub21'&&num('topo-xo')>500)$('topo-xo').value='80';
 if(t==='biamp'&&num('topo-xo')<300)$('topo-xo').value='2200';
 curStep=0;measMap={};plan=null;finePlan=null;prevVerify=null;
@@ -425,12 +425,9 @@ if(micStream){micStream.getTracks().forEach(function(t){t.stop();});micStream=nu
 if(actx){try{actx.close();}catch(e){}actx=null;}
 var AC=window.AudioContext||window.webkitAudioContext;
 var ctx=new AC();if(ctx.state==='suspended')ctx.resume().catch(function(){});
-var cfg={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1};
+var cfg={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
 if(deviceId)cfg.deviceId={exact:deviceId};
-var req=navigator.mediaDevices.getUserMedia({audio:cfg}).catch(function(){
-return navigator.mediaDevices.getUserMedia({audio:deviceId?{deviceId:{exact:deviceId}}:true});
-});
-req.then(function(stream){
+navigator.mediaDevices.getUserMedia({audio:cfg}).then(function(stream){
 micStream=stream;actx=ctx;if(actx.state==='suspended')actx.resume();
 micSrc=actx.createMediaStreamSource(stream);
 analyser=actx.createAnalyser();analyser.fftSize=2048;
@@ -455,7 +452,7 @@ $('meter-fill').style.width=clamp((rmsDb+70)/70*100,0,100).toFixed(1)+'%';
 $('meter-db').textContent=pkDb>-1?'CLIPPING!':(rmsDb.toFixed(0)+' dBFS');
 meterRaf=requestAnimationFrame(tick);
 })();
-}).catch(function(e){showMsg($('step-msg'),'Mic error: '+esc(e.message),'err');});
+}).catch(function(e){try{ctx.close();}catch(_){}showMsg($('step-msg'),'Mic error: '+esc(e.message),'err');});
 }
 function startCapture(){
 recChunks=[];recording=true;
