@@ -50,6 +50,7 @@ typedef struct {
   float duration_s;
   float level_dbfs;
   audio_sweep_channel_t channel;
+  int8_t target_amp;
   uint32_t pre_silence_ms;
   uint32_t post_silence_ms;
 
@@ -102,6 +103,7 @@ void audio_sweep_default_config(audio_sweep_config_t *cfg) {
   cfg->pre_silence_ms = 400;
   cfg->post_silence_ms = 400;
   cfg->isolate_output = true;
+  cfg->amp = -1;
 }
 
 static void restore_mutes(bool saved, int amp_count,
@@ -127,10 +129,11 @@ static void restore_mutes(bool saved, int amp_count,
 #endif
 }
 
-static bool apply_isolation_mutes(audio_sweep_channel_t ch, int *out_amp_count,
+static bool apply_isolation_mutes(audio_sweep_channel_t ch, int8_t target_amp,
+                                  int *out_amp_count,
                                   bool prev[SWEEP_MAX_AMPS][2]) {
   *out_amp_count = 0;
-  if (ch == AUDIO_SWEEP_CH_BOTH) {
+  if (ch == AUDIO_SWEEP_CH_BOTH && target_amp < 0) {
     return false;
   }
 #ifdef CONFIG_DAC_TAS58XX
@@ -139,7 +142,25 @@ static bool apply_isolation_mutes(audio_sweep_channel_t ch, int *out_amp_count,
     if (dev_count > SWEEP_MAX_AMPS) {
       dev_count = SWEEP_MAX_AMPS;
     }
-    if (dac_tas58xx_is_pbtl(0)) {
+    if (target_amp >= 0 && target_amp < dev_count) {
+      for (int dev = 0; dev < dev_count; dev++) {
+        prev[dev][0] = dac_tas58xx_get_ch_mute(dev, 0);
+        prev[dev][1] = dac_tas58xx_get_ch_mute(dev, 1);
+        if (dev != target_amp) {
+          dac_tas58xx_set_ch_mute(dev, 0, true);
+          dac_tas58xx_set_ch_mute(dev, 1, true);
+        } else if (ch != AUDIO_SWEEP_CH_BOTH && !dac_tas58xx_is_pbtl(dev)) {
+          dac_tas58xx_set_ch_mute(dev, 0, ch != AUDIO_SWEEP_CH_LEFT);
+          dac_tas58xx_set_ch_mute(dev, 1, ch != AUDIO_SWEEP_CH_RIGHT);
+        } else {
+          dac_tas58xx_set_ch_mute(dev, 0, false);
+          dac_tas58xx_set_ch_mute(dev, 1, false);
+        }
+      }
+      *out_amp_count = dev_count;
+      return true;
+    }
+    if (ch == AUDIO_SWEEP_CH_BOTH || dac_tas58xx_is_pbtl(0)) {
       return false;
     }
     for (int dev = 0; dev < dev_count; dev++) {
@@ -161,7 +182,7 @@ static bool apply_isolation_mutes(audio_sweep_channel_t ch, int *out_amp_count,
 #ifdef CONFIG_SOFTWARE_EQ
   // Separate volatile mute mask so mono-mix software EQ isolates the target
   // output without touching persisted user mute state or NVS/flash.
-  if (audio_output_uses_software_eq()) {
+  if (ch != AUDIO_SWEEP_CH_BOTH && audio_output_uses_software_eq()) {
     audio_eq_set_temp_mute(0, ch != AUDIO_SWEEP_CH_LEFT);
     audio_eq_set_temp_mute(1, ch != AUDIO_SWEEP_CH_RIGHT);
     return true;
@@ -304,6 +325,7 @@ static void fill_status_locked(audio_sweep_status_t *out) {
   out->duration_s = s_sweep.duration_s;
   out->level_dbfs = s_sweep.level_dbfs;
   out->channel = s_sweep.channel;
+  out->amp = s_sweep.target_amp;
   out->pre_silence_ms = s_sweep.pre_silence_ms;
   out->post_silence_ms = s_sweep.post_silence_ms;
   out->total_ms = s_sweep.rate_hz > 0
@@ -356,6 +378,10 @@ esp_err_t audio_sweep_start(const audio_sweep_config_t *cfg,
   const audio_sweep_channel_t ch = (cfg->channel <= AUDIO_SWEEP_CH_RIGHT)
                                        ? cfg->channel
                                        : AUDIO_SWEEP_CH_BOTH;
+  int8_t target_amp = -1;
+  if (cfg->amp >= 0 && cfg->amp < SWEEP_MAX_AMPS) {
+    target_amp = cfg->amp;
+  }
 
   taskENTER_CRITICAL(&s_mux);
   if (s_sweep.active || s_sweep.stopping) {
@@ -370,7 +396,7 @@ esp_err_t audio_sweep_start(const audio_sweep_config_t *cfg,
   int amp_count = 0;
   bool mutes_saved = false;
   if (cfg->isolate_output) {
-    mutes_saved = apply_isolation_mutes(ch, &amp_count, prev_mute);
+    mutes_saved = apply_isolation_mutes(ch, target_amp, &amp_count, prev_mute);
   }
 
   // Match source_rate to the hardware output rate so playback_task bypasses
@@ -405,6 +431,7 @@ esp_err_t audio_sweep_start(const audio_sweep_config_t *cfg,
   s_sweep.duration_s = (float)actual_dur;
   s_sweep.level_dbfs = level;
   s_sweep.channel = ch;
+  s_sweep.target_amp = target_amp;
   s_sweep.pre_silence_ms = pre_ms;
   s_sweep.post_silence_ms = post_ms;
   s_sweep.pre_frames = pre_frames;

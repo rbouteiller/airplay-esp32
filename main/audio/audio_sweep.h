@@ -37,6 +37,9 @@ typedef struct {
    * Previous mute states are restored automatically on finish or stop.
    */
   bool isolate_output;
+  /** Target amplifier index on multi-amp boards (-1 = all amps, 0 = Amp 1, 1 =
+   * Amp 2). */
+  int8_t amp;
 } audio_sweep_config_t;
 
 typedef struct {
@@ -47,6 +50,7 @@ typedef struct {
   float duration_s;
   float level_dbfs;
   audio_sweep_channel_t channel;
+  int8_t amp;
   uint32_t pre_silence_ms;
   uint32_t post_silence_ms;
   uint32_t total_ms;

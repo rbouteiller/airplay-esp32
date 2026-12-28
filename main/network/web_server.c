@@ -4009,6 +4009,7 @@ static cJSON *sweep_status_to_json(const audio_sweep_status_t *st) {
   cJSON_AddNumberToObject(json, "duration_s", st->duration_s);
   cJSON_AddNumberToObject(json, "level_dbfs", st->level_dbfs);
   cJSON_AddStringToObject(json, "channel", sweep_channel_name(st->channel));
+  cJSON_AddNumberToObject(json, "amp", st->amp);
   cJSON_AddNumberToObject(json, "pre_silence_ms", st->pre_silence_ms);
   cJSON_AddNumberToObject(json, "post_silence_ms", st->post_silence_ms);
   cJSON_AddNumberToObject(json, "total_ms", st->total_ms);
@@ -4076,6 +4077,13 @@ static esp_err_t sweep_post_handler(httpd_req_t *req) {
     v = cJSON_GetObjectItem(json, "isolate_output");
     if (cJSON_IsBool(v)) {
       cfg.isolate_output = cJSON_IsTrue(v);
+    }
+    v = cJSON_GetObjectItem(json, "amp");
+    if (cJSON_IsNumber(v)) {
+      int a = (int)v->valuedouble;
+      if (a >= -1 && a <= 1) {
+        cfg.amp = (int8_t)a;
+      }
     }
     v = cJSON_GetObjectItem(json, "channel");
     if (cJSON_IsString(v) && v->valuestring) {
