@@ -106,6 +106,9 @@ jobs:
       - name: Test the DAC delay presets and the output latency sum
         run: python3 tests/dac_dispatch/run.py
 
+      - name: Test the software volume for every source, and mute
+        run: python3 tests/playback_volume/run.py
+
       - name: Test how far a TAS58xx filter chain lifts full scale
         run: python3 tests/tas58xx_peak/run.py
 
