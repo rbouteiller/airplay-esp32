@@ -15,6 +15,8 @@ set( SRC_FILES
     "audio/audio_timeline.c"
     "audio/audio_scheduler.c"
     "audio/audio_engine_v2.c"
+    "audio/audio_declick.c"
+    "audio/audio_rt_log.c"
     "audio/audio_decode_worker.c"
     "audio/audio_crypto.c"
     "audio/audio_resample.c"

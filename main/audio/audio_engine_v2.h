@@ -10,6 +10,7 @@
 #include "esp_err.h"
 
 #include "audio_clock_map.h"
+#include "audio_declick.h"
 #include "audio_epoch.h"
 #include "audio_receiver.h"
 #include "audio_scheduler.h"
@@ -58,6 +59,17 @@ typedef struct {
   int64_t start_watchdog_report_us;
   uint32_t start_watchdog_epoch;
   uint32_t start_watchdog_anchor_rtp;
+
+  /* Fades the stream in and out where the scheduler starts and stops it, so
+   * a pause, skip or seek does not click.  Render (playback task) only. */
+  audio_declick_t declick;
+  /* Samples of rendered stream audio at full scale (+/-32767): the decoder
+   * clipped, or the track itself is clipped.  Render only. */
+  uint64_t clipped_samples;
+  uint64_t clipped_samples_logged;
+  /* Blocks of a new RTP phase turned away in a row while nothing plays (see
+   * audio_engine_v2_push_pcm_wait()).  Decode task only. */
+  uint32_t phase_drop_run;
 
   /* Short publication gate shared by epoch changes and PCM insertion. */
   portMUX_TYPE publish_lock;

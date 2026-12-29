@@ -76,6 +76,9 @@ jobs:
       - name: Test the PTP offset filter
         run: python3 tests/ptp_clock/run.py
 
+      - name: Test the start/stop fade
+        run: python3 tests/audio_declick/run.py
+
       - name: Test software EQ against a reference
         run: python3 tests/audio_eq/run.py
 
