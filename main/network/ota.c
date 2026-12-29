@@ -13,6 +13,37 @@
 
 static const char *TAG = "ota";
 
+psa_status_t hash_psram_image(const uint8_t *psram_buf, size_t len,
+                              psa_algorithm_t alg, uint8_t *hash_out,
+                              size_t hash_out_size, size_t *hash_len) {
+  const size_t CHUNK_SIZE = 8192; // 8 KB internal DMA buffer
+  uint8_t *dma_buf =
+      heap_caps_malloc(CHUNK_SIZE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!dma_buf) {
+    return PSA_ERROR_INSUFFICIENT_MEMORY;
+  }
+
+  psa_hash_operation_t op = PSA_HASH_OPERATION_INIT;
+  psa_status_t status = psa_hash_setup(&op, alg);
+
+  size_t offset = 0;
+  while (status == PSA_SUCCESS && offset < len) {
+    size_t n = (len - offset > CHUNK_SIZE) ? CHUNK_SIZE : (len - offset);
+    memcpy(dma_buf, psram_buf + offset, n);
+    status = psa_hash_update(&op, dma_buf, n);
+    offset += n;
+  }
+
+  if (status == PSA_SUCCESS) {
+    status = psa_hash_finish(&op, hash_out, hash_out_size, hash_len);
+  } else {
+    psa_hash_abort(&op);
+  }
+
+  heap_caps_free(dma_buf);
+  return status;
+}
+
 /**
  * Validate an in-memory firmware image before writing to flash.
  * Checks: minimum size, magic byte, segment count, and SHA-256 digest
@@ -50,7 +81,7 @@ static esp_err_t ota_validate_image(const uint8_t *image, size_t len) {
     uint8_t computed_hash[32];
     size_t computed_hash_len = 0;
     psa_crypto_init();
-    if (psa_hash_compute(PSA_ALG_SHA_256, image, data_len, computed_hash,
+    if (hash_psram_image(image, data_len, PSA_ALG_SHA_256, computed_hash,
                          sizeof(computed_hash),
                          &computed_hash_len) != PSA_SUCCESS) {
       ESP_LOGE(TAG, "SHA-256 hash computation failed");
