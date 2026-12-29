@@ -815,6 +815,25 @@ void audio_output_set_source_rate(int rate) {
   }
 }
 
+uint32_t audio_output_get_sample_rate(void) {
+  return s_output_rate;
+}
+
+int audio_output_get_source_rate(void) {
+  if (s_spdif) {
+    return spdif_output_get_source_rate();
+  }
+  return source_rate;
+}
+
+bool audio_output_uses_software_eq(void) {
+#ifdef CONFIG_AUDIO_EQ
+  return !s_spdif && s_eq;
+#else
+  return false;
+#endif
+}
+
 uint32_t audio_output_get_hardware_latency_us(void) {
   if (s_spdif) {
     return spdif_output_get_hardware_latency_us();
