@@ -514,38 +514,49 @@ static void test_retry(void) {
 
 static void test_full_map(void) {
   rtsp_relay_reset();
-  controller_t a;
+  controller_t a, b;
   controller_init(&a, 0xA1);
+  controller_init(&b, 0xB2);
   uint8_t body[128];
   size_t len = command_body(body, sizeof(body), 1);
 
-  int streams = 0;
-  for (uint32_t s = 100;; s++) {
-    rtsp_relay_from_controller(&a.conn, s, body, len);
-    if (s_posted_n == 0) {
-      break; // full
-    }
+  for (uint32_t s = 0; s < 8; s++) {
+    rtsp_relay_from_controller(&a.conn, 100 + s, body, len);
     assert(s_posted_n == 2);
-    expect_create(&s_posted[0], (uint32_t)streams + 1, NULL);
+    expect_create(&s_posted[0], s + 1, NULL);
     clear_calls();
-    streams++;
-    assert(streams < 64);
   }
-  assert(streams == 8);
 
-  // Known streams still go through; forgetting frees the room.
-  rtsp_relay_from_controller(&a.conn, 100, body, len);
-  assert(s_posted_n == 1 && s_posted[0].stream_id == 1);
-  clear_calls();
-  rtsp_relay_forget(&a.conn);
-  rtsp_relay_from_controller(&a.conn, 200, body, len);
+  // Another controller finds no room, and takes none of A's.
+  rtsp_relay_from_controller(&b.conn, 7, body, len);
+  assert(s_posted_n == 0);
+
+  // A's ninth stream replaces its oldest; the others still route both ways.
+  rtsp_relay_from_controller(&a.conn, 108, body, len);
   assert(s_posted_n == 2);
   expect_create(&s_posted[0], 9, NULL);
   clear_calls();
+  assert(!rtsp_relay_from_source(1, body, len));
+  assert(rtsp_relay_from_source(2, body, len));
+  assert(rtsp_relay_from_source(9, body, len));
+  assert(s_written_n == 2 && s_written[0].stream_id == 101 &&
+         s_written[1].stream_id == 108);
+  clear_calls();
+  rtsp_relay_from_controller(&a.conn, 101, body, len);
+  assert(s_posted_n == 1 && s_posted[0].stream_id == 2);
+  clear_calls();
+
+  // Forgetting A frees the room for B.
+  rtsp_relay_forget(&a.conn);
+  rtsp_relay_from_controller(&b.conn, 7, body, len);
+  assert(s_posted_n == 2);
+  expect_create(&s_posted[0], 10, NULL);
+  clear_calls();
 
   controller_close(&a);
-  printf("PASS: %d streams at once, then refused until one is freed\n",
-         streams);
+  controller_close(&b);
+  printf("PASS: 8 streams at once, then a controller's new stream replaces "
+         "its oldest\n");
 }
 
 int main(void) {

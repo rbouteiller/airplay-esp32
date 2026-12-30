@@ -155,7 +155,7 @@ bool rtsp_codec_configure(int64_t type_id, audio_format_t *fmt,
 }
 
 // Event port task state
-#define EVENT_STACK_SIZE 3072
+#define EVENT_STACK_SIZE 4096 // decrypts late answers
 
 // Default playout latency for realtime (type 96) streams when SETUP does not
 // carry a usable latencyMin: 11025 samples = 250 ms at 44.1 kHz.  This is the
@@ -483,7 +483,7 @@ static void event_port_task(void *pvParameters) {
         if (ret > 0 && FD_ISSET(event_client_socket, &cfds)) {
           // A response to POST /command also makes the socket
           // readable. Peek without blocking under the lock (rtsp_events.c
-          // reads it), and give the reader time instead of spinning.
+          // reads it), and do not spin on half a block.
           char buf[16];
           xSemaphoreTake(event_io_mutex, portMAX_DELAY);
           ssize_t n = recv(event_client_socket, buf, sizeof(buf),
@@ -493,6 +493,9 @@ static void event_port_task(void *pvParameters) {
           if (closed) {
             close(event_client_socket);
             event_client_socket = -1;
+          } else if (n > 0) {
+            // Whoever waits for an answer holds the lock: this one is late.
+            rtsp_events_on_readable(event_client_socket);
           }
           xSemaphoreGive(event_io_mutex);
           if (closed) {

@@ -100,6 +100,9 @@ jobs:
       - name: Test the MediaRemote relay's stream map
         run: python3 tests/rtsp_relay/run.py
 
+      - name: Test the event channel with late and broken answers
+        run: python3 tests/rtsp_events/run.py
+
       - name: Test the USB-PD trigger against a simulated charger
         run: python3 tests/husb238a/run.py
 

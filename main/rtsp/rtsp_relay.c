@@ -318,12 +318,26 @@ void rtsp_relay_from_controller(rtsp_conn_t *conn, uint32_t controller_stream,
       opened = s_map[i].opened;
     }
   }
-  for (int i = 0; i < RELAY_MAX_STREAMS && source_stream == 0; i++) {
-    if (s_map[i].conn == NULL) {
+  if (source_stream == 0) {
+    // A free entry, or else this controller's oldest: it sets up a new stream
+    // without closing the one it gave up on.
+    relay_entry_t *e = NULL;
+    for (int i = 0; i < RELAY_MAX_STREAMS; i++) {
+      if (s_map[i].conn == NULL) {
+        e = &s_map[i];
+        break;
+      }
+      if (s_map[i].conn == conn &&
+          (e == NULL || s_map[i].source_stream < e->source_stream)) {
+        e = &s_map[i];
+      }
+    }
+    if (e) {
+      free_entry(e);
       source_stream = s_next_stream++;
-      s_map[i] = (relay_entry_t){.conn = conn,
-                                 .controller_stream = controller_stream,
-                                 .source_stream = source_stream};
+      e->conn = conn;
+      e->controller_stream = controller_stream;
+      e->source_stream = source_stream;
     }
   }
   unlock();

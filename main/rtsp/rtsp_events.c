@@ -10,11 +10,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "sodium.h"
 
 #include "plist.h"
@@ -26,7 +28,8 @@ static const char *TAG = "rtsp_events";
 #define EVENT_MSG_MAX     2048 // request (header + plist) of our own commands
 #define EVENT_RESP_MAX    4096 // response, only the status line is used
 #define EVENT_ARCHIVE_MAX 512
-#define EVENT_HEADER_ROOM 192 // request line and headers of a POST /command
+#define EVENT_HEADER_ROOM 192     // request line and headers of a POST /command
+#define EVENT_ANSWER_US   1000000 // how long a caller waits for the answer
 
 static uint8_t s_write_key[32];
 static uint8_t s_read_key[32];
@@ -34,6 +37,24 @@ static uint64_t s_write_nonce;
 static uint64_t s_read_nonce;
 static bool s_keys_valid;
 static char s_group_uuid[64];
+
+// What has arrived so far, kept between calls: an answer that comes late, or
+// in pieces, is picked up where it was left. Allocated once, in PSRAM.
+typedef struct {
+  uint8_t block[2 + EVENT_BLOCK_MAX + 16]; // length, ciphertext and tag
+  size_t block_have;
+  char resp[EVENT_RESP_MAX + EVENT_BLOCK_MAX + 1]; // plaintext, terminated
+  size_t resp_have;
+} event_rx_t;
+static event_rx_t *s_rx;
+
+static void rx_reset(void) {
+  if (s_rx) {
+    s_rx->block_have = 0;
+    s_rx->resp_have = 0;
+    s_rx->resp[0] = '\0';
+  }
+}
 
 // Keys, group UUID and nonces change only under the event socket lock, the
 // same lock post_command() holds while it uses them
@@ -48,6 +69,7 @@ void rtsp_events_setup(const hap_session_t *session, const char *group_uuid) {
   strlcpy(s_group_uuid, group_uuid ? group_uuid : "", sizeof(s_group_uuid));
   s_write_nonce = 0;
   s_read_nonce = 0;
+  rx_reset();
   rtsp_event_client_unlock();
   ESP_LOGI(TAG, "Event channel: keys %s, group %s",
            keys_valid ? "ok" : "missing",
@@ -57,6 +79,7 @@ void rtsp_events_setup(const hap_session_t *session, const char *group_uuid) {
 void rtsp_events_on_client(void) {
   s_write_nonce = 0;
   s_read_nonce = 0;
+  rx_reset();
 }
 
 void rtsp_events_clear(void) {
@@ -64,6 +87,7 @@ void rtsp_events_clear(void) {
   sodium_memzero(s_write_key, sizeof(s_write_key));
   sodium_memzero(s_read_key, sizeof(s_read_key));
   s_group_uuid[0] = '\0';
+  rx_reset();
 }
 
 bool rtsp_events_ready(void) {
@@ -74,21 +98,6 @@ bool rtsp_events_ready(void) {
 static bool send_all(int sock, const uint8_t *data, size_t len) {
   while (len > 0) {
     ssize_t r = send(sock, data, len, 0);
-    if (r <= 0) {
-      return false;
-    }
-    data += r;
-    len -= (size_t)r;
-  }
-  return true;
-}
-
-// The socket has SO_RCVTIMEO (rtsp_handlers.c): a timeout ends the exchange.
-// A partial block cannot be resumed, the nonces would be out of step, so the
-// channel is given up until the next session.
-static bool recv_all(int sock, uint8_t *data, size_t len) {
-  while (len > 0) {
-    ssize_t r = recv(sock, data, len, 0);
     if (r <= 0) {
       return false;
     }
@@ -123,98 +132,152 @@ static bool write_encrypted(int sock, const uint8_t *key, uint64_t *nonce_ctr,
   return ok;
 }
 
-// One encrypted block into out (capacity at least EVENT_BLOCK_MAX)
-static int read_block(int sock, uint8_t *out) {
-  uint8_t aad[2];
-  if (!recv_all(sock, aad, sizeof(aad))) {
-    return -1;
+typedef enum {
+  RX_WAIT, // nothing complete yet
+  RX_ANSWER,
+  RX_BROKEN, // closed, or the stream makes no sense any more
+} rx_result_t;
+
+// Take one whole answer (header and Content-Length body) off the plaintext.
+static rx_result_t take_answer(int *status) {
+  const char *end = strstr(s_rx->resp, "\r\n\r\n");
+  if (!end) {
+    return s_rx->resp_have > EVENT_RESP_MAX ? RX_BROKEN : RX_WAIT;
   }
-  uint16_t n = (uint16_t)(aad[0] | (aad[1] << 8));
-  if (n == 0 || n > EVENT_BLOCK_MAX) {
-    ESP_LOGW(TAG, "Invalid block length %u", n);
-    return -1;
+  size_t header_len = (size_t)(end - s_rx->resp) + 4;
+  size_t body_len = 0;
+  const char *cl = strcasestr(s_rx->resp, "Content-Length:");
+  if (cl && cl < end) {
+    body_len = (size_t)strtoul(cl + 15, NULL, 10);
   }
-  uint8_t *cipher = malloc((size_t)n + 16);
-  if (!cipher) {
-    return -1;
+  if (body_len > EVENT_RESP_MAX || header_len + body_len > EVENT_RESP_MAX) {
+    return RX_BROKEN;
   }
-  int result = -1;
-  if (recv_all(sock, cipher, (size_t)n + 16)) {
-    uint8_t nonce[12] = {0};
-    memcpy(nonce + 4, &s_read_nonce, 8);
-    unsigned long long pt_len = 0;
-    if (crypto_aead_chacha20poly1305_ietf_decrypt(
-            out, &pt_len, NULL, cipher, (size_t)n + 16, aad, sizeof(aad), nonce,
-            s_read_key) == 0) {
-      s_read_nonce++;
-      result = (int)pt_len;
-    } else {
-      ESP_LOGW(TAG, "Response does not decrypt (wrong event keys?)");
+  if (s_rx->resp_have < header_len + body_len) {
+    return RX_WAIT;
+  }
+  if (strncmp(s_rx->resp, "RTSP/1.", 7) != 0) {
+    ESP_LOGW(TAG, "Not a response on the event channel");
+    return RX_BROKEN;
+  }
+  *status = (int)strtol(s_rx->resp + 9, NULL, 10);
+  if (*status < 200 || *status >= 300) {
+    // What it said, on one line, to see why it refused
+    char text[161];
+    size_t total = header_len + body_len;
+    size_t n = total < sizeof(text) - 1 ? total : sizeof(text) - 1;
+    for (size_t i = 0; i < n; i++) {
+      char c = s_rx->resp[i];
+      text[i] = (c == '\r' || c == '\n') ? '|' : (c < 32 || c > 126) ? '.' : c;
     }
+    text[n] = '\0';
+    ESP_LOGW(TAG, "Sender answered %d: %s", *status, text);
   }
-  free(cipher);
-  return result;
+  s_rx->resp_have -= header_len + body_len;
+  memmove(s_rx->resp, s_rx->resp + header_len + body_len,
+          s_rx->resp_have + 1); // with the terminator
+  return RX_ANSWER;
 }
 
-// Reads the whole response (header and Content-Length body) so the next one
-// starts on a block boundary. true: status 2xx.
-static bool read_response(int sock) {
-  uint8_t *resp = heap_caps_malloc(EVENT_RESP_MAX + EVENT_BLOCK_MAX + 1,
-                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (!resp) {
-    // The response stays unread, the next command would take it for its own
-    ESP_LOGW(TAG, "No memory for the response, event channel given up");
-    s_keys_valid = false;
+// Decrypt the complete block in s_rx->block, n bytes of text, onto resp.
+static bool take_block(size_t n) {
+  uint8_t nonce[12] = {0};
+  memcpy(nonce + 4, &s_read_nonce, 8);
+  unsigned long long pt_len = 0;
+  if (s_rx->resp_have > EVENT_RESP_MAX ||
+      crypto_aead_chacha20poly1305_ietf_decrypt(
+          (uint8_t *)s_rx->resp + s_rx->resp_have, &pt_len, NULL,
+          s_rx->block + 2, n + 16, s_rx->block, 2, nonce, s_read_key) != 0) {
+    ESP_LOGW(TAG, "Response does not decrypt (wrong event keys?)");
     return false;
   }
-  size_t have = 0;
-  bool complete = false;
-  while (!complete && have <= EVENT_RESP_MAX) {
-    int n = read_block(sock, resp + have);
-    if (n < 0) {
-      break;
-    }
-    have += (size_t)n;
-    resp[have] = '\0';
-    const char *end = strstr((const char *)resp, "\r\n\r\n");
-    if (end) {
-      size_t header_len = (size_t)(end - (const char *)resp) + 4;
-      size_t body_len = 0;
-      const char *cl = strcasestr((const char *)resp, "Content-Length:");
-      if (cl && cl < end) {
-        body_len = (size_t)strtoul(cl + 15, NULL, 10);
-      }
-      complete = have >= header_len + body_len;
-    }
-  }
+  s_read_nonce++;
+  s_rx->resp_have += (size_t)pt_len;
+  s_rx->resp[s_rx->resp_have] = '\0';
+  s_rx->block_have = 0;
+  return true;
+}
 
-  bool ok = false;
-  if (!complete) {
-    ESP_LOGW(TAG, "No complete response, event channel given up");
-    s_keys_valid = false;
-  } else if (have >= 12 && strncmp((const char *)resp, "RTSP/1.", 7) == 0) {
-    int status = atoi((const char *)resp + 9);
-    ok = status >= 200 && status < 300;
-    if (!ok) {
-      // What it said, on one line, to see why it refused
-      char text[161];
-      size_t n = have < sizeof(text) - 1 ? have : sizeof(text) - 1;
-      for (size_t i = 0; i < n; i++) {
-        char c = (char)resp[i];
-        text[i] = (c == '\r' || c == '\n') ? '|'
-                  : (c < 32 || c > 126)    ? '.'
-                                           : c;
-      }
-      text[n] = '\0';
-      ESP_LOGW(TAG, "Sender answered %d: %s", status, text);
+// The next answer, waiting at most wait_us for it. RX_WAIT loses nothing: the
+// next call goes on from there.
+static rx_result_t next_answer(int sock, int64_t wait_us, int *status) {
+  int64_t deadline = esp_timer_get_time() + wait_us;
+  while (true) {
+    rx_result_t result = take_answer(status);
+    if (result != RX_WAIT) {
+      return result;
     }
-  } else {
-    // Not a response: ours may still follow, as above
-    ESP_LOGW(TAG, "Invalid response, event channel given up");
-    s_keys_valid = false;
+    size_t want = 2;
+    if (s_rx->block_have >= 2) {
+      size_t n = (size_t)s_rx->block[0] | ((size_t)s_rx->block[1] << 8);
+      if (n == 0 || n > EVENT_BLOCK_MAX) {
+        ESP_LOGW(TAG, "Invalid block length %u", (unsigned)n);
+        return RX_BROKEN;
+      }
+      want = 2 + n + 16;
+      if (s_rx->block_have == want) {
+        if (!take_block(n)) {
+          return RX_BROKEN;
+        }
+        continue;
+      }
+    }
+    ssize_t got = recv(sock, s_rx->block + s_rx->block_have,
+                       want - s_rx->block_have, MSG_DONTWAIT);
+    if (got > 0) {
+      s_rx->block_have += (size_t)got;
+      continue;
+    }
+    if (got == 0 ||
+        (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+      return RX_BROKEN;
+    }
+    int64_t left = deadline - esp_timer_get_time();
+    if (left <= 0) {
+      return RX_WAIT;
+    }
+    fd_set readable;
+    FD_ZERO(&readable);
+    FD_SET(sock, &readable);
+    struct timeval tv = {.tv_sec = (time_t)(left / 1000000),
+                         .tv_usec = (suseconds_t)(left % 1000000)};
+    (void)select(sock + 1, &readable, NULL, NULL, &tv);
   }
-  free(resp);
-  return ok;
+}
+
+static void give_up(const char *why) {
+  ESP_LOGW(TAG, "%s, event channel given up", why);
+  s_keys_valid = false;
+  rx_reset();
+}
+
+// Take the answers that came after their callers stopped waiting. false: the
+// channel was given up.
+static bool drain_answers(int sock) {
+  int status = 0;
+  rx_result_t result = RX_ANSWER;
+  while (result == RX_ANSWER) {
+    result = next_answer(sock, 0, &status);
+    if (result == RX_ANSWER) {
+      ESP_LOGI(TAG, "Late answer: %d", status);
+    }
+  }
+  if (result == RX_BROKEN) {
+    give_up("Invalid data");
+    return false;
+  }
+  return true;
+}
+
+void rtsp_events_on_readable(int sock) {
+  if (s_keys_valid && s_rx) {
+    (void)drain_answers(sock);
+    return;
+  }
+  // Nobody will read it any more: unread data holds Wi-Fi buffers.
+  uint8_t junk[64];
+  while (recv(sock, junk, sizeof(junk), MSG_DONTWAIT) > 0) {
+  }
 }
 
 // "POST /command" with the plist as its body, X-Apple-StreamID when stream_id
@@ -247,7 +310,9 @@ static uint8_t *build_request(const uint8_t *plist, size_t plist_len,
   return msg;
 }
 
-// POST /command with the plist, then the response, under the socket lock
+// POST /command with the plist, then the answer, under the socket lock. An
+// answer that does not come in time is not a failure: the sender has the
+// request, and only answers late when it or the Wi-Fi is busy.
 static bool post_command(const uint8_t *plist, size_t plist_len,
                          uint32_t stream_id) {
   size_t msg_len = 0;
@@ -257,14 +322,29 @@ static bool post_command(const uint8_t *plist, size_t plist_len,
   }
   bool ok = false;
   int sock = rtsp_event_client_lock();
-  if (sock >= 0 && s_keys_valid) {
+  if (!s_rx) {
+    s_rx =
+        heap_caps_calloc(1, sizeof(*s_rx), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  }
+  if (sock >= 0 && s_keys_valid && s_rx && drain_answers(sock)) {
     if (write_encrypted(sock, s_write_key, &s_write_nonce, msg, msg_len)) {
-      ok = read_response(sock);
+      int status = 0;
+      switch (next_answer(sock, EVENT_ANSWER_US, &status)) {
+      case RX_ANSWER:
+        ok = status >= 200 && status < 300;
+        break;
+      case RX_WAIT:
+        ESP_LOGW(TAG, "No answer within a second, carrying on");
+        ok = true;
+        break;
+      case RX_BROKEN:
+        give_up("No valid response");
+        break;
+      }
     } else {
       // The write nonce has moved on, the sender may hold half a block:
-      // the next command would not decrypt, so give up as on a bad read
-      ESP_LOGW(TAG, "Send failed, event channel given up");
-      s_keys_valid = false;
+      // the next command would not decrypt
+      give_up("Send failed");
     }
   }
   rtsp_event_client_unlock();

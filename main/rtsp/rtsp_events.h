@@ -41,7 +41,12 @@ void rtsp_events_clear(void);
 // Keys, group UUID and an event connection are there
 bool rtsp_events_ready(void);
 
-// Send and wait for the sender's answer (at most ~1 s). true: 2xx response.
+// The event connection has data and nobody waits for it (called with the event
+// socket lock held): an answer that came late. Read, so the next is in step.
+void rtsp_events_on_readable(int sock);
+
+// Send and wait for the sender's answer (at most ~1 s). true: 2xx response, or
+// sent and not answered in that time, which does not end the channel.
 // Blocking; calls from several tasks are serialised by the event socket lock.
 bool rtsp_events_send_command(unsigned int command);
 bool rtsp_events_send_volume(double unit_volume); // 0.0-1.0
@@ -51,7 +56,7 @@ bool rtsp_events_can_post(void);
 
 // MediaRemote relay: POST /command with this plist to the sender, tagged
 // X-Apple-StreamID: stream_id (none for 0), and wait for its answer. Needs
-// only the keys and an event connection, not the group UUID. true: 2xx.
+// only the keys and an event connection, not the group UUID. true: as above.
 bool rtsp_events_post_stream(const uint8_t *plist, size_t plist_len,
                              uint32_t stream_id);
 
