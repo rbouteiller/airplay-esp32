@@ -175,7 +175,8 @@ void mdns_airplay_init(void) {
       airplay_txt[txt_count++] = (mdns_txt_item_t){"gcgl", "1"};
       airplay_txt[txt_count++] = (mdns_txt_item_t){"gid", pair_gid};
       airplay_txt[txt_count++] = (mdns_txt_item_t){"gpn", pair_name};
-      airplay_txt[txt_count++] = (mdns_txt_item_t){"igl", "1"};
+      airplay_txt[txt_count++] =
+          (mdns_txt_item_t){"igl", settings_airplay_pair_leader() ? "1" : "0"};
       airplay_txt[txt_count++] = (mdns_txt_item_t){"tsid", pair_id};
       airplay_txt[txt_count++] =
           (mdns_txt_item_t){"tsm", settings_airplay_pair_leader() ? "0" : "1"};

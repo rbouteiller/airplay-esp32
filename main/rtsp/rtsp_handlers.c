@@ -60,7 +60,8 @@ uint64_t airplay_features(void) {
 
 uint32_t airplay_status_flags(void) {
   uint32_t flags = STATUS_FLAG_AUDIO_LINK;
-  if (settings_airplay_pair_enabled() && settings_airplay_pair_leader()) {
+  if (!settings_airplay_v1() && settings_airplay_pair_enabled() &&
+      settings_airplay_pair_leader()) {
     flags |= (1U << 13); // TightSyncIsGroupLeader
   }
   if (!settings_airplay_v1() && hap_homekit_access_control()) {
@@ -1051,8 +1052,8 @@ static void handle_post(int socket, rtsp_conn_t *conn,
       }
       double volume = 0.0;
       if (settings_airplay_pair_enabled() &&
-          bplist_find_nested_real(body, body_len, "params", "volume",
-                                  &volume)) {
+          bplist_find_nested_number(body, body_len, "params", "volume",
+                                    &volume)) {
         if (volume < 0.0) {
           volume = 0.0;
         } else if (volume > 1.0) {

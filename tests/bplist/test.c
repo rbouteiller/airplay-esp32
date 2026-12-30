@@ -115,6 +115,18 @@ static int parse_configure(void) {
   return 0;
 }
 
+static int parse_number(void) {
+  static uint8_t body[8192];
+  size_t len = fread(body, 1, sizeof(body), stdin);
+  double value = 0.0;
+  if (bplist_find_nested_number(body, len, "params", "volume", &value)) {
+    printf("%.17g\n", value);
+  } else {
+    printf("-\n");
+  }
+  return 0;
+}
+
 static void print_string(const char *str, void *ctx) {
   (void)ctx;
   printf("%s\n", str);
@@ -146,6 +158,9 @@ int main(int argc, char **argv) {
   }
   if (argc == 2 && strcmp(argv[1], "parse-configure") == 0) {
     return parse_configure();
+  }
+  if (argc == 2 && strcmp(argv[1], "parse-number") == 0) {
+    return parse_number();
   }
   if (argc == 2 && strcmp(argv[1], "configure") == 0) {
     uint8_t reference[512];

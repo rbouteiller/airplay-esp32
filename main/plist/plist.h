@@ -258,6 +258,9 @@ bool bplist_find_nested_int(const uint8_t *plist, size_t plist_len,
 bool bplist_find_nested_real(const uint8_t *plist, size_t plist_len,
                              const char *dict_key, const char *key,
                              double *out_value);
+bool bplist_find_nested_number(const uint8_t *plist, size_t plist_len,
+                               const char *dict_key, const char *key,
+                               double *out_value);
 bool bplist_find_nested_string(const uint8_t *plist, size_t plist_len,
                                const char *dict_key, const char *key,
                                char *out_str, size_t out_capacity);

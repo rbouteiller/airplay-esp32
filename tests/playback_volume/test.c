@@ -15,6 +15,7 @@
 #include "settings.h"
 
 static float s_level_db = -24.0f;
+static float s_relay_db = 0.0f;
 static int s_failures;
 
 esp_err_t settings_get_volume(float *volume_db) {
@@ -51,7 +52,7 @@ bool dacp_is_active(void) {
 }
 
 void group_volume_relay(float volume_db) {
-  (void)volume_db;
+  s_relay_db = volume_db;
 }
 void dacp_send_playpause(void) {
 }
@@ -78,6 +79,14 @@ static void expect_gain(const char *what, int32_t want) {
   }
 }
 
+static void expect_relay(const char *what, float want) {
+  if (s_relay_db != want) {
+    printf("FAIL: %s: relayed %.1f dB, expected %.1f dB\n", what, s_relay_db,
+           want);
+    s_failures++;
+  }
+}
+
 int main(void) {
   expect_gain("the default level", 1310); // 20 %, squared
 
@@ -91,17 +100,24 @@ int main(void) {
 
   playback_control_set_volume_db(-15.0f);
   expect_gain("web UI at -15 dB", 8192);
+  expect_relay("a local level", -15.0f);
   playback_control_volume_up();
   expect_gain("a button step up to -12 dB", 11796);
+  expect_relay("a button level", -12.0f);
   playback_control_volume_down();
   expect_gain("a button step back down", 8192);
 
   playback_control_set_muted(true);
   expect_gain("muted", 0);
+  expect_relay("local mute", -144.0f);
   playback_control_set_volume_percent(100);
   expect_gain("a level set while muted", 0);
+  playback_control_set_volume_db(-12.0f);
+  expect_gain("a web level set while muted", 0);
+  expect_relay("a web level while muted", -144.0f);
   playback_control_set_muted(false);
-  expect_gain("unmuted at the level set meanwhile", 32768);
+  expect_gain("unmuted at the level set meanwhile", 11796);
+  expect_relay("local unmute", -12.0f);
 
   playback_control_set_volume_percent(50);
   playback_control_set_muted(true);
@@ -114,6 +130,11 @@ int main(void) {
   expect_gain("the sender's mute", 0);
   settings_set_volume(0.0f);
   expect_gain("the sender's full volume", 32768);
+
+  playback_control_apply_group_volume(-144.0f);
+  expect_gain("a group mute", 0);
+  playback_control_apply_group_volume(-12.0f);
+  expect_gain("a group level", 11796);
 
   if (s_failures) {
     return 1;

@@ -125,6 +125,7 @@ static void apply_level(float db) {
 // about it as well as the DAC, so the sender's slider follows.
 static void set_local_level(float db) {
   apply_level(db);
+  group_volume_relay(s_muted ? -144.0f : db);
   if (s_source == PLAYBACK_SOURCE_AIRPLAY) {
     airplay_set_volume(db);
     // Notify the AirPlay client (best-effort, don't block local action):
@@ -312,6 +313,7 @@ void playback_control_set_muted(bool muted) {
     (void)settings_get_volume(&s_pre_mute_db);
     dac_set_volume(VOLUME_MIN_DB);
     s_muted = true;
+    group_volume_relay(-144.0f);
     playback_events_emit(s_source, PLAYBACK_EVENT_PAUSED, NULL);
     ESP_LOGI(TAG, "Muted locally (was %.1f dB)", s_pre_mute_db);
   } else {
@@ -320,6 +322,7 @@ void playback_control_set_muted(bool muted) {
     // change and skip the DAC. Drive it directly to leave the mute floor.
     settings_set_volume(s_pre_mute_db);
     dac_set_volume(s_pre_mute_db);
+    group_volume_relay(s_pre_mute_db);
     playback_events_emit(s_source, PLAYBACK_EVENT_PLAYING, NULL);
     ESP_LOGI(TAG, "Unmuted locally (%.1f dB)", s_pre_mute_db);
   }
@@ -328,14 +331,18 @@ void playback_control_set_muted(bool muted) {
 void playback_control_set_volume_db(float db) {
   db = clamp_volume(db);
   set_local_level(db);
-  group_volume_relay(db);
   ESP_LOGI(TAG, "Volume set to %.1f dB%s", db, s_muted ? " (muted)" : "");
 }
 
 void playback_control_apply_group_volume(float db) {
-  if (db > VOLUME_MIN_DB) {
-    playback_control_set_muted(false);
+  if (db <= -144.0f) {
+    playback_control_set_muted(true);
+    return;
   }
+  if (s_muted) {
+    apply_level(clamp_volume(db));
+  }
+  playback_control_set_muted(false);
   db = clamp_volume(db);
   apply_level(db);
   // Keeps the session's level current, so a resume does not restore an old one

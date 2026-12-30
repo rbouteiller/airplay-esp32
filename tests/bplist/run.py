@@ -116,6 +116,18 @@ with tempfile.TemporaryDirectory(prefix="bplist-tests-") as temporary:
     assert parse(b"bplist00" + b"\xff" * 40)["level"] == "-"
     print("PASS: /configure response and request parsing, every truncation")
 
+    def parse_number(body):
+        result = subprocess.run([str(build / "test"), "parse-number"],
+                                input=body, check=True, stdout=subprocess.PIPE)
+        return result.stdout.decode().strip()
+
+    assert parse_number(plistlib.dumps(
+        {"params": {"volume": 1}}, fmt=binary)) == "1"
+    assert parse_number(plistlib.dumps(
+        {"params": {"volume": 0.5}}, fmt=binary)) == "0.5"
+    assert parse_number(plistlib.dumps(
+        {"params": {"volume": "1"}}, fmt=binary)) == "-"
+
     # SETPEERS (an array of addresses) and SETPEERSX (dictionaries with an
     # Addresses array): every string comes out, wherever it is held.
     def strings(body):
