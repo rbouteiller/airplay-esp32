@@ -36,6 +36,8 @@ static const char *TAG = "settings";
 #define NVS_KEY_SECOND_PBTL    "amp2_pbtl"
 #define NVS_KEY_USB_PD_VOLTS   "pd_volts"
 #define NVS_KEY_FULL_VOLUME    "full_vol"
+#define NVS_KEY_VOLUME_CURVE   "vol_curve"
+#define NVS_KEY_VOLUME_TRIM    "vol_trim"
 #define NVS_KEY_ANALOG_GAIN    "analog_gain"
 #define NVS_KEY_USB_PD_AUTO    "pd_auto"
 #define NVS_KEY_ANALOG_AUTO    "again_auto"
@@ -1016,8 +1018,9 @@ static esp_err_t get_half_db(const char *key, float *db) {
   return err;
 }
 
-static esp_err_t set_half_db(const char *key, const char *what, float db) {
-  if (!(db >= -60.0f && db <= 0.0f)) {
+static esp_err_t set_half_db_in(const char *key, const char *what, float db,
+                                float min_db, float max_db) {
+  if (!(db >= min_db && db <= max_db)) {
     return ESP_ERR_INVALID_ARG;
   }
 
@@ -1042,12 +1045,57 @@ static esp_err_t set_half_db(const char *key, const char *what, float db) {
   return err;
 }
 
+static esp_err_t set_half_db(const char *key, const char *what, float db) {
+  return set_half_db_in(key, what, db, -60.0f, 0.0f);
+}
+
 esp_err_t settings_get_full_volume_db(float *db) {
   return get_half_db(NVS_KEY_FULL_VOLUME, db);
 }
 
 esp_err_t settings_set_full_volume_db(float db) {
   return set_half_db(NVS_KEY_FULL_VOLUME, "digital gain", db);
+}
+
+esp_err_t settings_get_volume_curve(char *name, size_t len) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  err = nvs_get_str(nvs, NVS_KEY_VOLUME_CURVE, name, &len);
+  nvs_close(nvs);
+  return err;
+}
+
+esp_err_t settings_set_volume_curve(const char *name) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+  err = nvs_set_str(nvs, NVS_KEY_VOLUME_CURVE, name);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved volume curve: %s", name);
+  } else {
+    ESP_LOGE(TAG, "Failed to save volume curve: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+esp_err_t settings_get_volume_trim_db(float *db) {
+  return get_half_db(NVS_KEY_VOLUME_TRIM, db);
+}
+
+esp_err_t settings_set_volume_trim_db(float db) {
+  // A trim goes either way, as far as an int8 of half dB holds.
+  return set_half_db_in(NVS_KEY_VOLUME_TRIM, "volume curve trim", db, -60.0f,
+                        60.0f);
 }
 
 esp_err_t settings_get_analog_gain_db(float *db) {

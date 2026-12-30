@@ -20,6 +20,7 @@ esp_err_t spdif_output_init(int dout_gpio);
 void spdif_output_start(void);
 void spdif_output_flush(void);
 void spdif_output_set_source_rate(int rate);
+int spdif_output_get_source_rate(void);
 uint32_t spdif_output_get_hardware_latency_us(void);
 bool spdif_output_get_pipeline_us(int64_t *now_us, uint32_t *pipeline_us);
 uint32_t spdif_output_get_underruns(void);

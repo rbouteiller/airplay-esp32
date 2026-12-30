@@ -41,6 +41,7 @@
 #include "socket_utils.h"
 #include "tlv8.h"
 
+#include "playback_control.h"
 #include "playback_events.h"
 #include "dacp_client.h"
 
@@ -129,9 +130,11 @@ static void configure_codec(audio_format_t *fmt, const char *name, int64_t sr,
 }
 
 // Codec registry - add new codecs here
-// ct values: 2=ALAC, 4=AAC, 8=AAC-ELD, 64=OPUS (based on AirPlay 2 protocol)
-static const rtsp_codec_t codec_registry[] = {
-    {"ALAC", 2}, {"AAC", 4}, {"AAC-ELD", 8}, {"OPUS", 64}, {NULL, 0}};
+// ct values: 1=PCM (L16 big-endian, e.g. AirFlash), 2=ALAC, 4=AAC, 8=AAC-ELD,
+// 64=OPUS (based on AirPlay 2 protocol)
+static const rtsp_codec_t codec_registry[] = {{"PCM", 1},   {"ALAC", 2},
+                                              {"AAC", 4},   {"AAC-ELD", 8},
+                                              {"OPUS", 64}, {NULL, 0}};
 
 bool rtsp_codec_configure(int64_t type_id, audio_format_t *fmt,
                           int64_t sample_rate, int64_t samples_per_frame) {
@@ -873,7 +876,7 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
       size_t body_len = bplist_build_info_response(
           body, sizeof(body), device_id, device_name, AIRPLAY_MODEL, pk, 32,
           features, protocol_version, airplay_status_flags(), hap_get_pi(),
-          hap_get_psi());
+          hap_get_psi(), (double)conn->volume_db);
       if (body_len == 0) {
         ESP_LOGE(TAG, "Failed to build binary /info response");
         rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
@@ -2227,8 +2230,12 @@ static void parse_progress(const char *progress_str, uint32_t sample_rate,
       sample_rate = 44100; // Default sample rate
     }
 
-    meta->position_secs = (uint32_t)((current - start) / sample_rate);
-    meta->duration_secs = (uint32_t)((end - start) / sample_rate);
+    // RTP timestamps are 32 bits and wrap.  At a track change `current` can
+    // still lie just before `start`: that is the beginning of the track, not
+    // the huge number an unsigned difference makes of it.
+    const int32_t played = (int32_t)((uint32_t)current - (uint32_t)start);
+    meta->position_secs = played > 0 ? (uint32_t)played / sample_rate : 0;
+    meta->duration_secs = ((uint32_t)end - (uint32_t)start) / sample_rate;
 
     char pos_str[16], dur_str[16];
     format_time_mmss(meta->position_secs, pos_str, sizeof(pos_str));
@@ -2280,6 +2287,11 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
         if (vol) {
           float volume = strtof(vol + 7, NULL);
           ESP_LOGI(TAG, "SET_PARAMETER: volume=%.2f dB", volume);
+          // Turning the sender's volume lifts a mute made on this device;
+          // the sender's own mute (-144) leaves it in place.
+          if (volume > -30.0f) {
+            playback_control_set_muted(false);
+          }
           rtsp_conn_set_volume(conn, volume);
         }
       }
@@ -2565,6 +2577,9 @@ static void handle_teardown(int socket, rtsp_conn_t *conn,
     // the session is over, so anything else waiting for the speaker can have
     // it. A stream-level teardown is a pause and deliberately keeps the claim.
     audio_receiver_end_session();
+    // A stream-level teardown keeps the delay exchange: the sender need not
+    // repeat SETPEERS before the next stream.
+    ptp_clock_set_delay_req_enabled(false);
     // For v1 sessions, keep the DACP session alive across teardown so the
     // grace period can probe mDNS to differentiate pause from real
     // disconnect. v2 sessions clear immediately.
@@ -2699,6 +2714,7 @@ static void handle_setpeers(int socket, rtsp_conn_t *conn,
   // audio) with no valid anchor, causing consecutive-early detection to
   // invalidate the anchor and break playback.
   ESP_LOGI(TAG, "SETPEERS: PTP peers changed, clock will re-lock");
+  ptp_clock_set_delay_req_enabled(true);
 
   rtsp_send_ok(socket, conn, req->cseq);
 }

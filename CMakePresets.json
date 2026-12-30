@@ -85,6 +85,19 @@
       }
     },
     {
+      "name": "esp32c5-n16r8",
+      "displayName": "esp32c5-n16r8",
+      "description": "esp32c5 image, generic board",
+      "generator": "Ninja",
+      "binaryDir": "build/esp32c5-n16r8",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32c5",
+        "SDKCONFIG_DEFAULTS": "config/sdkconfig.defaults;config/sdkconfig.defaults.esp32c5-n16r8",
+        "SDKCONFIG": "./build/esp32c5-n16r8/sdkconfig",
+        "AIRPLAY_BOARD": ""
+      }
+    },
+    {
       "name": "esp32s31",
       "displayName": "esp32s31",
       "description": "esp32s31 image, generic board",
@@ -134,6 +147,19 @@
         "SDKCONFIG_DEFAULTS": "config/sdkconfig.defaults",
         "SDKCONFIG": "./build/esp32c5-xiao/sdkconfig",
         "AIRPLAY_BOARD": "esp32c5-xiao"
+      }
+    },
+    {
+      "name": "esp32c5-wroom16",
+      "displayName": "esp32c5-wroom16",
+      "description": "esp32c5-n16r8 image, board esp32c5-wroom16",
+      "generator": "Ninja",
+      "binaryDir": "build/esp32c5-wroom16",
+      "cacheVariables": {
+        "IDF_TARGET": "esp32c5",
+        "SDKCONFIG_DEFAULTS": "config/sdkconfig.defaults;config/sdkconfig.defaults.esp32c5-n16r8",
+        "SDKCONFIG": "./build/esp32c5-wroom16/sdkconfig",
+        "AIRPLAY_BOARD": "esp32c5-wroom16"
       }
     },
     {
@@ -553,6 +579,10 @@
       "configurePreset": "esp32c5"
     },
     {
+      "name": "esp32c5-n16r8",
+      "configurePreset": "esp32c5-n16r8"
+    },
+    {
       "name": "esp32s31",
       "configurePreset": "esp32s31"
     },
@@ -567,6 +597,10 @@
     {
       "name": "esp32c5-xiao",
       "configurePreset": "esp32c5-xiao"
+    },
+    {
+      "name": "esp32c5-wroom16",
+      "configurePreset": "esp32c5-wroom16"
     },
     {
       "name": "squeezeamp",

@@ -1,0 +1,8 @@
+# ESP32-C5-WROOM-1-N16R8: a 16 MB flash part.
+#
+# Pins, LEDs and the DAC are the board preset
+# (config/boards/esp32c5-wroom16.json); this layer only describes what the
+# module has more of than the generic C5 defaults assume.
+
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"

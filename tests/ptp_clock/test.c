@@ -542,6 +542,58 @@ static void test_session_handover(void) {
   CHECK(ptp_clock_is_locked(), "other master between sessions: lock dropped");
 }
 
+static void test_delay_req_packet(void) {
+  const uint8_t id[8] = {0x44, 0xBD, 0x8D, 0xFF, 0xFE, 0xF2, 0x1A, 0x4C};
+  uint8_t sync[PTP_HEADER_SIZE] = {0};
+  sync[0] = 0x10; // transportSpecific 1, messageType SYNC
+  sync[1] = 0x12; // versionPTP copied as-is
+  sync[4] = 7;    // domainNumber
+  uint8_t pkt[PTP_DELAY_REQ_LEN];
+  memset(pkt, 0xAA, sizeof(pkt));
+  build_delay_req(pkt, sync, 0x1234, id);
+  CHECK(pkt[0] == (0x10 | PTP_MSG_DELAY_REQ), "messageType %02x", pkt[0]);
+  CHECK(pkt[1] == 0x12, "versionPTP %02x", pkt[1]);
+  CHECK(pkt[2] == 0 && pkt[3] == 44, "messageLength %u",
+        (pkt[2] << 8) | pkt[3]);
+  CHECK(pkt[4] == 7, "domainNumber %u", pkt[4]);
+  CHECK(memcmp(pkt + 20, id, 8) == 0, "clockIdentity not copied");
+  CHECK(pkt[30] == 0x12 && pkt[31] == 0x34, "sequenceId");
+  CHECK(pkt[32] == 0x01, "controlField %02x", pkt[32]);
+  CHECK(pkt[33] == 0x7F, "logMessageInterval %02x", pkt[33]);
+  for (int i = 34; i < PTP_DELAY_REQ_LEN; i++) {
+    CHECK(pkt[i] == 0, "originTimestamp byte %d not zero", i);
+  }
+}
+
+static void test_delay_req_lifetime(void) {
+  printf("delay exchange lifetime\n");
+  reset();
+  ptp_clock_set_delay_req_enabled(true);
+  ptp_clock_end_session();
+  CHECK(ptp.delay_req_enabled, "a stream teardown stopped the delay exchange");
+  ptp_clock_clear();
+  CHECK(!ptp.delay_req_enabled, "delay exchange left on after disconnect");
+}
+
+static void test_delay_req_rate_limit(void) {
+  printf("delay request rate limit\n");
+  reset();
+  ptp_clock_set_delay_req_enabled(true);
+  CHECK(delay_req_due(1, 5000), "first SYNC not answered");
+  CHECK(!delay_req_due(1, 5999), "same source answered twice in a second");
+  CHECK(delay_req_due(2, 5100), "another source held back by the first");
+  CHECK(delay_req_due(1, 6000), "source not answered after the interval");
+  /* More sources than slots: the longest unused one makes room. */
+  CHECK(delay_req_due(3, 6010) && delay_req_due(4, 6020) &&
+            delay_req_due(5, 6030),
+        "new source not answered");
+  CHECK(!delay_req_due(1, 6040), "a recent source was evicted");
+  ptp_clock_set_delay_req_enabled(false);
+  ptp_clock_set_delay_req_enabled(true);
+  CHECK(delay_req_due(1, 6050), "rate limit kept across sessions");
+  ptp_clock_set_delay_req_enabled(false);
+}
+
 /* A HomePod joining a playing group takes the grandmaster role: the phone the
  * anchor named stops sending SYNCs and no new anchor comes.  A group peer is
  * followed, with no step in the offset, once the anchor's master is silent. */
@@ -764,6 +816,9 @@ static void test_timeline_jump(void) {
 }
 
 int main(void) {
+  test_delay_req_packet();
+  test_delay_req_lifetime();
+  test_delay_req_rate_limit();
   test_delayed_first_sample();
   test_delay_burst_ignored();
   test_backward_step_followed();

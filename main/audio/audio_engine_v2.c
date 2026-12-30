@@ -442,7 +442,15 @@ bool audio_engine_v2_push_pcm_wait(audio_engine_v2_t *engine, uint32_t epoch,
                (unsigned)held, first_rtp);
       audio_timeline_clear(&engine->timeline);
     }
+    /* A free slot is not enough: after a hole (an AutoMix transition leaves
+     * one) the free slot is not the one this block maps to.  Pushing anyway
+     * failed and threw the block away, and so did every following one until the
+     * ring had come round, leaving a whole ring of silence every other lap. */
+    uint32_t cursor_rtp = 0;
+    const bool playing = audio_engine_v2_play_cursor(engine, &cursor_rtp);
     if (!audio_timeline_phase_blocked(&engine->timeline, epoch, first_rtp) &&
+        !audio_timeline_slot_busy(&engine->timeline, epoch, first_rtp,
+                                  playing ? &cursor_rtp : NULL) &&
         audio_timeline_free_slots(&engine->timeline) > 0U) {
       return audio_engine_v2_push_pcm(engine, epoch, first_rtp, pcm, samples,
                                       channels);

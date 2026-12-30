@@ -102,6 +102,11 @@ stream over UDP, which takes a different path through the firmware than AirPlay 
 iOS. If it connects but stays silent, try raising the realtime timing threshold — see
 [below](#dropouts-crackling-or-stuttering).
 
+**AirFlash** speaks AirPlay 2 with PCM audio and acts as the PTP grandmaster, so it needs
+the receiver to open a delay exchange and to report `initialVolume` in `/info`. Both are
+supported from the version after this change; on older firmware it fails with
+`PTP exchange did not become ready (no_rx)` or shows "Volume not synchronized".
+
 Note that Apple Music on Windows is not supported as a sender.
 
 ### Silence after pause and resume

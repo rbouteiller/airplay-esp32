@@ -117,6 +117,24 @@ on the EQ page shows how much is left, and the digital gain, there or on the Spe
 page, is what to lower to make room. Left higher, the loudest passages clip; at low
 frequencies that is often hard to hear.
 
+### Volume curve
+
+The **Volume curve** on the Speaker page sets how the sender's volume becomes level.
+
+- **Standard**, the default: full volume plays at the digital gain, and the level falls
+  2 dB for each of AirPlay's 30 steps, with a steep fade to silence over the last five.
+- **Match a HomePod**: for playing one stream on this speaker and a HomePod together, so
+  that one volume setting is about as loud on both and turning a group down does not run
+  one of them out of range first. The level is set at the speaker terminals, so a
+  different supply plays as loud. The digital gain becomes the ceiling: a speaker that
+  cannot play as loud as a HomePod stops getting louder where it runs out, and the top
+  of the volume control does nothing.
+
+The match was tuned by ear on one speaker, so expect to be within a few dB at best. The
+trim beside the curve, up to 20 dB either way, makes up for a more or less sensitive
+driver: play the same music on both at a middle volume and set it by ear. A HomePod also
+lifts the bass at low volume, which this does not do.
+
 !!! note "Never more than 20 V"
 
     The board's supply capacitors are rated for 25 V and the TAS5805M for 26.4 V. The

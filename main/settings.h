@@ -369,6 +369,22 @@ esp_err_t settings_get_full_volume_db(float *db);
 esp_err_t settings_set_full_volume_db(float db);
 
 /**
+ * Get the name of the volume curve ("standard", "homepod").
+ * @return ESP_OK if one is stored
+ */
+esp_err_t settings_get_volume_curve(char *name, size_t len);
+esp_err_t settings_set_volume_curve(const char *name);
+
+/**
+ * Get the volume curve's trim in dB.
+ * @return ESP_OK if one is stored
+ */
+esp_err_t settings_get_volume_trim_db(float *db);
+
+/** Save the volume curve's trim in dB (kept to 0.5 dB). */
+esp_err_t settings_set_volume_trim_db(float db);
+
+/**
  * Get the amplifier's analog gain in dB.
  * @return ESP_OK if one is stored
  */

@@ -88,6 +88,9 @@ jobs:
       - name: Test AirPlay binary plists (/info names, /configure)
         run: python3 tests/bplist/run.py
 
+      - name: Fuzz the binary plist parser
+        run: python3 tests/bplist_fuzz/run.py
+
       - name: Test the HomeKit pairing store and pair-add/remove/list
         run: python3 tests/hap_pairings/run.py
 
@@ -108,6 +111,9 @@ jobs:
 
       - name: Test the DAC delay presets and the output latency sum
         run: python3 tests/dac_dispatch/run.py
+
+      - name: Test the software volume for every source, and mute
+        run: python3 tests/playback_volume/run.py
 
       - name: Test how far a TAS58xx filter chain lifts full scale
         run: python3 tests/tas58xx_peak/run.py

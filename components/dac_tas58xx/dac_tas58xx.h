@@ -101,6 +101,48 @@ float dac_tas58xx_clean_db(int supply_mv);
 void dac_tas58xx_set_full_volume_db(float db);
 float dac_tas58xx_get_full_volume_db(void);
 
+/**
+ * How the sender's volume (AirPlay's -30..0) becomes the amplifier's level.
+ *
+ * STANDARD: 2 dB a step from the digital gain at full volume, and a steep
+ * roll-off to mute over the last five steps.
+ *
+ * HOMEPOD: for playing alongside a HomePod on the same stream, so that one
+ * volume setting gives about the same loudness on both. The level is set at
+ * the output: 2 dB a step, 3.2 dB a step below the HomePod's fifth volume
+ * bar, mute only at the very bottom, from a level tuned by ear on one
+ * speaker plus a trim (dac_tas58xx_set_volume_trim_db()). The analog gain
+ * is taken off again, so a different supply plays as loud, and the digital
+ * gain is only the ceiling: a speaker that cannot play as loud as a HomePod
+ * stops rising where it runs out.
+ */
+typedef enum {
+  TAS58XX_VOLUME_CURVE_STANDARD = 0,
+  TAS58XX_VOLUME_CURVE_HOMEPOD,
+  TAS58XX_VOLUME_CURVE_COUNT,
+} tas58xx_volume_curve_t;
+
+/** "standard", "homepod": for a setting or a page. NULL if out of range. */
+const char *dac_tas58xx_volume_curve_name(tas58xx_volume_curve_t curve);
+/** The curve of that name, or TAS58XX_VOLUME_CURVE_COUNT. */
+tas58xx_volume_curve_t dac_tas58xx_volume_curve_from_name(const char *name);
+
+/** STANDARD until set. Safe before dac_init(). */
+void dac_tas58xx_set_volume_curve(tas58xx_volume_curve_t curve);
+tas58xx_volume_curve_t dac_tas58xx_get_volume_curve(void);
+
+/** Furthest dac_tas58xx_set_volume_trim_db() goes, either way. */
+#define TAS58XX_VOLUME_TRIM_MAX_DB 20.0f
+
+/**
+ * Louder (+) or quieter (-) than the tuned level of a curve that has one
+ * (HOMEPOD), for a speaker more or less sensitive than the one it was tuned
+ * on. Rounded to 0.5 dB and held to +/-TAS58XX_VOLUME_TRIM_MAX_DB. 0 until
+ * set. Safe before dac_init().
+ */
+void dac_tas58xx_set_volume_trim_db(float db);
+float dac_tas58xx_get_volume_trim_db(void);
+
 /** Deepest analog gain dac_tas58xx_set_analog_gain_db() takes. */
 #define TAS58XX_ANALOG_GAIN_MIN_DB (-15.5f)
 

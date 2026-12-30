@@ -87,6 +87,10 @@
 <div class='form-group' id='gain-group' hidden><label for='gain-db'>Digital gain</label>
 <div class='row'><select id='gain-db' onchange='saveGain()'></select></div>
 <p class='hint' id='gain-hint'></p></div>
+<div class='form-group' id='curve-group' hidden><label for='vol-curve'>Volume curve</label>
+<div class='row'><select id='vol-curve' onchange='saveCurve()'></select>
+<select id='vol-trim' onchange='saveTrim()' aria-label='Volume curve trim' hidden></select></div>
+<p class='hint' id='curve-hint'></p></div>
 <div class='form-group' id='again-group' hidden><label for='again-db'>Analog gain</label>
 <div class='row'><select id='again-db' onchange='saveAnalog()'></select></div>
 <p class='hint' id='again-hint'></p></div>
@@ -174,7 +178,32 @@ function showGain(g){
   $('gain-hint').textContent='The level full volume reaches. The EQ page'+
     ' shows the room its boosts leave.';
   $('gain-group').hidden=false;
+  showCurve(g);
   showAnalog(g);
+}
+/* How the sender's volume becomes level. Older firmware has one curve and
+   does not report any. */
+var CURVES={standard:'Standard',homepod:'Match a HomePod'};
+function showCurve(g){
+  var h='',v,i,hp=g.curve==='homepod';
+  if(!g.curves)return;
+  for(i=0;i<g.curves.length;i++)
+    h+="<option value='"+g.curves[i]+"'>"+(CURVES[g.curves[i]]||g.curves[i])+
+       '</option>';
+  $('vol-curve').innerHTML=h;
+  $('vol-curve').value=g.curve;
+  h='';
+  for(v=g.trim_max_db;v>=-g.trim_max_db;v-=0.5)
+    h+="<option value='"+v+"'>"+(v>0?'+':'')+Shell.db(v)+'</option>';
+  $('vol-trim').innerHTML=h;
+  $('vol-trim').value=String(g.trim_db);
+  $('vol-trim').hidden=!hp;
+  $('curve-hint').textContent=hp?
+    'One volume setting plays about as loud here as on a HomePod on the'+
+    ' same stream. Trim it by ear, louder or quieter. The digital gain is'+
+    ' the ceiling: above it, turning the volume up does nothing.':
+    'Full volume is the digital gain, and the level falls evenly below it.';
+  $('curve-group').hidden=false;
 }
 function showAnalog(g){
   var rec={},h='',v,auto=g.analog_auto,known=g.clean_db!==undefined,hint;
@@ -237,6 +266,19 @@ async function saveGain(){
   var sel=$('gain-db');
   try{showGain(await Shell.post('/api/audio/digital-gain',
                                 {db:Number(sel.value)}));
+    Shell.tick(sel,true);}
+  catch(e){Shell.tick(sel,false,e.message);loadPower(false);}
+}
+async function saveCurve(){
+  var sel=$('vol-curve');
+  try{showGain(await Shell.post('/api/audio/digital-gain',{curve:sel.value}));
+    Shell.tick(sel,true);}
+  catch(e){Shell.tick(sel,false,e.message);loadPower(false);}
+}
+async function saveTrim(){
+  var sel=$('vol-trim');
+  try{showGain(await Shell.post('/api/audio/digital-gain',
+                                {trim_db:Number(sel.value)}));
     Shell.tick(sel,true);}
   catch(e){Shell.tick(sel,false,e.message);loadPower(false);}
 }

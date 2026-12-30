@@ -126,6 +126,11 @@ esp_err_t audio_eq_revert(void);
 void audio_eq_set_trim_db(int ch, float db);
 float audio_eq_get_trim_db(int ch);
 void audio_eq_set_mute(int ch, bool mute);
+/**
+ * Temporarily mute/unmute a channel in RAM without persisting to NVS/flash.
+ * Used for transient test-sweep channel isolation.
+ */
+void audio_eq_set_temp_mute(int ch, bool mute);
 bool audio_eq_get_mute(int ch);
 
 /**

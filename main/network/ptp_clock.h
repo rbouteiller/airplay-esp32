@@ -74,6 +74,14 @@ int64_t ptp_clock_get_offset_ns(void);
 void ptp_clock_notify_resume(uint32_t pause_duration_ms);
 
 /**
+ * Enable or disable the Delay_Req exchange.  While enabled, each SYNC from the
+ * master (rate limited) is answered with a Delay_Req on UDP 319, which some
+ * senders (AirFlash on Windows) require before they start streaming.  Enable
+ * it for the duration of an AirPlay session; it is silent otherwise.
+ */
+void ptp_clock_set_delay_req_enabled(bool enabled);
+
+/**
  * Get synchronization statistics.
  */
 typedef struct {

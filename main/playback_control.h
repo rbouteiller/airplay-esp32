@@ -6,6 +6,7 @@
 #include "esp_err.h"
 #include "playback_events.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 /**
  * Source-agnostic playback controller.
@@ -105,3 +106,10 @@ int playback_control_get_volume_percent(void);
  * reports level and mute as separate fields needs the level on its own.
  */
 int playback_control_get_level_percent(void);
+
+/**
+ * The software gain, Q15 (0 = silent, 32768 = unity), for outputs whose DAC
+ * has no volume control. Follows the device's own level and mute, so it holds
+ * for whichever network source is playing, with or without an RTSP connection.
+ */
+int32_t playback_control_get_volume_q15(void);

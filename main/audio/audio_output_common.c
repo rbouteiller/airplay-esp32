@@ -113,6 +113,18 @@ __attribute__((weak)) bool audio_output_get_pipeline_us(int64_t *now_us,
 __attribute__((weak)) void audio_output_stop(void) {
 }
 
+__attribute__((weak)) uint32_t audio_output_get_sample_rate(void) {
+  return CONFIG_OUTPUT_SAMPLE_RATE_HZ;
+}
+
+__attribute__((weak)) int audio_output_get_source_rate(void) {
+  return 44100;
+}
+
+__attribute__((weak)) bool audio_output_uses_software_eq(void) {
+  return false;
+}
+
 __attribute__((weak)) uint32_t audio_output_get_underruns(void) {
   return 0;
 }

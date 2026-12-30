@@ -28,7 +28,7 @@ static size_t build_info(uint8_t *out, size_t capacity, const char *name) {
   const uint8_t key[32] = {0};
   return bplist_build_info_response(
       out, capacity, "12:34:56:78:9A:BC", name, "airplay-esp32", key,
-      sizeof(key), 0x1e5a7ffff7ULL, 1, 0x404, TEST_PI, TEST_PSI);
+      sizeof(key), 0x1e5a7ffff7ULL, 1, 0x404, TEST_PI, TEST_PSI, -24.0);
 }
 
 static size_t build_configure(uint8_t *out, size_t capacity) {
