@@ -527,7 +527,7 @@ config AIRPLAY_PAIR_TEST_NAME
     default "ESP32 Pair"
 
 config AIRPLAY_PAIR_TEST_INDEX
-    int "Member index (0 on one board, 1 on the other)"
+    int "Pair member index (0 for leader, 1 for follower)"
     depends on AIRPLAY_PAIR_TEST
     range 0 1
     default 0

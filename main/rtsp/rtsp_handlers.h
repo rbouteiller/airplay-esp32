@@ -24,6 +24,8 @@
  *   Bit 46: SupportsHKPairingAndAccessControl
  *   Bit 47: undocumented; shairport-sync finds the Home app needs it too
  *   Bit 48: SupportsTransientPairing
+ *   Bit 52: SupportsSetPeersExtendedMessage
+ *   Bit 58: SupportsHangdogRemoteControl
  * AirPlay 1 strips the pairing/encryption bits so iOS uses classic RAOP.
  */
 uint64_t airplay_features(void);

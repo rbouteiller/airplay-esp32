@@ -167,12 +167,12 @@ void mdns_airplay_init(void) {
         {"flags", status_flags},
         {"fv", esp_app_get_description()->version}, // Firmware version
 #ifdef CONFIG_AIRPLAY_PAIR_TEST
-        {"gcgl", "1"},
+        {"gcgl", "1"}, // Both members advertise the discoverable pair leader
         {"gid", pair_gid},
         {"gpn", CONFIG_AIRPLAY_PAIR_TEST_NAME},
-        {"igl", "1"},
+        {"igl", "1"}, // Real paired HomePods advertise both members as leaders
         {"tsid", CONFIG_AIRPLAY_PAIR_TEST_ID},
-        {"tsm", "1"},
+        {"tsm", CONFIG_AIRPLAY_PAIR_TEST_INDEX == 0 ? "0" : "1"},
 #else
         {"gcgl", "0"},         // Group has no leader
         {"gid", hap_get_pi()}, // Group UUID

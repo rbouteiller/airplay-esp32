@@ -46,7 +46,8 @@
 static const char *TAG = "rtsp_handlers";
 
 uint64_t airplay_features(void) {
-  return settings_airplay_v1() ? UINT64_C(0x5C4A00) : UINT64_C(0x1C340405C4A00);
+  return settings_airplay_v1() ? UINT64_C(0x5C4A00)
+                               : UINT64_C(0x411C340405C4A00);
 }
 
 #define STATUS_FLAG_AUDIO_LINK        (1U << 2)
@@ -54,6 +55,11 @@ uint64_t airplay_features(void) {
 
 uint32_t airplay_status_flags(void) {
   uint32_t flags = STATUS_FLAG_AUDIO_LINK;
+#ifdef CONFIG_AIRPLAY_PAIR_TEST
+  if (CONFIG_AIRPLAY_PAIR_TEST_INDEX == 0) {
+    flags |= (1U << 13); // TightSyncIsGroupLeader
+  }
+#endif
   if (!settings_airplay_v1() && hap_homekit_access_control()) {
     flags |= STATUS_FLAG_HK_ACCESS_CONTROL;
   }
@@ -1039,6 +1045,17 @@ static void handle_post(int socket, rtsp_conn_t *conn,
       int64_t cmd_type = 0;
       if (bplist_find_int(body, body_len, "type", &cmd_type)) {
         ESP_LOGI(TAG, "/command type=%lld", (long long)cmd_type);
+      }
+      double volume = 0.0;
+      if (bplist_find_nested_real(body, body_len, "params", "volume",
+                                  &volume)) {
+        if (volume < 0.0) {
+          volume = 0.0;
+        } else if (volume > 1.0) {
+          volume = 1.0;
+        }
+        playback_control_set_volume_percent((int)(volume * 100.0));
+        ESP_LOGI(TAG, "/command volume=%.2f", volume);
       }
     }
     rtsp_send_ok(socket, conn, req->cseq);
