@@ -52,6 +52,7 @@
 #endif
 
 #include "iot_board.h"
+#include "util_stats.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -529,6 +530,8 @@ void app_main(void) {
     ESP_LOGI(TAG, "Sendspin disabled in settings");
   }
 #endif
+  // Sampled before the server answers, so the first status already has numbers.
+  util_stats_start();
   web_server_start(80);
   task_create_spiram(network_monitor_task, "net_mon", 4096, NULL, 5, NULL,
                      NULL);

@@ -1,0 +1,14 @@
+# Keep the repository content in LF regardless of the platform that edits it.
+# Without this, an editor that writes CRLF turns every touched file into a
+# whole-file diff and makes upstream merges unreadable.
+* text=auto eol=lf
+
+*.bin binary
+*.bin.gz binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.wav binary
+*.pdf binary

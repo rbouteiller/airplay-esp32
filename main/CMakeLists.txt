@@ -44,6 +44,7 @@ set( SRC_FILES
     "network/ota.c"
     "network/dns_server.c"
     "network/log_stream.c"
+    "util_stats.c"
     "led.c"
     "buttons.c"
     "playback_control.c"
@@ -126,6 +127,7 @@ set( DEPS
     cjson
     mbedtls
     esp_driver_ledc
+    esp_driver_tsens
     boards
     dac
     dac_tas58xx

@@ -261,6 +261,24 @@ static bool realtime_receive_packet(audio_stream_t *stream, uint8_t *packet,
     return true;
   }
 
+  /* A datagram that fills the buffer exactly is almost always one the socket
+   * truncated: lwIP returns the bytes that fit and says nothing about the
+   * rest, so without this the only symptom is a packet that fails to parse or
+   * decode — indistinguishable from one that never arrived. */
+  if ((size_t)len >= (size_t)MAX_RTP_PACKET_SIZE) {
+    static int64_t s_last_truncated_us;
+    const int64_t now_us = esp_timer_get_time();
+    state->stats.packets_dropped++;
+    if (now_us - s_last_truncated_us > 2000000LL) {
+      s_last_truncated_us = now_us;
+      ESP_LOGW(TAG,
+               "packet truncated at %d B: datagram larger than "
+               "MAX_RTP_PACKET_SIZE, raise it and lwIP reassembly",
+               (int)len);
+    }
+    return true;
+  }
+
   state->stats.packets_received++;
   s_pkt.received++;
   int queued = 0;

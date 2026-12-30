@@ -53,20 +53,21 @@ static const char *TAG = "mdns_airplay";
 #define AIRPLAY_V1_MODEL          "AirPort4,107"
 #define AIRPLAY_V1_SOURCE_VERSION "105.1"
 
-void mdns_airplay_init(void) {
+// (Re)publish both services. Safe to call more than once: everything is
+// removed first, so a repeated call replaces the old advertisement instead of
+// accumulating duplicates.
+static void advertise_services(void) {
   char mac_str[18];
   char device_id[18];
   char features_str[32];
   char service_name[80];
   char pk_str[65]; // 32 bytes = 64 hex chars + null
   char device_name[65];
-  char hostname[MDNS_HOSTNAME_MAX_LEN + 1];
 
   // Get device name from settings. This is the user-facing name and stays
   // UTF-8 for the service instance names below; only the hostname is
   // restricted to ASCII.
   settings_get_device_name(device_name, sizeof(device_name));
-  settings_device_name_to_hostname(device_name, hostname, sizeof(hostname));
 
   // Get MAC address
   wifi_get_mac_str(mac_str, sizeof(mac_str));
@@ -89,21 +90,10 @@ void mdns_airplay_init(void) {
   snprintf(service_name, sizeof(service_name), "%02X%02X%02X%02X%02X%02X@%s",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], device_name);
 
-  // Initialize mDNS
-  ESP_ERROR_CHECK(mdns_init());
-
-  // Set hostname. A bad name must not panic the device, so this is logged
-  // like the service registrations below rather than ESP_ERROR_CHECK'd.
-  esp_err_t err_host = mdns_hostname_set(hostname);
-  if (err_host != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to set mDNS hostname '%s': %s", hostname,
-             esp_err_to_name(err_host));
-  } else {
-    ESP_LOGI(TAG, "mDNS hostname: %s.local (device name: %s)", hostname,
-             device_name);
-  }
-
   const bool airplay_v1 = settings_airplay_v1();
+
+  // Drop anything published by an earlier call.
+  (void)mdns_service_remove_all();
 
   if (!airplay_v1) {
     // ========================================
@@ -194,4 +184,28 @@ void mdns_airplay_init(void) {
   }
   ESP_LOGI(TAG, "_raop._tcp advertised on port %d (AirPlay %s)",
            airplay_rtsp_port(), airplay_v1 ? "1" : "2");
+}
+
+void mdns_airplay_init(void) {
+  char device_name[65];
+  char hostname[MDNS_HOSTNAME_MAX_LEN + 1];
+
+  settings_get_device_name(device_name, sizeof(device_name));
+  settings_device_name_to_hostname(device_name, hostname, sizeof(hostname));
+
+  // Initialize mDNS
+  ESP_ERROR_CHECK(mdns_init());
+
+  // Set hostname. A bad name must not panic the device, so this is logged
+  // like the service registrations below rather than ESP_ERROR_CHECK'd.
+  esp_err_t err_host = mdns_hostname_set(hostname);
+  if (err_host != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to set mDNS hostname '%s': %s", hostname,
+             esp_err_to_name(err_host));
+  } else {
+    ESP_LOGI(TAG, "mDNS hostname: %s.local (device name: %s)", hostname,
+             device_name);
+  }
+
+  advertise_services();
 }

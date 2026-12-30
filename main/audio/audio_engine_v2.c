@@ -46,6 +46,11 @@ esp_err_t audio_engine_v2_init(audio_engine_v2_t *engine,
   audio_scheduler_init(&engine->scheduler, preroll_samples, 1000000LL);
   engine->playing = false;
   engine->initialized = true;
+  /* Leave a boundary's worth of headroom.  A gapless track change needs a few
+   * free slots while the outgoing tail is still playing; a ring pinned at
+   * 100 % turns that into a full-depth stall. */
+  engine->fill_limit = capacity > 48U ? (size_t)(capacity - 32U) : (size_t)capacity;
+  engine->phase_shift_valid = false;
   audio_scheduler_begin_epoch(&engine->scheduler,
                               audio_epoch_get(&engine->epoch), 0);
   ESP_LOGI(TAG,
@@ -78,6 +83,10 @@ uint32_t audio_engine_v2_begin_epoch(audio_engine_v2_t *engine,
   audio_timeline_signal_space(&engine->timeline);
   audio_clock_map_reset(&engine->clock_map);
   audio_scheduler_begin_epoch(&engine->scheduler, next, now_us);
+  /* A new epoch re-adopts whatever phase arrives first, so any track-change
+   * snap computed for the previous one no longer applies. */
+  engine->phase_shift_valid = false;
+  engine->phase_shift = 0;
   engine->concealed_samples = 0;
   engine->blocks_inserted = 0;
   engine->blocks_rejected = 0;
@@ -134,6 +143,12 @@ bool audio_engine_v2_set_frame_samples(audio_engine_v2_t *engine,
   }
   ESP_LOGI(TAG, "frame=%" PRIu32 " (%u blocks)", frame_samples,
            (unsigned)engine->timeline.capacity);
+  /* The pool is re-cut for the new frame length, so the headroom that keeps a
+   * boundary write from waiting has to follow the new slot count. */
+  engine->fill_limit = engine->timeline.capacity > 48U
+                           ? (size_t)(engine->timeline.capacity - 32U)
+                           : (size_t)engine->timeline.capacity;
+  engine->phase_shift_valid = false;
   return true;
 }
 
@@ -408,6 +423,59 @@ bool audio_engine_v2_push_pcm(audio_engine_v2_t *engine, uint32_t epoch,
   return true;
 }
 
+/* Map an incoming frame start onto the phase grid the timeline is already
+ * addressed by, so a gapless track change whose RTP step is not a whole number
+ * of frames can be stored while the outgoing tail is still queued.
+ *
+ * The shift is constant for the whole phase: it is computed once from the
+ * residual, then reused while the same residual keeps arriving.  It is also
+ * clamped so the first shifted block lands at or after everything already held,
+ * which keeps the boundary overlap from being written on top of the outgoing
+ * track.  Everything that is already on the grid, and every well-behaved
+ * stream, comes out unchanged. */
+static uint32_t align_ingress_rtp(audio_engine_v2_t *engine, uint32_t epoch,
+                                 uint32_t rtp) {
+  const uint32_t frame = engine->timeline.frame_samples;
+  uint32_t base = 0;
+  if (frame == 0U ||
+      !audio_timeline_get_base(&engine->timeline, epoch, &base)) {
+    return rtp;
+  }
+
+  int32_t res = (int32_t)(rtp - base) % (int32_t)frame;
+  if (res < 0) {
+    res += (int32_t)frame;
+  }
+  if (res == 0) {
+    /* Back on the grid: the next off-grid block is a new phase again. */
+    engine->phase_shift_valid = false;
+    return rtp;
+  }
+
+  if (!engine->phase_shift_valid || engine->phase_shift_epoch != epoch ||
+      engine->phase_shift_res != (uint32_t)res) {
+    uint32_t shift = (uint32_t)((int32_t)frame - res);
+    uint32_t newest_end = 0;
+    if (audio_timeline_get_newest_end(&engine->timeline, epoch, &newest_end)) {
+      const uint32_t landed = rtp + shift;
+      if ((int32_t)(landed - newest_end) < 0) {
+        const int32_t gap = (int32_t)(newest_end - landed);
+        shift += (uint32_t)((gap / (int32_t)frame) + 1) * frame;
+      }
+    }
+    engine->phase_shift = (int32_t)shift;
+    engine->phase_shift_res = (uint32_t)res;
+    engine->phase_shift_epoch = epoch;
+    engine->phase_shift_valid = true;
+    ESP_LOGW(TAG,
+             "phase snap: rtp=%" PRIu32 " off-grid by %" PRId32
+             " -> shift=%" PRIu32 " (grid-aligned past newest)",
+             rtp, res, shift);
+  }
+
+  return rtp + (uint32_t)engine->phase_shift;
+}
+
 bool audio_engine_v2_push_pcm_wait(audio_engine_v2_t *engine, uint32_t epoch,
                                    uint32_t first_rtp, const int16_t *pcm,
                                    size_t samples, uint8_t channels,
@@ -415,6 +483,8 @@ bool audio_engine_v2_push_pcm_wait(audio_engine_v2_t *engine, uint32_t epoch,
   if (!engine || !engine->initialized) {
     return false;
   }
+
+  first_rtp = align_ingress_rtp(engine, epoch, first_rtp);
 
   const int64_t deadline_us =
       esp_timer_get_time() + (int64_t)timeout_ms * 1000LL;
@@ -443,7 +513,8 @@ bool audio_engine_v2_push_pcm_wait(audio_engine_v2_t *engine, uint32_t epoch,
       audio_timeline_clear(&engine->timeline);
     }
     if (!audio_timeline_phase_blocked(&engine->timeline, epoch, first_rtp) &&
-        audio_timeline_free_slots(&engine->timeline) > 0U) {
+        audio_timeline_free_slots(&engine->timeline) > 0U &&
+        audio_timeline_count(&engine->timeline) < engine->fill_limit) {
       return audio_engine_v2_push_pcm(engine, epoch, first_rtp, pcm, samples,
                                       channels);
     }

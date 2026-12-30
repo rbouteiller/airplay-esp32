@@ -37,3 +37,8 @@ components/dac_tas58xx/TAS58xx Tuning Guide.pdf
 # with components/display/make_background.py; the driver renders a blank
 # background without it. See docs/features/tft-display.md.
 data/bg/
+
+# Prebuilt firmware images are published through GitHub Releases, not tracked
+# in the tree — a single factory image is 16 MB. Anchored to the repo root, so
+# docs/firmware/ (the web installer manifests) keeps being tracked.
+/firmware/

@@ -24,7 +24,14 @@
 #include "audio_timing.h"
 #include "rtp_resend.h"
 
-#define MAX_RTP_PACKET_SIZE 2048
+/* One RTP packet, straight off the wire.  RAOP senders put a single ALAC
+ * frame in each packet, so this has to cover the frame, not just one Ethernet
+ * MTU: a 352-sample frame is ~700-1000 B, but high-res ALAC (24 bit, 4096
+ * samples per frame) is 13-21 KB and arrives as a dozen-odd IP fragments.
+ * The receive/decrypt buffers come from SPIRAM and are allocated once, so the
+ * cost of the larger ceiling is paid only while a stream is running.
+ * Fragment reassembly is the real limit: see CONFIG_LWIP_IP_REASS_MAX_PBUFS. */
+#define MAX_RTP_PACKET_SIZE 32768
 
 /* Task stacks and ordinary malloc() need byte-addressable internal RAM.
  * MALLOC_CAP_INTERNAL on its own also counts the leftover IRAM that is added

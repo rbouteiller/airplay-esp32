@@ -252,6 +252,8 @@ static void wifi_select_best_ap(const char *ssid) {
   free(ap_list);
 }
 
+static void wifi_allow_all_phys(void);
+
 static void wifi_init_base(void) {
   if (s_wifi_initialized) {
     return;
@@ -279,6 +281,7 @@ static void wifi_init_base(void) {
 
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+  wifi_allow_all_phys();
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 
   // Create one-shot retry timer (no background task needed)
@@ -291,6 +294,69 @@ static void wifi_init_base(void) {
   s_wifi_initialized = true;
 }
 
+// Allow every PHY this chip can do, 11ax included.
+//
+// The stack's default station protocol is not "everything the chip supports":
+// with it left alone the C5 joined a Wi-Fi 6 AP at 11n/HT20 while an iPad on
+// the same SSID got 11ax, which is the signature of an HE-capable client whose
+// allowed protocol set excludes HE.  Setting the mask explicitly costs nothing
+// and removes the guesswork; 11ac is left out because the C5 has no VHT.
+// Re-apply the PHY settings once the interface is actually started: both
+// esp_wifi_set_band_mode() and the effective bandwidth programming need a
+// running interface (before start they return ESP_ERR_WIFI_NOT_STARTED or are
+// silently deferred), and that is what has to happen before the STA associates.
+static void wifi_apply_phy_after_start(void) {
+  esp_err_t bm = esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);  // 5G_ONLY 实测会把设备搞下线，回退
+  wifi_bandwidths_t bw = {.ghz_2g = WIFI_BW20, .ghz_5g = WIFI_BW20};
+  esp_err_t be = esp_wifi_set_bandwidths(WIFI_IF_STA, &bw);
+  wifi_protocols_t want = {
+      .ghz_2g = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N |
+                WIFI_PROTOCOL_11AX,
+      .ghz_5g = WIFI_PROTOCOL_11A | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_11AX,
+  };
+  esp_err_t pe = esp_wifi_set_protocols(WIFI_IF_STA, &want);
+  wifi_protocols_t chk = {0};
+  esp_wifi_get_protocols(WIFI_IF_STA, &chk);
+  ESP_LOGI(TAG, "post-start readback: 2.4g=0x%02x 5g=0x%02x", chk.ghz_2g, chk.ghz_5g);
+  ESP_LOGI(TAG, "post-start: band 5G_ONLY=%s, bw20=%s, ax mask=%s",
+           esp_err_to_name(bm), esp_err_to_name(be), esp_err_to_name(pe));
+}
+
+static void wifi_allow_all_phys(void) {
+  // C5 runs in WIFI_BAND_MODE_AUTO (2.4 + 5 GHz on one interface), and in that
+  // mode the single-band esp_wifi_set_protocol()/get_protocol() pair simply
+  // fails ("can not set wifi protocol under WiFi band mode AUTO") - which is
+  // why the mask used to read back as 0 and why the HE bit never showed up.
+  // The per-band esp_wifi_set_protocols() is the supported call here.
+  //
+  // Bandwidth matters just as much: the PHY comes up at 40 MHz, and the C5 can
+  // only do HE at 20 MHz, so with 40 MHz the stack silently downgrades the STA
+  // to plain 11n ("11ax/11ac mode can not work under phy bw 40M").  HE20 is
+  // the only HE mode this part has, so pin the interface to 20 MHz.
+
+  wifi_protocols_t want = {
+      .ghz_2g = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N |
+                WIFI_PROTOCOL_11AX,
+      .ghz_5g = WIFI_PROTOCOL_11A | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_11AX,
+  };
+  // Same story for bandwidth: esp_wifi_set_bandwidth() is rejected outright in
+  // AUTO band mode (ESP_ERR_NOT_SUPPORTED), and a 40 MHz PHY is what forces the
+  // 11n downgrade.  Set both bands explicitly instead.
+  wifi_bandwidths_t bw = {
+      .ghz_2g = WIFI_BW20,
+      .ghz_5g = WIFI_BW20,
+  };
+  esp_err_t perr = esp_wifi_set_protocols(WIFI_IF_STA, &want);
+  esp_err_t berr = esp_wifi_set_bandwidths(WIFI_IF_STA, &bw);
+
+  wifi_protocols_t got = {0};
+  wifi_bandwidths_t gbw = {0};
+  const esp_err_t gerr = esp_wifi_get_protocols(WIFI_IF_STA, &got);
+  const esp_err_t gberr = esp_wifi_get_bandwidths(WIFI_IF_STA, &gbw);
+  ESP_LOGI(TAG, "protocols: 2.4g=0x%02x 5g=0x%02x (set %s), bw 2.4g=%d 5g=%d (set %s, get %s)",
+           got.ghz_2g, got.ghz_5g, esp_err_to_name(perr), gbw.ghz_2g, gbw.ghz_5g,
+           esp_err_to_name(berr), esp_err_to_name(gberr));
+}
 void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
   wifi_init_base();
 
@@ -367,8 +433,24 @@ void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
 
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
-  ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &s_ap_config));
+  // The band mode is persisted in NVS by the driver, so a build that once set
+  // 5G-only keeps booting into 5G-only even after the code is gone - and then
+  // the SoftAP config (2.4 GHz channel) is rejected.  That rejection must not
+  // abort the boot: it turns the board into a reset loop with no network and
+  // no SoftAP to recover through.
+  esp_err_t ap_err = esp_wifi_set_config(WIFI_IF_AP, &s_ap_config);
+  if (ap_err != ESP_OK) {
+    ESP_LOGW(TAG, "SoftAP config rejected (%s): stale band mode in NVS, booting anyway",
+             esp_err_to_name(ap_err));
+  }
   ESP_ERROR_CHECK(esp_wifi_start());
+  // The interface has to be running before band mode / bandwidth really take
+  // effect, and this still happens well before the STA associates.
+  wifi_apply_phy_after_start();
+  if (ap_err != ESP_OK) {
+    esp_err_t retry = esp_wifi_set_config(WIFI_IF_AP, &s_ap_config);
+    ESP_LOGI(TAG, "SoftAP config retry after band reset: %s", esp_err_to_name(retry));
+  }
 
   ESP_LOGI(TAG, "AP+STA mode started: AP SSID=%s", default_ssid);
   if (has_credentials) {
@@ -484,6 +566,55 @@ esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count) {
   return ESP_OK;
 }
 
+esp_err_t wifi_scan_ap(wifi_ap_record_t **ap_list, uint16_t *ap_count) {
+  // Scan without tearing the station down.  A connected STA is allowed to scan;
+  // it only steps off-channel for a moment, so the link carrying the HTTP reply
+  // survives.  wifi_scan() drops the link first, which is fine when the caller
+  // is about to reconnect anyway, but fatal when the caller is answering over
+  // that very link.
+  if (!ap_list || !ap_count) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  wifi_scan_config_t scan_config = {
+      .ssid = NULL,
+      .bssid = NULL,
+      .channel = 0,
+      .show_hidden = true,
+  };
+
+  esp_err_t err = esp_wifi_scan_start(&scan_config, true);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "WiFi scan (in place) failed: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  uint16_t number = 0;
+  err = esp_wifi_scan_get_ap_num(&number);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to get AP count: %s", esp_err_to_name(err));
+    return err;
+  }
+  if (number == 0) {
+    *ap_list = NULL;
+    *ap_count = 0;
+    return ESP_OK;
+  }
+
+  wifi_ap_record_t *aps = malloc(sizeof(wifi_ap_record_t) * number);
+  if (!aps) {
+    return ESP_ERR_NO_MEM;
+  }
+  err = esp_wifi_scan_get_ap_records(&number, aps);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to get AP records: %s", esp_err_to_name(err));
+    free(aps);
+    return err;
+  }
+  *ap_list = aps;
+  *ap_count = number;
+  return ESP_OK;
+}
 void wifi_stop(void) {
   if (s_wifi_initialized) {
     esp_timer_stop(s_retry_timer);

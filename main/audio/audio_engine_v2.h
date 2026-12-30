@@ -49,6 +49,25 @@ typedef struct {
   /* Every render call, paused or not: shows whether output asks at all. */
   uint64_t render_calls;
 
+  /* Gapless track-change phase snap (fork addition).  A sender that steps RTP
+   * by something that is not a whole number of frames at a track boundary
+   * cannot be stored beside the outgoing phase: the timeline addresses slots
+   * by (rtp - base) / frame_samples, so two phases would collide.  Upstream
+   * makes the producer wait for the ring to drain, which costs a full ring of
+   * waiting (4.5 s here).  Instead the incoming phase is shifted by a constant
+   * onto the existing grid and placed after everything already held, so the
+   * boundary frame is stored immediately and the shift (<= 1 frame plus
+   * whatever the ring already holds) is a one-off, inaudible offset applied to
+   * the remainder of that phase only. */
+  int32_t phase_shift;
+  uint32_t phase_shift_res;
+  uint32_t phase_shift_epoch;
+  bool phase_shift_valid;
+  /* Soft occupancy cap in slots.  Leaves room for a boundary overlap to land
+   * while the outgoing tail still plays, instead of pinning the ring at 100 %
+   * where every write has to wait for a slot. */
+  size_t fill_limit;
+
   /* Startup watchdog. Armed by an epoch's first valid anchor and cleared as
    * soon as the scheduler reaches PLAYING; until then it reports every
    * START_STALL_REPEAT_US. It is diagnostic only and never changes

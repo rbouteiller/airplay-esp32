@@ -2,23 +2,31 @@
 <meta charset='UTF-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
 <title>System Logs</title>
+<link rel='stylesheet' href='/app.css'>
 <style>
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,system-ui,sans-serif;background:#0d1117;color:#c9d1d9;height:100vh;display:flex;flex-direction:column;overflow:hidden}
-.toolbar{background:#161b22;padding:10px 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid #30363d}
+/* Only what the shared stylesheet does not cover: this page is a full-height
+   console rather than a column of cards.  Colours, buttons and the codec chip
+   all come from app.css so the page matches the rest of the WebUI. */
+body{height:100vh;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.toolbar{display:flex;align-items:center;gap:10px;padding:10px 16px;flex:none;
+  background:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.1)}
 .toolbar h1{font-size:16px;font-weight:600;flex:1}
-.toolbar a{color:#58a6ff;text-decoration:none;font-size:13px}
-.dot{width:10px;height:10px;border-radius:50%;background:#f85149}
+.toolbar a{color:#999;text-decoration:none;font-size:13px}
+.toolbar a:hover{color:#fff}
+.dot{width:10px;height:10px;border-radius:50%;background:#f85149;flex:none}
 .dot.ok{background:#3fb950}
-.btn-sm{padding:6px 12px;border:1px solid #30363d;border-radius:6px;background:#21262d;color:#c9d1d9;font-size:12px;cursor:pointer}
-.btn-sm:hover{background:#30363d}
-#log{flex:1;min-height:0;overflow-y:auto;padding:12px 16px;font-family:'SF Mono',Consolas,monospace;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-all}
-.a30{color:#484f58}.a31{color:#f85149}.a32{color:#3fb950}.a33{color:#d29922}.a34{color:#58a6ff}.a35{color:#bc8cff}.a36{color:#39c5cf}.a37{color:#c9d1d9}
+.btn-sm{padding:6px 12px;border:1px solid rgba(255,255,255,0.14);border-radius:8px;
+  background:rgba(255,255,255,0.08);color:#fff;font-size:12px;cursor:pointer}
+.btn-sm:hover{background:rgba(255,255,255,0.18)}
+#log{flex:1;min-height:0;overflow-y:auto;padding:12px 16px;font-family:'SF Mono',Consolas,monospace;
+  font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-all}
+.a30{color:#5a6072}.a31{color:#ff7b72}.a32{color:#56d364}.a33{color:#e3b341}.a34{color:#79c0ff}.a35{color:#d2a8ff}.a36{color:#56d4dd}.a37{color:#cfd4e0}
 .a90{color:#6e7681}.a91{color:#ff7b72}.a92{color:#56d364}.a93{color:#e3b341}.a94{color:#79c0ff}.a95{color:#d2a8ff}.a96{color:#56d4dd}.a97{color:#f0f6fc}
 </style></head><body>
 <div class='toolbar'>
 <a href='/'>&larr; Back</a>
 <h1>System Logs</h1>
+<span id='codec' class='badge' title='Codec being decoded and the AirPlay path it arrived on'>&mdash;</span>
 <span id='dot' class='dot'></span>
 <button class='btn-sm' onclick='clear_log()'>Clear</button>
 <button class='btn-sm' id='scroll-btn' onclick='toggle_scroll()'>Auto-scroll: ON</button>
@@ -83,11 +91,240 @@ function colorize(text){
   if(follow)log.scrollTop=log.scrollHeight;
   else if(trimmed)log.scrollTop=Math.max(0,log.scrollTop-trimmed);
 }
+// Open the socket first and hold what it sends, then pull the rolling history
+// and merge.  Doing it the other way round leaves a hole: every line emitted
+// between the history snapshot and the socket opening belongs to neither, and
+// those are exactly the lines around a glitch you just heard.
+//
+// The merge cannot compare a whole message with a line.  A WebSocket message
+// here is a ring chunk of up to 1024 bytes -- several lines, or half of one --
+// so "does this message equal a history line" never matches, and the
+// overlapping backlog would be shown twice.  What is stable for a line is its
+// uptime plus its text, so that pair is the key: a line already drawn is
+// skipped, anything else is kept.
+//
+// Keying on the uptime alone, dropping everything at or below the newest one
+// seen, lost lines: bursts of messages inside the same millisecond are normal
+// ("I (2046)" appears five times at boot) and only the first of a burst
+// survived.  Comparing the pair also makes a chunk that arrives slightly out of
+// order harmless.
+//
+// This build sets CONFIG_LOG_COLORS, so a captured line really starts with an
+// SGR escape ("\x1b[0;32m") before the level letter; anchoring the pattern at
+// the escape instead of the letter silently never matched and left the overlap
+// in.  Lead escapes are skipped, not stripped from the text, so colorize() still
+// colours the line.
+var pending=[], carry='', bootReady=true;
+var sock=null, gen=0;   // one socket at a time, tagged with a generation
+var leadSgr=/^(?:\x1b\[[0-9;]*m)+/;
+var seen={}, seenKeys=[];
+function line_uptime(line){
+  var m=/^[A-Z] \((\d+)\)/.exec(line.replace(leadSgr,''));
+  return m?Number(m[1]):-1;
+}
+function remember(key){
+  if(seen[key])return true;
+  seen[key]=1;
+  seenKeys.push(key);
+  if(seenKeys.length>512)delete seen[seenKeys.shift()];
+  return false;
+}
+function line_key(line,up){return up+'|'+line;}
+// The socket is only a live tail.  Its first chunk is the ring's oldest byte,
+// the ring holds about a hundred lines (8 KB), and a reboot resets it -- so
+// neither the top of a session nor the boot lines are guaranteed to be in the
+// stream at all.  The history endpoint is: 512 KB, rewritten from the first line
+// after a restart.  So the view is rebuilt from history on every connection, and
+// no reboot has to be inferred from the stream, from uptime arithmetic or from a
+// sample that may fail.
+// A response is only a snapshot when it actually carries log lines.  The
+// endpoint answers 403 for an untrusted client and 500 when it cannot allocate
+// the copy, and with an empty 200 when the history ring was never allocated --
+// all of which a plain fetch() resolves.  Drawing those would replace the view
+// with an error string or with nothing; the socket's own replay is the better
+// truth in that case, so the snapshot is validated before it is used.
+function history_lines(text){
+  var parts=text.split('\n');
+  var tail=parts.pop();
+  if(tail.length)parts.push(tail);
+  var out=[];
+  for(var i=0;i<parts.length;i++){
+    var line=parts[i].replace(/\r$/,'');
+    if(line_uptime(line)>=0)out.push(line);
+  }
+  return out;
+}
+function rebuild(res){
+  // Rebuild either from the snapshot or, with none, from the ring the socket
+  // replayed from its oldest byte -- which is also what keeps the boot lines
+  // of a restart: they are in the stream, and an empty view has no keys left
+  // to mistake them for the previous run's.  Never keep keys that describe a
+  // run this connection could not load.
+  clear_log();
+  seen={}; seenKeys=[];
+  carry='';
+  if(res&&res.s==='ok')seed_history(res.text);
+  bootReady=true;
+  // Force the header first: flush_pending() feeds lines, and feed() ticks the
+  // badge on its own, so ticking after it would fire a second /api/status for
+  // the same connect.
+  codec_tick(true);
+  flush_pending();
+}
+function resync(g,tries){
+  bootReady=false;
+  fetch('/api/log/history?tail=131072',{cache:'no-store'}).then(function(r){
+    // Not every refusal is a hiccup.  A 4xx is an answer about this client and
+    // an empty 200 is an answer about the history ring itself -- the firmware
+    // allocates it once, and warns when it cannot, so neither can turn into a
+    // snapshot two seconds later.  A 500 is the copy failing under memory
+    // pressure, which can, and a dropped request certainly can.
+    if(r.status>=400&&r.status<500)return {s:'none'};
+    if(!r.ok)return {s:'retry'};
+    // A successful fetch only promises headers: the body can still fail to
+    // arrive, and that rejection has to land in the same place as a rejected
+    // request -- otherwise the chain stops here, bootReady stays false, and
+    // every line the socket sends is held for good.
+    return r.text().then(function(t){
+      return history_lines(t).length?{s:'ok',text:t}:{s:'none'};
+    },function(){
+      return {s:'retry'};
+    });
+  },function(){
+    return {s:'retry'};
+  }).then(function(res){
+    if(g!==gen)return;
+    if(res.s==='retry'&&tries>0){
+      // Waiting here holds the socket's chunks back, so this is only worth it
+      // for a failure that may be gone on the next ask.
+      setTimeout(function(){ if(g===gen)resync(g,tries-1); },2000);
+      return;
+    }
+    rebuild(res);
+  }).catch(function(){
+    // Nothing above is expected to throw, but a view that waits forever on a
+    // promise that died is worse than one rebuilt from the ring: whatever the
+    // chain did, stop holding the socket.
+    if(g===gen)rebuild(null);
+  });
+}
+function feed(text){
+  // The header follows the terminal: every batch of lines is an opportunity
+  // for the stream to have changed, and SETUP/TEARDOWN always logs, so the
+  // badge is redrawn from the same tick instead of a timer of its own.
+  codec_tick();
+  // A chunk can start in the middle of a line: ring_read() copies bytes and
+  // stops at its byte budget, and the ring itself wraps mid-line.  With a carry
+  // pending, the first piece completes the line being held; without one it is
+  // the tail of a line the snapshot already showed, and it is kept as its own
+  // piece -- "no head" is also what a continuation line of a multi-line message
+  // looks like, so dropping it would lose real text.
+  var parts=(carry+text).split('\n');
+  carry=parts.pop();            // no trailing newline yet: keep the tail
+  if(!parts.length)return;
+  var keep=[];
+  for(var i=0;i<parts.length;i++){
+    var line=parts[i].replace(/\r$/,'');
+    var up=line_uptime(line);
+    if(up>=0&&remember(line_key(line,up)))continue;
+    keep.push(line);
+  }
+  if(keep.length)colorize(keep.join('\n')+'\n');
+}
 function connect(){
+  // Only one socket may exist: a close handler queued while a retry was already
+  // opening would otherwise leave two sockets on the same page, both feeding
+  // lines and both starting their own reload.
+  if(sock&&(sock.readyState===0||sock.readyState===1))return;
+  gen++;
+  var g=gen;
   var ws=new WebSocket('ws://'+location.host+'/ws/logs');
-  ws.onopen=function(){dot.classList.add('ok');};
-  ws.onclose=function(){dot.classList.remove('ok');setTimeout(connect,2000);};
-  ws.onmessage=function(e){colorize(e.data);};
+  sock=ws;
+  ws.onopen=function(){
+    if(g!==gen)return;
+    dot.classList.add('ok');
+  };
+  // Hold every chunk until the snapshot lands -- whichever the connection turns
+  // out to be: the first load, a retry, or the one after a reboot.
+  pending=[];
+  carry='';
+  resync(g,2);
+  // Drop the half line held from the old socket: the new connection starts at
+  // a different ring position, so gluing its first chunk onto that fragment
+  // would splice two unrelated pieces of text together.
+  ws.onclose=function(){
+    if(g!==gen)return;
+    dot.classList.remove('ok');
+    carry='';
+    sock=null;
+    setTimeout(connect,2000);
+  };
+  ws.onmessage=function(e){
+    if(g!==gen)return;
+    if(bootReady)feed(e.data);
+    else if(pending.length<512)pending.push(e.data);
+  };
+}
+function flush_pending(){
+  if(!bootReady)return;
+  var queued=pending;
+  pending=[];
+  queued.forEach(feed);
+}
+// The snapshot usually stops in the middle of a line: the ring holds bytes, not
+// lines, so the newest line is whatever had been written when the request was
+// served.  Show that fragment, but do not leave it in `carry` -- the next socket
+// chunk starts with a line head, and gluing the two would merge two unrelated
+// lines into one and hide the newer one's uptime.  Every line of the snapshot is
+// remembered, so the same lines arriving whole from the backlog are recognised
+// and dropped.
+function seed_history(text){
+  var parts=text.split('\n');
+  var tail=parts.pop();
+  if(tail.length)parts.push(tail);
+  for(var i=0;i<parts.length;i++){
+    var line=parts[i].replace(/\r$/,'');
+    var up=line_uptime(line);
+    if(up<0)continue;
+    remember(line_key(line,up));
+  }
+  if(parts.length)colorize(parts.join('\n')+'\n');
 }
 connect();
+// Codec badge: the codec the live stream is decoding, at what rate and depth,
+// plus the AirPlay path it arrived on.  Redrawn from the log feed itself (see
+// feed()), so the header can never be a generation behind the terminal.
+// Throttled to 1 Hz: a busy socket delivers several batches a second and
+// /api/status is a full JSON dump.
+var codecEl=document.getElementById('codec');
+function codec_label(s){
+  if(!s||!s.codec)return null;
+  var nm=s.codec==='AppleLossless'?'ALAC':s.codec;
+  var hz=s.codec_rate?(s.codec_rate/1000).toFixed(s.codec_rate%1000?1:0)+' kHz':'';
+  var bd=s.codec_bits?s.codec_bits+' bit':'';
+  var ch=s.codec_channels===1?'mono':(s.codec_channels===2?'stereo':'');
+  var path=s.codec_path==='buffered'?'AP2':'AP1';
+  return [nm,hz,bd,ch,path].filter(Boolean).join(' · ');
+}
+var codecAt=0,codecSeq=0;
+function codec_tick(force){
+  if(!codecEl)return;
+  var now=Date.now();
+  if(!force&&now-codecAt<1000)return;
+  codecAt=now;
+  // Only the newest poll may paint.  A rebuild asks again while the previous
+  // dump is still in flight, and the throttle is time-based, so a slow reply
+  // can land after a fresh one and put the old session's label back.
+  var seq=++codecSeq;
+  fetch('/api/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(s){
+    if(seq!==codecSeq)return;
+    var t=codec_label(s);
+    codecEl.textContent=t||'—';
+    codecEl.className='badge'+(t?' on':'');
+  }).catch(function(){
+    // A dropped poll says nothing about the stream itself: the last label the
+    // log justified stays, and the next batch asks again a second later.
+  });
+}
+codec_tick(true);
 </script></body></html>

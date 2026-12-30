@@ -97,6 +97,12 @@ esp_err_t audio_output_write_pcm(const void *data, size_t bytes,
 void audio_output_set_sample_rate(uint32_t rate);
 
 /**
+ * Current output sample rate in Hz.  Everything that shapes a filter around the
+ * clock (EQ, delay, the LED weighting) reads it here instead of assuming 44.1.
+ */
+uint32_t audio_output_get_sample_rate(void);
+
+/**
  * Notify the output of the source sample rate (from AirPlay ANNOUNCE).
  * The resampler is re-initialized if the rate changes.
  */

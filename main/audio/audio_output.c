@@ -707,6 +707,10 @@ esp_err_t audio_output_write_pcm(const void *data, size_t bytes,
   return err;
 }
 
+uint32_t audio_output_get_sample_rate(void) {
+  return s_output_rate;
+}
+
 void audio_output_set_sample_rate(uint32_t rate) {
   // Only safe to call when no writer task is actively using I2S
   // (AirPlay playback task must be stopped, BT calls this before

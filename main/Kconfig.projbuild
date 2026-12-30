@@ -190,6 +190,37 @@ menu "Airplay ESP Configuration"
                 when needed.
     endchoice
 
+    menu "Audio Buffer Depth"
+        # On the AirPlay 2 buffered path the sender fills the timeline and keeps
+        # it full, so the ring depth IS the end-to-end delay: the factory
+        # firmware on this board buffered 1000 x 352 samples (7.98 s) and made
+        # the speaker answer ~7 s after the phone.  Depth is therefore a
+        # latency control, not just a jitter cushion.
+        config AUDIO_TIMELINE_BLOCKS
+            int "Timeline depth in AAC frames (1024 samples each)"
+            default 192
+            range 16 480
+            help
+                PCM pool = AUDIO_TIMELINE_BLOCKS x 4096 bytes of PSRAM.
+                192 frames = 4.46 s at 44.1 kHz (upstream default, 768 KB).
+                48 frames  = 1.11 s (192 KB) — low latency, around a second of
+                jitter tolerance, which a clean 5 GHz link does not need more of.
+                16 frames  = 0.37 s — for chasing lyric sync, no margin left.
+                The ALAC realtime path gets the same pool re-cut into 352-sample
+                slots, so it keeps the same number of seconds.
+
+        config AP2_AUDIO_BUFFER_KB
+            int "Advertised AirPlay 2 audio buffer size (KB)"
+            default 512
+            range 32 1024
+            help
+                Reported to the sender in the SETUP reply.  The phone queues up
+                to this much audio ahead, and on a seek every queued byte is
+                stale but still has to cross the link before the new position
+                arrives.  Keep it at or below what the timeline can hold; a
+                value far above the ring depth only adds drain time on seeks.
+    endmenu
+
     config SOFTWARE_EQ
         bool "Software parametric EQ"
         depends on AUDIO_OUTPUT_I2S && !DAC_TAS58XX && !DAC_TAS57XX

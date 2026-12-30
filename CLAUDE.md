@@ -169,7 +169,7 @@ components/
 │   ├── esp32-generic/      # ESP32 generic board init
 │   ├── esp32s2-generic/    # ESP32-S2 generic board init
 │   ├── esp32s3-generic/    # ESP32-S3 generic board init
-│   ├── esp32c5-xiao/       # Seeed XIAO ESP32-C5 board init
+│   ├── esp32c5-generic/    # ESP32-C5 (XIAO / WROOM-1 / custom) board init
 │   ├── waveshare-esp32p4/  # Waveshare ESP32-P4 board init
 │   ├── waveshare-esp32s3/  # Waveshare ESP32-S3 board init
 │   ├── squeezeamp/         # SqueezeAMP (ESP32 + TAS5756)
