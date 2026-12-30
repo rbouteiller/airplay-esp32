@@ -21,7 +21,6 @@ static const char *TAG = "settings";
 #define NVS_KEY_WIFI_SSID      "wifi_ssid"
 #define NVS_KEY_WIFI_PASSWORD  "wifi_pass"
 #define NVS_KEY_DEVICE_NAME    "device_name"
-#define NVS_KEY_AIRPLAY_MODEL  "ap_model"
 #define NVS_KEY_LED_BRIGHTNESS "led_bright"
 // Meter scale, stored in tenths of a dBFS so it reads the same way the audio
 // path is measured.  The floor is the level that maps to dark; full brightness
@@ -371,59 +370,6 @@ esp_err_t settings_set_device_name(const char *name) {
   return err;
 }
 
-esp_err_t settings_get_airplay_model(char *model, size_t len) {
-  if (!model || len == 0) {
-    return ESP_ERR_INVALID_ARG;
-  }
-  model[0] = '\0';
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
-  if (err != ESP_OK) {
-    return ESP_OK;
-  }
-
-  size_t required_size = len;
-  err = nvs_get_str(nvs, NVS_KEY_AIRPLAY_MODEL, model, &required_size);
-  nvs_close(nvs);
-  if (err != ESP_OK) {
-    // Not configured: an empty string means "use the build default".
-    model[0] = '\0';
-  }
-  return ESP_OK;
-}
-
-esp_err_t settings_set_airplay_model(const char *model) {
-  if (!model) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    return err;
-  }
-
-  // An empty string erases the override and restores the build default.
-  if (model[0] == '\0') {
-    nvs_erase_key(nvs, NVS_KEY_AIRPLAY_MODEL);
-    err = nvs_commit(nvs);
-    nvs_close(nvs);
-    return err;
-  }
-
-  if (strlen(model) > MAX_AIRPLAY_MODEL_LEN) {
-    nvs_close(nvs);
-    return ESP_ERR_INVALID_SIZE;
-  }
-
-  err = nvs_set_str(nvs, NVS_KEY_AIRPLAY_MODEL, model);
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-  return err;
-}
 void settings_device_name_to_hostname(const char *name, char *out,
                                       size_t out_len) {
   if (!out || out_len < 2) {

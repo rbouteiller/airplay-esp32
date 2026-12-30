@@ -614,61 +614,6 @@ static esp_err_t device_name_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
-/* GET  /api/airplay/model -> {model: <effective>, override: <stored, may be "">}
- * POST /api/airplay/model {"model":"AudioAccessory5,1"}  ("" clears override)
- *
- * The model string is what the sender looks up to pick the artwork in its
- * AirPlay picker; the service name only changes the label. Applying it just
- * re-publishes the mDNS records, so no reboot and no stream restart.
- */
-static esp_err_t airplay_model_handler(httpd_req_t *req) {
-  cJSON *response = cJSON_CreateObject();
-
-  if (req->method == HTTP_POST) {
-    char content[128];
-    int ret = httpd_req_recv(req, content, sizeof(content) - 1);
-    if (ret <= 0) {
-      httpd_resp_send_500(req);
-      cJSON_Delete(response);
-      return ESP_FAIL;
-    }
-    content[ret] = '\0';
-
-    cJSON *json = cJSON_Parse(content);
-    const cJSON *item = json ? cJSON_GetObjectItem(json, "model") : NULL;
-    if (!cJSON_IsString(item)) {
-      cJSON_Delete(json);
-      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
-      cJSON_Delete(response);
-      return ESP_FAIL;
-    }
-
-    esp_err_t err = settings_set_airplay_model(item->valuestring);
-    cJSON_Delete(json);
-    if (err != ESP_OK) {
-      cJSON_AddBoolToObject(response, "success", false);
-      cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
-    } else {
-      mdns_airplay_refresh();
-      cJSON_AddBoolToObject(response, "success", true);
-    }
-  } else {
-    cJSON_AddBoolToObject(response, "success", true);
-  }
-
-  char stored[33];
-  (void)settings_get_airplay_model(stored, sizeof(stored));
-  cJSON_AddStringToObject(response, "model", mdns_airplay_effective_model());
-  cJSON_AddStringToObject(response, "override", stored);
-
-  char *json_str = cJSON_Print(response);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(response);
-  return ESP_OK;
-}
 /* Copy a JSON string field into a fixed metadata slot. Absent or non-string
  * fields are left zeroed, which listeners treat as "unchanged". */
 static void metadata_copy_field(const cJSON *json, const char *key, char *dst) {
@@ -3948,10 +3893,10 @@ esp_err_t web_server_start(uint16_t port) {
   // unchecked, so an undercount silently drops whatever registers last, which
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
   config.max_uri_handlers = 43; // 37 here + /ws/logs, plus 5 spare
-  // Later additions that register outside the base table: /api/airplay/model
-  // (get+post), /api/debug/wedge, /api/log/history.  Without this headroom the
-  // pool runs out and log_stream's handlers are silently dropped (404).
-  config.max_uri_handlers += 4;
+  // Later additions that register outside the base table: /api/log/history.
+  // Without this headroom the pool runs out and log_stream's handlers are
+  // silently dropped (404).
+  config.max_uri_handlers += 2;
   config.max_uri_handlers += 2; // /settings page + /api/util/log
 #ifdef CONFIG_SENDSPIN_ENABLE
   config.max_uri_handlers += 5; // /sendspin + mode get/post + unpair + reset
@@ -4038,14 +3983,6 @@ esp_err_t web_server_start(uint16_t port) {
                                  .handler = wifi_config_handler};
   register_uri(&wifi_config_uri);
 
-  httpd_uri_t airplay_model_get_uri = {.uri = "/api/airplay/model",
-                                      .method = HTTP_GET,
-                                      .handler = airplay_model_handler};
-  register_uri(&airplay_model_get_uri);
-  httpd_uri_t airplay_model_post_uri = {.uri = "/api/airplay/model",
-                                       .method = HTTP_POST,
-                                       .handler = airplay_model_handler};
-  register_uri(&airplay_model_post_uri);
   httpd_uri_t device_name_uri = {.uri = "/api/device/name",
                                  .method = HTTP_POST,
                                  .handler = device_name_handler};

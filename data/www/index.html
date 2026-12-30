@@ -16,20 +16,6 @@
 <div class='row'><input type='text' id='dev-name' maxlength='64' placeholder='My Speaker'>
 <button class='btn btn-primary' id='name-btn' onclick='saveName()'>Save</button></div>
 <p class='hint'>What AirPlay, Bluetooth and Sendspin show. It changes on the network after a restart.</p></div>
-<div class='form-group'><label for='ap-model'>Picker icon</label>
-<div class='row'><select id='ap-model' onchange='onModelPick()'>
-<option value=''>Default (AirPort Express in v1, HomePod mini in v2)</option>
-<option value='AudioAccessory5,1'>HomePod mini</option>
-<option value='AudioAccessory1,1'>HomePod</option>
-<option value='AudioAccessory6,1'>HomePod (2nd gen)</option>
-<option value='AirPort4,107'>AirPort Express (1st gen)</option>
-<option value='AirPort10,115'>AirPort Express (2nd gen)</option>
-<option value='AppleTV3,2'>Apple TV</option>
-<option value='AppleTV6,2'>Apple TV 4K</option>
-<option value='__custom'>Custom…</option>
-</select></div>
-<input type='text' id='ap-model-custom' maxlength='32' placeholder='e.g. AudioAccessory5,1' hidden>
-<p class='hint'>The model string the sender looks up to choose the artwork in its AirPlay list. Apple TV values make iOS treat this as a video receiver. Applies immediately, no restart.</p></div>
 <div class='form-group'><label for='airplay-mode'>AirPlay</label>
 <div class='row'><select id='airplay-mode' onchange='saveAirplayMode()'>
 <option value='0'>Multi-room (v2)</option>
@@ -171,31 +157,6 @@ async function saveName(){
 }
 $('dev-name').addEventListener('keydown',function(e){if(e.key==='Enter')saveName();});
 
-function showModelCustom(show){
-  var e=$('ap-model-custom');
-  e.hidden=!show;
-  if(show)e.focus();
-}
-function onModelPick(){
-  var sel=$('ap-model');
-  if(sel.value==='__custom'){showModelCustom(true);return;}
-  showModelCustom(false);
-  saveModel(sel.value);
-}
-async function saveModel(value){
-  var sel=$('ap-model');
-  var v=(value!==undefined)?value:sel.value;
-  if(v==='__custom'){
-    v=$('ap-model-custom').value.trim();
-    if(!v){showModelCustom(true);Shell.tick(sel,false,'Enter a model');return;}
-  }
-  try{var d=await Shell.post('/api/airplay/model',{model:v});
-    if(!d.success)throw new Error(d.error);
-    Shell.tick(sel,true,'Applied');Shell.refresh();}
-  catch(e){Shell.tick(sel,false,e.message);}
-}
-$('ap-model-custom').addEventListener('keydown',function(e){if(e.key==='Enter')saveModel($('ap-model-custom').value);});
-
 async function saveAirplayMode(){
   var sel=$('airplay-mode'),v1=sel.value==='1';
   try{var d=await Shell.post('/api/airplay/mode',{v1:v1});
@@ -242,16 +203,6 @@ async function resetIdentity(){
 Shell.info().then(async function(i){
   $('setup-card').hidden=!!(i.wifi_connected||i.eth_connected);
   $('dev-name').placeholder=i.device_name||'';
-  // Reflect what is actually advertised: presets select directly, anything
-  // else falls back to the custom row so the real string stays visible.
-  fetch('/api/airplay/model',{cache:'no-store'}).then(function(r){return r.json();}).then(function(m){
-    if(!m||!m.model)return;
-    var sel=$('ap-model'),known=false;
-    for(var i=0;i<sel.options.length;i++){
-      if(sel.options[i].value===m.model){sel.value=m.model;known=true;break;}
-    }
-    if(!known){sel.value='__custom';$('ap-model-custom').value=m.model;showModelCustom(true);}
-  }).catch(function(){});
   try{var d=await Shell.get('/api/airplay/mode');
     airplayV1=!!d.v1;$('airplay-mode').value=d.v1?'1':'0';}
   catch(e){console.warn('Could not load the AirPlay mode',e);}

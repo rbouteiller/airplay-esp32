@@ -106,11 +106,6 @@ esp_err_t settings_get_device_name(char *name, size_t len);
  */
 esp_err_t settings_set_device_name(const char *name);
 
-/** AirPlay device model override (mDNS m/model). Empty means build default. */
-#define MAX_AIRPLAY_MODEL_LEN 32
-esp_err_t settings_get_airplay_model(char *model, size_t len);
-esp_err_t settings_set_airplay_model(const char *model);
-
 /**
  * Derive a DNS/DHCP-safe hostname from a device name.
  *
