@@ -151,14 +151,32 @@ void mdns_airplay_init(void) {
     // that the Home app lists (a JBL soundbar, shairport-sync, the openairplay
     // receiver) all advertise: protovers, and gid/gcgl saying the speaker is
     // its own group. gid is the pi until a group exists, as on those.
+#ifdef CONFIG_AIRPLAY_PAIR_TEST
+    // Same shape as a paired HomePod: <pair UUID>+<member index>+<member UUID>
+    char pair_gid[128];
+    snprintf(pair_gid, sizeof(pair_gid), "%s+%d+%s",
+             CONFIG_AIRPLAY_PAIR_TEST_ID, CONFIG_AIRPLAY_PAIR_TEST_INDEX,
+             hap_get_pi());
+    ESP_LOGW(TAG, "Stereo pair test: gid=%s", pair_gid);
+#endif
+
     mdns_txt_item_t airplay_txt[] = {
         {"acl", acl}, // HomeKit access control level
         {"deviceid", device_id},
         {"features", features_str},
         {"flags", status_flags},
         {"fv", esp_app_get_description()->version}, // Firmware version
-        {"gcgl", "0"},                              // Group has no leader
-        {"gid", hap_get_pi()},                      // Group UUID
+#ifdef CONFIG_AIRPLAY_PAIR_TEST
+        {"gcgl", "1"},
+        {"gid", pair_gid},
+        {"gpn", CONFIG_AIRPLAY_PAIR_TEST_NAME},
+        {"igl", "1"},
+        {"tsid", CONFIG_AIRPLAY_PAIR_TEST_ID},
+        {"tsm", "1"},
+#else
+        {"gcgl", "0"},         // Group has no leader
+        {"gid", hap_get_pi()}, // Group UUID
+#endif
         {"manufacturer", AIRPLAY_MANUFACTURER},
         {"model", AIRPLAY_MODEL},
         {"pi", hap_get_pi()}, // Pairing UUID
