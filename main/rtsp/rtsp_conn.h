@@ -60,6 +60,10 @@ struct rtsp_conn {
   char dacp_id[32];       // DACP-ID header (hex string)
   char active_remote[32]; // Active-Remote header (token string)
 
+  // Owns the session: set by the server before each request it dispatches.
+  // Only the owner's tagged /command is relayed to the controllers.
+  bool owns_session;
+
   // A remote-control connection (its SETUP said isRemoteControlOnly): the
   // Home app adding the speaker, or a second device controlling the one that
   // plays. It never owns the session and never touches audio, NTP, PTP or
@@ -67,6 +71,7 @@ struct rtsp_conn {
   // Every socket of it is read and drained: Wi-Fi receive buffers are handed
   // to lwIP uncopied, so data left unread in one starves the audio stream.
   bool remote_control_only;
+  bool rc_relay_pending;         // a stream waits for its session on the source
   int rc_event_client;           // the controller's event connection, accepted
   uint32_t rc_event_bytes;       // received on it, discarded
   uint64_t rc_event_write_nonce; // our requests on it (rtsp_relay.c)

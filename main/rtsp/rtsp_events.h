@@ -46,6 +46,9 @@ bool rtsp_events_ready(void);
 bool rtsp_events_send_command(unsigned int command);
 bool rtsp_events_send_volume(double unit_volume); // 0.0-1.0
 
+// Keys and an event connection are there: enough for the relay's requests.
+bool rtsp_events_can_post(void);
+
 // MediaRemote relay: POST /command with this plist to the sender, tagged
 // X-Apple-StreamID: stream_id (none for 0), and wait for its answer. Needs
 // only the keys and an event connection, not the group UUID. true: 2xx.

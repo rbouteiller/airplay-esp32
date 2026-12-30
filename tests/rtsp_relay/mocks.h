@@ -28,6 +28,16 @@ static inline void *heap_caps_malloc(size_t size, int caps) {
   return malloc(size);
 }
 
+static inline void *heap_caps_realloc(void *p, size_t size, int caps) {
+  (void)caps;
+  return realloc(p, size);
+}
+
+extern int64_t mock_time_us;
+static inline int64_t esp_timer_get_time(void) {
+  return mock_time_us;
+}
+
 static inline void esp_fill_random(void *buf, size_t len) {
   for (size_t i = 0; i < len; i++) {
     ((uint8_t *)buf)[i] = (uint8_t)rand();

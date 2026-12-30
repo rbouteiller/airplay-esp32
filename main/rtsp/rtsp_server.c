@@ -295,6 +295,7 @@ static void process_rtsp_buffer(client_slot_t *slot, uint8_t *buffer,
       *buf_len = 0;
       break;
     }
+    slot->conn->owns_session = slot->claimed && !slot->is_old;
     rtsp_dispatch(slot->socket, slot->conn, buffer, total_len);
     buffer[total_len] = saved;
     free(header_str);

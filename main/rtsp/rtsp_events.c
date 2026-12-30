@@ -329,9 +329,13 @@ bool rtsp_events_send_volume(double unit_volume) {
   return ok;
 }
 
+bool rtsp_events_can_post(void) {
+  return s_keys_valid && rtsp_event_client_connected();
+}
+
 bool rtsp_events_post_stream(const uint8_t *plist, size_t plist_len,
                              uint32_t stream_id) {
-  if (!s_keys_valid || !rtsp_event_client_connected()) {
+  if (!rtsp_events_can_post()) {
     return false;
   }
   return post_command(plist, plist_len, stream_id);

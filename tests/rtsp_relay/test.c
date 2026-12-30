@@ -21,6 +21,7 @@
 #include "rtsp_relay.h"
 
 int mock_mutex_token, mock_locked;
+int64_t mock_time_us;
 
 int xSemaphoreTake(SemaphoreHandle_t s, int ticks) {
   (void)s;
@@ -60,6 +61,7 @@ static posted_t s_posted[MAX_CALLS];
 static int s_posted_n;
 static written_t s_written[MAX_CALLS];
 static int s_written_n;
+static bool s_can_post = true;
 static bool s_post_ok = true;
 static bool s_write_ok = true;
 
@@ -68,6 +70,10 @@ static uint8_t *copy(const uint8_t *p, size_t len) {
   assert(c);
   memcpy(c, p, len);
   return c;
+}
+
+bool rtsp_events_can_post(void) {
+  return s_can_post;
 }
 
 bool rtsp_events_post_stream(const uint8_t *plist, size_t plist_len,
@@ -85,7 +91,7 @@ bool rtsp_events_write_command(int sock, const uint8_t *write_key,
   assert(mock_locked); // serialised with rtsp_relay_set_event_client
   assert(s_written_n < MAX_CALLS);
   s_written[s_written_n++] = (written_t){
-      sock, write_key, write_nonce, stream_id, copy(plist, plist_len),
+      sock,     write_key, write_nonce, stream_id, copy(plist, plist_len),
       plist_len};
   if (s_write_ok) {
     (*write_nonce)++;
@@ -178,8 +184,8 @@ static void expect_create(const posted_t *p, uint32_t stream, char *uuid_out) {
   assert(bplist_find_string(p->plist, p->len, "clientTypeUUID", uuid,
                             sizeof(uuid)));
   assert(strcmp(uuid, "1910A70F-DBC0-4242-AF95-115DB30604E1") == 0);
-  assert(bplist_find_string(p->plist, p->len, "clientUUID", uuid,
-                            sizeof(uuid)));
+  assert(
+      bplist_find_string(p->plist, p->len, "clientUUID", uuid, sizeof(uuid)));
   assert(is_uuid(uuid));
   if (uuid_out) {
     strcpy(uuid_out, uuid);
@@ -373,17 +379,137 @@ static void test_event_socket(void) {
   assert(peer_sees_eof(a.peer));
   clear_calls();
 
-  // A refused session request does not stop the message being sent.
-  rtsp_relay_reset();
-  s_post_ok = false;
-  rtsp_relay_from_controller(&a.conn, 7, body, len);
-  s_post_ok = true;
-  assert(s_posted_n == 2 && s_posted[1].stream_id == 1);
-  clear_calls();
-
   controller_close(&a);
   printf("PASS: event connections are replaced and closed, and a failed "
          "write shuts the socket down\n");
+}
+
+// The types in the relayed data, one byte each: what was sent, in order.
+static void expect_types(const posted_t *p, const char *types) {
+  const uint8_t *data = NULL;
+  size_t len = 0;
+  assert(bplist_find_nested_data_ref(p->plist, p->len, "params", "data", &data,
+                                     &len));
+  size_t pos = 0;
+  for (; *types; types++) {
+    assert(pos < len && data[pos + 2] == (uint8_t)*types);
+    pos += 1U + data[pos];
+  }
+  assert(pos == len);
+}
+
+static size_t typed_body(uint8_t *out, size_t cap, const char *types) {
+  uint8_t data[64];
+  size_t n = 0;
+  for (; *types; types++) {
+    const uint8_t msg[] = {0x04, 0x08, (uint8_t)*types, 0x10, 0x01};
+    memcpy(data + n, msg, sizeof(msg));
+    n += sizeof(msg);
+  }
+  return bplist_build_command_data(out, cap, data, n);
+}
+
+static void test_retry(void) {
+  rtsp_relay_reset();
+  controller_t a;
+  controller_init(&a, 0xA1);
+  uint8_t body[160];
+
+  // Nothing plays yet: nothing is asked or sent, however long it takes, and
+  // that does not count as a refusal. A play/pause (1) and a volume (51) are
+  // not kept.
+  s_can_post = false;
+  size_t len = typed_body(body, sizeof(body), "\x0f\x26");
+  rtsp_relay_from_controller(&a.conn, 7, body, len);
+  len = typed_body(body, sizeof(body), "\x01\x10\x33");
+  rtsp_relay_from_controller(&a.conn, 7, body, len);
+  for (int i = 0; i < 20; i++) {
+    mock_time_us += 1000000;
+    rtsp_relay_retry(&a.conn);
+  }
+  assert(s_posted_n == 0);
+
+  // The event channel is there: the session, then all that was held.
+  s_can_post = true;
+  rtsp_relay_retry(&a.conn);
+  assert(s_posted_n == 2);
+  expect_create(&s_posted[0], 1, NULL);
+  assert(s_posted[1].stream_id == 1);
+  expect_types(&s_posted[1], "\x0f\x26\x10");
+  clear_calls();
+  mock_time_us += 5000000;
+  rtsp_relay_retry(&a.conn);
+  assert(s_posted_n == 0);
+
+  // With a session, a play/pause goes straight through.
+  len = typed_body(body, sizeof(body), "\x01");
+  rtsp_relay_from_controller(&a.conn, 7, body, len);
+  assert(s_posted_n == 1);
+  expect_types(&s_posted[0], "\x01");
+  clear_calls();
+
+  // Refused: asked again a second later, not at once, on the same stream.
+  s_post_ok = false;
+  len = typed_body(body, sizeof(body), "\x0f");
+  rtsp_relay_from_controller(&a.conn, 9, body, len);
+  assert(s_posted_n == 1);
+  expect_create(&s_posted[0], 2, NULL);
+  clear_calls();
+  rtsp_relay_retry(&a.conn);
+  len = typed_body(body, sizeof(body), "\x26");
+  rtsp_relay_from_controller(&a.conn, 9, body, len);
+  assert(s_posted_n == 0);
+  mock_time_us += 1000000;
+  s_post_ok = true;
+  // The next message finds the session open: what was held goes first.
+  len = typed_body(body, sizeof(body), "\x01");
+  rtsp_relay_from_controller(&a.conn, 9, body, len);
+  assert(s_posted_n == 3);
+  expect_create(&s_posted[0], 2, NULL);
+  expect_types(&s_posted[1], "\x0f\x26");
+  expect_types(&s_posted[2], "\x01");
+  clear_calls();
+
+  // Refused for good: five requests, then the stream is used regardless.
+  s_post_ok = false;
+  len = typed_body(body, sizeof(body), "\x0f");
+  rtsp_relay_from_controller(&a.conn, 11, body, len);
+  for (int i = 0; i < 10; i++) {
+    mock_time_us += 1000000;
+    rtsp_relay_retry(&a.conn);
+  }
+  assert(s_posted_n == 6);
+  for (int i = 0; i < 5; i++) {
+    expect_create(&s_posted[i], 3, NULL);
+  }
+  assert(s_posted[5].stream_id == 3);
+  s_post_ok = true;
+  clear_calls();
+
+  // Held messages are bounded, and freed with the stream (AddressSanitizer
+  // would report them) when the controller or the source goes.
+  s_can_post = false;
+  len = typed_body(body, sizeof(body), "\x0f\x26\x10\x0f\x26\x10");
+  for (int i = 0; i < 1000; i++) {
+    rtsp_relay_from_controller(&a.conn, 13, body, len);
+  }
+  s_can_post = true;
+  mock_time_us += 1000000;
+  rtsp_relay_retry(&a.conn);
+  assert(s_posted_n == 2 && s_posted[1].len <= 16384 + 96);
+  clear_calls();
+  s_can_post = false;
+  rtsp_relay_from_controller(&a.conn, 15, body, len);
+  rtsp_relay_forget(&a.conn);
+  rtsp_relay_from_controller(&a.conn, 15, body, len);
+  rtsp_relay_reset();
+  s_can_post = true;
+  rtsp_relay_retry(&a.conn);
+  assert(s_posted_n == 0);
+
+  controller_close(&a);
+  printf("PASS: a session the source does not accept yet is asked for again, "
+         "and gets the messages held for it\n");
 }
 
 static void test_full_map(void) {
@@ -428,6 +554,7 @@ int main(void) {
   test_sessions_and_routing();
   test_ignored_bodies();
   test_event_socket();
+  test_retry();
   test_full_map();
   assert(!mock_locked);
   return 0;

@@ -5,7 +5,8 @@ Compiles main/rtsp/rtsp_relay.c with the real plist parser and builder, and
 stand-ins for the event channel (rtsp_events.c) and ESP-IDF: controllers'
 streams must each get a stream of ours on the source, opened once with
 remoteConrolSessionCreate; the source's replies must reach the controller
-that asked, on its event socket; forgetting a controller or losing the source
+that asked, on its event socket; messages sent before the source accepts the
+session must be held and follow it; forgetting a controller or losing the source
 must free its streams.
 
 Requires Python 3 and a C compiler; no ESP-IDF installation or hardware needed.
@@ -26,6 +27,7 @@ ROOT = HERE.parents[1]
 # are compiled straight from the repo.
 SHIMS = (
     "esp_err.h", "esp_log.h", "esp_heap_caps.h", "esp_random.h",
+    "esp_timer.h",
     "freertos/FreeRTOS.h", "freertos/semphr.h",
 )
 

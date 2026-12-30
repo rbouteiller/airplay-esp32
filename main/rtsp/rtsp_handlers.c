@@ -334,6 +334,7 @@ bool rtsp_remote_control_wait(int rtsp_socket, rtsp_conn_t *conn,
     return true; // let the blocking read report what is wrong
   }
   rc_service(conn);
+  rtsp_relay_retry(conn);
   return ready > 0 && FD_ISSET(rtsp_socket, &readable);
 }
 
@@ -1260,6 +1261,12 @@ static void handle_post(int socket, rtsp_conn_t *conn,
       rtsp_send_ok(socket, conn, req->cseq);
       rtsp_relay_from_controller(conn, stream_id ? stream_id : 1, body,
                                  body_len);
+    } else if (stream_id != 0 && !conn->owns_session) {
+      // Only the device that plays has anything to tell the controllers.
+      ESP_LOGW(RELAY_TAG,
+               "/command for stream %u ignored: not from the session's owner",
+               (unsigned)stream_id);
+      rtsp_send_ok(socket, conn, req->cseq);
     } else if (stream_id != 0) {
       // The source's reply or update for a controller, answered with an
       // empty plist as an AirPort Express does.
@@ -1592,9 +1599,9 @@ static void handle_remote_control_setup(int socket, rtsp_conn_t *conn,
 
   if (!has_streams) {
     if (conn->rc_event_client >= 0) {
-      // A repeated initial SETUP: its controller connects afresh.
-      close(conn->rc_event_client);
-      conn->rc_event_client = -1;
+      // A repeated initial SETUP: its controller connects afresh. Closed by
+      // the relay, which may be writing to it from the source's task.
+      rtsp_relay_set_event_client(conn, -1);
     }
     if (conn->event_socket < 0) {
       conn->event_socket =

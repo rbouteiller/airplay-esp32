@@ -21,9 +21,15 @@
 
 void rtsp_relay_init(void);
 
-// POST /command on a remote-control connection.
+// POST /command on a remote-control connection. Until the source accepts the
+// stream's session, its messages are held: a controller introduces itself and
+// asks for updates only once, so without them it would show nothing.
 void rtsp_relay_from_controller(rtsp_conn_t *conn, uint32_t controller_stream,
                                 const uint8_t *body, size_t body_len);
+
+// Open the sessions of this controller that are still waiting for the source,
+// and send what was held. Call regularly from the controller's own task.
+void rtsp_relay_retry(rtsp_conn_t *conn);
 
 // POST /command with X-Apple-StreamID on the source's connection. Returns
 // false if the stream is none of ours.
