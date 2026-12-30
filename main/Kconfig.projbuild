@@ -506,30 +506,4 @@ menu "Airplay ESP Configuration"
                 converges before the client reports itself available.
     endmenu
 
-config AIRPLAY_PAIR_TEST
-    bool "Experimental: advertise as half of a stereo pair"
-    default n
-    help
-        Test only. Publishes the mDNS TXT records that a paired HomePod
-        publishes, to see whether a sender shows two boards as one speaker
-        and streams to both. Undocumented by Apple; may do nothing.
-        AirPlay 2 mode only. Set each board's output channel on the
-        Speaker page.
-
-config AIRPLAY_PAIR_TEST_ID
-    string "Pair UUID (same on both boards)"
-    depends on AIRPLAY_PAIR_TEST
-    default "6B1F3C2A-8D4E-4F7A-9C35-2E7B1A9D5C40"
-
-config AIRPLAY_PAIR_TEST_NAME
-    string "Pair name (same on both boards)"
-    depends on AIRPLAY_PAIR_TEST
-    default "ESP32 Pair"
-
-config AIRPLAY_PAIR_TEST_INDEX
-    int "Pair member index (0 for leader, 1 for follower)"
-    depends on AIRPLAY_PAIR_TEST
-    range 0 1
-    default 0
-
 endmenu

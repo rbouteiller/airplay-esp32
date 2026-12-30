@@ -1469,6 +1469,105 @@ static esp_err_t airplay_mode_post_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
+static esp_err_t airplay_pair_get_handler(httpd_req_t *req) {
+  char id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
+  char name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
+  char running_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
+  char running_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
+  settings_get_airplay_pair_id_configured(id, sizeof(id));
+  settings_get_airplay_pair_name_configured(name, sizeof(name));
+  settings_get_airplay_pair_id(running_id, sizeof(running_id));
+  settings_get_airplay_pair_name(running_name, sizeof(running_name));
+
+  cJSON *json = cJSON_CreateObject();
+  cJSON_AddBoolToObject(json, "enabled",
+                        settings_airplay_pair_enabled_configured());
+  cJSON_AddStringToObject(json, "group_id", id);
+  cJSON_AddStringToObject(json, "name", name);
+  cJSON_AddBoolToObject(json, "leader",
+                        settings_airplay_pair_leader_configured());
+  cJSON_AddBoolToObject(json, "restart_required",
+                        settings_airplay_pair_enabled_configured() !=
+                                settings_airplay_pair_enabled() ||
+                            settings_airplay_pair_leader_configured() !=
+                                settings_airplay_pair_leader() ||
+                            strcmp(id, running_id) != 0 ||
+                            strcmp(name, running_name) != 0);
+  cJSON_AddBoolToObject(json, "success", true);
+
+  char *json_str = cJSON_Print(json);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  return ESP_OK;
+}
+
+static esp_err_t airplay_pair_post_handler(httpd_req_t *req) {
+  char *content = recv_body(req, 512);
+  if (!content) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+
+  cJSON *json = cJSON_Parse(content);
+  free(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  cJSON *enabled = cJSON_GetObjectItem(json, "enabled");
+  cJSON *group_id = cJSON_GetObjectItem(json, "group_id");
+  cJSON *name = cJSON_GetObjectItem(json, "name");
+  cJSON *leader = cJSON_GetObjectItem(json, "leader");
+  cJSON *response = cJSON_CreateObject();
+
+  if (!enabled || !cJSON_IsBool(enabled) || !name || !cJSON_IsString(name) ||
+      !leader || !cJSON_IsBool(leader) ||
+      (group_id && !cJSON_IsString(group_id))) {
+    cJSON_AddBoolToObject(response, "success", false);
+    cJSON_AddStringToObject(
+        response, "error",
+        "Expected {\"enabled\": bool, \"group_id\": string, "
+        "\"name\": string, \"leader\": bool}");
+  } else {
+    const char *id = group_id ? group_id->valuestring : "";
+    esp_err_t err = settings_set_airplay_pair(
+        cJSON_IsTrue(enabled), id, name->valuestring, cJSON_IsTrue(leader));
+    cJSON_AddBoolToObject(response, "success", err == ESP_OK);
+    if (err != ESP_OK) {
+      cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
+    } else {
+      char saved_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
+      char saved_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
+      settings_get_airplay_pair_id_configured(saved_id, sizeof(saved_id));
+      settings_get_airplay_pair_name_configured(saved_name, sizeof(saved_name));
+      char running_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
+      char running_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
+      settings_get_airplay_pair_id(running_id, sizeof(running_id));
+      settings_get_airplay_pair_name(running_name, sizeof(running_name));
+      cJSON_AddStringToObject(response, "group_id", saved_id);
+      cJSON_AddStringToObject(response, "name", saved_name);
+      cJSON_AddBoolToObject(response, "restart_required",
+                            settings_airplay_pair_enabled_configured() !=
+                                    settings_airplay_pair_enabled() ||
+                                settings_airplay_pair_leader_configured() !=
+                                    settings_airplay_pair_leader() ||
+                                strcmp(saved_id, running_id) != 0 ||
+                                strcmp(saved_name, running_name) != 0);
+    }
+  }
+
+  char *json_str = cJSON_Print(response);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  cJSON_Delete(response);
+  return ESP_OK;
+}
+
 /* HomeKit (Home app) pairing state. GET reports it; POST /reset forgets every
  * controller, after which the speaker can be added to a home afresh. The Home
  * app keeps its own record, so remove the speaker there too. */
@@ -1807,6 +1906,22 @@ static esp_err_t status_handler(httpd_req_t *req) {
   }
   if (settings_airplay_v1_configured() != settings_airplay_v1()) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay mode"));
+  }
+  char pair_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
+  char pair_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
+  char running_pair_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
+  char running_pair_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
+  settings_get_airplay_pair_id_configured(pair_id, sizeof(pair_id));
+  settings_get_airplay_pair_name_configured(pair_name, sizeof(pair_name));
+  settings_get_airplay_pair_id(running_pair_id, sizeof(running_pair_id));
+  settings_get_airplay_pair_name(running_pair_name, sizeof(running_pair_name));
+  if (settings_airplay_pair_enabled_configured() !=
+          settings_airplay_pair_enabled() ||
+      settings_airplay_pair_leader_configured() !=
+          settings_airplay_pair_leader() ||
+      strcmp(pair_id, running_pair_id) != 0 ||
+      strcmp(pair_name, running_pair_name) != 0) {
+    cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay pair"));
   }
 #ifdef CONFIG_BT_A2DP_ENABLE
   if (settings_bt_enabled_configured() != settings_bt_enabled()) {
@@ -4392,6 +4507,16 @@ esp_err_t web_server_start(uint16_t port) {
                                        .method = HTTP_POST,
                                        .handler = airplay_mode_post_handler};
   register_uri(&airplay_mode_post_uri);
+
+  httpd_uri_t airplay_pair_get_uri = {.uri = "/api/airplay/pair",
+                                      .method = HTTP_GET,
+                                      .handler = airplay_pair_get_handler};
+  register_uri(&airplay_pair_get_uri);
+
+  httpd_uri_t airplay_pair_post_uri = {.uri = "/api/airplay/pair",
+                                       .method = HTTP_POST,
+                                       .handler = airplay_pair_post_handler};
+  register_uri(&airplay_pair_post_uri);
 
   httpd_uri_t homekit_get_uri = {.uri = "/api/homekit",
                                  .method = HTTP_GET,

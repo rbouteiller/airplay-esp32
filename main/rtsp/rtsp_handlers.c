@@ -55,11 +55,9 @@ uint64_t airplay_features(void) {
 
 uint32_t airplay_status_flags(void) {
   uint32_t flags = STATUS_FLAG_AUDIO_LINK;
-#ifdef CONFIG_AIRPLAY_PAIR_TEST
-  if (CONFIG_AIRPLAY_PAIR_TEST_INDEX == 0) {
+  if (settings_airplay_pair_enabled() && settings_airplay_pair_leader()) {
     flags |= (1U << 13); // TightSyncIsGroupLeader
   }
-#endif
   if (!settings_airplay_v1() && hap_homekit_access_control()) {
     flags |= STATUS_FLAG_HK_ACCESS_CONTROL;
   }

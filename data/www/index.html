@@ -22,6 +22,26 @@
 <option value='1'>Legacy (v1)</option>
 </select></div>
 <p class='hint'>Some software only works with AirPlay v1. Apple devices still work in that mode, but without v2 features such as multi-speaker sync. The volume and track buttons on the speaker need v1. Takes effect after a restart.</p></div>
+<div id='airplay-pair-box' hidden>
+<div class='form-group'><label for='airplay-pair-enable'>AirPlay group</label>
+<div class='row'><input type='checkbox' id='airplay-pair-enable' onchange='saveAirplayPair()'>
+<label for='airplay-pair-enable'>This speaker belongs to a group</label></div>
+<p class='hint'>For an experimental multi-speaker group. The group settings take effect after a restart.</p></div>
+<div id='airplay-pair-fields' hidden>
+<div class='form-group'><label for='airplay-pair-id'>Group ID (pair UUID)</label>
+<input type='text' id='airplay-pair-id' maxlength='36' placeholder='Generated automatically'>
+<p class='hint'>Use the same group ID on every speaker in the group. A UUID is generated the first time grouping is enabled.</p></div>
+<div class='form-group'><label for='airplay-pair-name'>Pair name</label>
+<input type='text' id='airplay-pair-name' maxlength='64'>
+<p class='hint'>Use the same pair name on every speaker in the group.</p></div>
+<div class='form-group'><label for='airplay-pair-role'>Role</label>
+<div class='row'><select id='airplay-pair-role'>
+<option value='1'>Leader</option>
+<option value='0'>Follower</option>
+</select>
+<button class='btn btn-primary' id='airplay-pair-btn' onclick='saveAirplayPair()'>Save</button></div></div>
+</div>
+</div>
 <div id='bt-box' hidden>
 <div class='form-group'><label for='bt-enable'>Bluetooth</label>
 <div class='row'><select id='bt-enable' onchange='saveBluetooth()'>
@@ -361,7 +381,57 @@ Shell.info().then(async function(i){
 }).catch(function(){});
 
 /* ---- playback ---- */
-var airplayV1=false,btOn=false,sendspinOn=false;
+var airplayV1=false,btOn=false,sendspinOn=false,pairEnabled=false;
+
+function showAirplayPairMode(){
+  $('airplay-pair-box').hidden=airplayV1;
+  $('airplay-pair-fields').hidden=!pairEnabled;
+}
+async function loadAirplayPair(){
+  try{
+    var d=await Shell.get('/api/airplay/pair');
+    pairEnabled=!!d.enabled;
+    $('airplay-pair-enable').checked=pairEnabled;
+    $('airplay-pair-id').value=d.group_id||'';
+    $('airplay-pair-name').value=d.name||'ESP32 Pair';
+    $('airplay-pair-role').value=d.leader?'1':'0';
+    showAirplayPairMode();
+  }catch(e){console.warn('Could not load the AirPlay pair',e);}
+}
+async function saveAirplayPair(){
+  var check=$('airplay-pair-enable'),id=$('airplay-pair-id'),
+      name=$('airplay-pair-name'),role=$('airplay-pair-role'),
+      button=$('airplay-pair-btn'),enabled=check.checked,
+      target=enabled&&document.activeElement===check?check:button;
+  if(enabled&&!name.value.trim()){
+    Shell.tick(target,false,'Enter a pair name');check.checked=pairEnabled;return;
+  }
+  var groupId=id.value.trim();
+  if(groupId&&!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(groupId)){
+    Shell.tick(target,false,'Enter a UUID or leave it blank');return;
+  }
+  pairEnabled=enabled;
+  showAirplayPairMode();
+  try{
+    var d=await Shell.post('/api/airplay/pair',{
+      enabled:enabled,group_id:groupId,name:name.value.trim(),
+      leader:role.value==='1'
+    });
+    if(!d.success)throw new Error(d.error);
+    pairEnabled=enabled;
+    id.value=d.group_id||groupId;
+    name.value=d.name||name.value;
+    check.checked=enabled;
+    showAirplayPairMode();
+    Shell.tick(target,true);
+    Shell.refresh();
+  }catch(e){
+    pairEnabled=!enabled;
+    check.checked=pairEnabled;
+    showAirplayPairMode();
+    Shell.tick(target,false,e.message);
+  }
+}
 
 async function saveName(){
   var inp=$('dev-name'),n=inp.value.trim(),b=$('name-btn');
@@ -377,7 +447,7 @@ async function saveAirplayMode(){
   var sel=$('airplay-mode'),v1=sel.value==='1';
   try{var d=await Shell.post('/api/airplay/mode',{v1:v1});
     if(!d.success)throw new Error(d.error);
-    airplayV1=v1;Shell.tick(sel,true);Shell.refresh();}
+    airplayV1=v1;showAirplayPairMode();Shell.tick(sel,true);Shell.refresh();}
   catch(e){sel.value=airplayV1?'1':'0';Shell.tick(sel,false,e.message);}
 }
 async function saveBluetooth(){
@@ -435,7 +505,8 @@ async function resetIdentity(){
 Shell.info().then(async function(i){
   $('dev-name').placeholder=i.device_name||'';
   try{var d=await Shell.get('/api/airplay/mode');
-    airplayV1=!!d.v1;$('airplay-mode').value=d.v1?'1':'0';}
+    airplayV1=!!d.v1;$('airplay-mode').value=d.v1?'1':'0';
+    await loadAirplayPair();}
   catch(e){console.warn('Could not load the AirPlay mode',e);}
   /* Only an ESP32 build has Bluetooth, and registers /api/bluetooth/mode. */
   if(i.bt_supported){

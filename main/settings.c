@@ -6,6 +6,7 @@
 #include "dac.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_random.h"
 #include "nvs.h"
 #include <inttypes.h>
 #include <math.h>
@@ -21,34 +22,40 @@ static const char *TAG = "settings";
 #define NVS_KEY_BT_ENABLED "bt_en"
 #define NVS_KEY_BT_PIN     "bt_pin"
 #endif
-#define NVS_KEY_WIFI_SSID      "wifi_ssid"
-#define NVS_KEY_WIFI_PASSWORD  "wifi_pass"
-#define NVS_KEY_DEVICE_NAME    "device_name"
-#define NVS_KEY_LED_BRIGHTNESS "led_bright"
-#define NVS_KEY_CHANNEL_MODE   "chan_mode"
-#define NVS_KEY_SUB_OFFSET     "sub_off"
-#define NVS_KEY_AMP_GAIN       "amp_gain"
-#define NVS_KEY_AMP_MUTE       "amp_mute"
-#define NVS_KEY_AMP_MIX        "amp_mix"
-#define NVS_KEY_OUT_DELAY      "out_delay"
-#define NVS_KEY_LATENCY_TRIM   "lat_trim"
-#define NVS_KEY_FIRST_PBTL     "amp1_pbtl"
-#define NVS_KEY_SECOND_PBTL    "amp2_pbtl"
-#define NVS_KEY_USB_PD_VOLTS   "pd_volts"
-#define NVS_KEY_FULL_VOLUME    "full_vol"
-#define NVS_KEY_VOLUME_CURVE   "vol_curve"
-#define NVS_KEY_VOLUME_TRIM    "vol_trim"
-#define NVS_KEY_ANALOG_GAIN    "analog_gain"
-#define NVS_KEY_USB_PD_AUTO    "pd_auto"
-#define NVS_KEY_ANALOG_AUTO    "again_auto"
-#define NVS_KEY_SOFTWARE_EQ_AB "sw_eq_ab"
-#define NVS_KEY_AIRPLAY_V1     "ap_v1"
-#define NVS_KEY_CH_TRIM        "ch_trim"
-#define NVS_KEY_SENDSPIN       "ss_en"
+#define NVS_KEY_WIFI_SSID           "wifi_ssid"
+#define NVS_KEY_WIFI_PASSWORD       "wifi_pass"
+#define NVS_KEY_DEVICE_NAME         "device_name"
+#define NVS_KEY_LED_BRIGHTNESS      "led_bright"
+#define NVS_KEY_CHANNEL_MODE        "chan_mode"
+#define NVS_KEY_SUB_OFFSET          "sub_off"
+#define NVS_KEY_AMP_GAIN            "amp_gain"
+#define NVS_KEY_AMP_MUTE            "amp_mute"
+#define NVS_KEY_AMP_MIX             "amp_mix"
+#define NVS_KEY_OUT_DELAY           "out_delay"
+#define NVS_KEY_LATENCY_TRIM        "lat_trim"
+#define NVS_KEY_FIRST_PBTL          "amp1_pbtl"
+#define NVS_KEY_SECOND_PBTL         "amp2_pbtl"
+#define NVS_KEY_USB_PD_VOLTS        "pd_volts"
+#define NVS_KEY_FULL_VOLUME         "full_vol"
+#define NVS_KEY_VOLUME_CURVE        "vol_curve"
+#define NVS_KEY_VOLUME_TRIM         "vol_trim"
+#define NVS_KEY_ANALOG_GAIN         "analog_gain"
+#define NVS_KEY_USB_PD_AUTO         "pd_auto"
+#define NVS_KEY_ANALOG_AUTO         "again_auto"
+#define NVS_KEY_SOFTWARE_EQ_AB      "sw_eq_ab"
+#define NVS_KEY_AIRPLAY_V1          "ap_v1"
+#define NVS_KEY_AIRPLAY_PAIR        "ap_pair_en"
+#define NVS_KEY_AIRPLAY_PAIR_ID     "ap_pair_id"
+#define NVS_KEY_AIRPLAY_PAIR_NAME   "ap_pair_name"
+#define NVS_KEY_AIRPLAY_PAIR_LEADER "ap_pair_leader"
+#define NVS_KEY_CH_TRIM             "ch_trim"
+#define NVS_KEY_SENDSPIN            "ss_en"
 
 #define MAX_WIFI_SSID_LEN     32
 #define MAX_WIFI_PASSWORD_LEN 64
 #define MAX_DEVICE_NAME_LEN   64
+#define AIRPLAY_PAIR_ID_LEN   (SETTINGS_AIRPLAY_PAIR_ID_LEN + 1)
+#define AIRPLAY_PAIR_NAME_LEN (SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1)
 
 // Cached values. Only ever used on a board that has never stored a volume,
 // so err quiet: an amplified board at half scale is startlingly loud, and a
@@ -70,11 +77,33 @@ static bool g_bt_enabled_configured;
 
 static bool g_airplay_v1;
 static bool g_airplay_v1_configured;
+static bool g_airplay_pair_enabled;
+static bool g_airplay_pair_enabled_configured;
+static bool g_airplay_pair_leader;
+static bool g_airplay_pair_leader_configured;
+static char g_airplay_pair_id[AIRPLAY_PAIR_ID_LEN];
+static char g_airplay_pair_id_configured[AIRPLAY_PAIR_ID_LEN];
+static char g_airplay_pair_name[AIRPLAY_PAIR_NAME_LEN] = "ESP32 Pair";
+static char g_airplay_pair_name_configured[AIRPLAY_PAIR_NAME_LEN] =
+    "ESP32 Pair";
 
 #ifdef CONFIG_SENDSPIN_ENABLE
 static bool g_sendspin_enabled;
 static bool g_sendspin_enabled_configured;
 #endif
+
+static void generate_airplay_pair_id(char *id, size_t len) {
+  uint8_t bytes[16];
+  esp_fill_random(bytes, sizeof(bytes));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  snprintf(id, len,
+           "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
+           "%02x%02x%02x%02x%02x%02x",
+           bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6],
+           bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12],
+           bytes[13], bytes[14], bytes[15]);
+}
 
 esp_err_t settings_init(void) {
   // Load volume on init
@@ -103,6 +132,25 @@ esp_err_t settings_init(void) {
                g_airplay_v1 ? "v1 (classic RAOP)" : "v2");
     }
 
+    uint8_t pair_enabled;
+    if (nvs_get_u8(nvs, NVS_KEY_AIRPLAY_PAIR, &pair_enabled) == ESP_OK) {
+      g_airplay_pair_enabled = pair_enabled != 0;
+    }
+    size_t pair_id_len = sizeof(g_airplay_pair_id);
+    if (nvs_get_str(nvs, NVS_KEY_AIRPLAY_PAIR_ID, g_airplay_pair_id,
+                    &pair_id_len) != ESP_OK) {
+      g_airplay_pair_id[0] = '\0';
+    }
+    size_t pair_name_len = sizeof(g_airplay_pair_name);
+    if (nvs_get_str(nvs, NVS_KEY_AIRPLAY_PAIR_NAME, g_airplay_pair_name,
+                    &pair_name_len) != ESP_OK) {
+      strlcpy(g_airplay_pair_name, "ESP32 Pair", sizeof(g_airplay_pair_name));
+    }
+    uint8_t pair_leader;
+    if (nvs_get_u8(nvs, NVS_KEY_AIRPLAY_PAIR_LEADER, &pair_leader) == ESP_OK) {
+      g_airplay_pair_leader = pair_leader != 0;
+    }
+
 #ifdef CONFIG_BT_A2DP_ENABLE
     uint8_t bt_enabled;
     if (nvs_get_u8(nvs, NVS_KEY_BT_ENABLED, &bt_enabled) == ESP_OK) {
@@ -125,6 +173,27 @@ esp_err_t settings_init(void) {
   }
 
   g_airplay_v1_configured = g_airplay_v1;
+  g_airplay_pair_enabled_configured = g_airplay_pair_enabled;
+  g_airplay_pair_leader_configured = g_airplay_pair_leader;
+  strlcpy(g_airplay_pair_id_configured, g_airplay_pair_id,
+          sizeof(g_airplay_pair_id_configured));
+  strlcpy(g_airplay_pair_name_configured, g_airplay_pair_name,
+          sizeof(g_airplay_pair_name_configured));
+
+  if (g_airplay_pair_enabled && g_airplay_pair_id[0] == '\0') {
+    generate_airplay_pair_id(g_airplay_pair_id, sizeof(g_airplay_pair_id));
+    strlcpy(g_airplay_pair_id_configured, g_airplay_pair_id,
+            sizeof(g_airplay_pair_id_configured));
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) == ESP_OK) {
+      if (nvs_set_str(nvs, NVS_KEY_AIRPLAY_PAIR_ID, g_airplay_pair_id) ==
+              ESP_OK &&
+          nvs_commit(nvs) == ESP_OK) {
+        ESP_LOGI(TAG, "Generated AirPlay pair UUID: %s", g_airplay_pair_id);
+      }
+      nvs_close(nvs);
+    }
+  }
 #ifdef CONFIG_BT_A2DP_ENABLE
   g_bt_enabled_configured = g_bt_enabled;
 #endif
@@ -1273,6 +1342,132 @@ esp_err_t settings_set_airplay_v1(bool v1) {
     ESP_LOGI(TAG, "Saved AirPlay mode: %s", v1 ? "v1 (classic RAOP)" : "v2");
   } else {
     ESP_LOGE(TAG, "Failed to save AirPlay mode: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+/* ================================================================== */
+/*  AirPlay group/pair                                                */
+/* ================================================================== */
+
+static bool airplay_pair_id_valid(const char *id) {
+  if (strlen(id) != SETTINGS_AIRPLAY_PAIR_ID_LEN) {
+    return false;
+  }
+  for (size_t i = 0; i < SETTINGS_AIRPLAY_PAIR_ID_LEN; i++) {
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (id[i] != '-') {
+        return false;
+      }
+    } else if (!((id[i] >= '0' && id[i] <= '9') ||
+                 (id[i] >= 'a' && id[i] <= 'f') ||
+                 (id[i] >= 'A' && id[i] <= 'F'))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool settings_airplay_pair_enabled(void) {
+  return g_airplay_pair_enabled;
+}
+
+bool settings_airplay_pair_enabled_configured(void) {
+  return g_airplay_pair_enabled_configured;
+}
+
+esp_err_t settings_get_airplay_pair_id(char *id, size_t len) {
+  if (!id || len == 0) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  strlcpy(id, g_airplay_pair_id, len);
+  return ESP_OK;
+}
+
+esp_err_t settings_get_airplay_pair_id_configured(char *id, size_t len) {
+  if (!id || len == 0) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  strlcpy(id, g_airplay_pair_id_configured, len);
+  return ESP_OK;
+}
+
+esp_err_t settings_get_airplay_pair_name(char *name, size_t len) {
+  if (!name || len == 0) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  strlcpy(name, g_airplay_pair_name, len);
+  return ESP_OK;
+}
+
+esp_err_t settings_get_airplay_pair_name_configured(char *name, size_t len) {
+  if (!name || len == 0) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  strlcpy(name, g_airplay_pair_name_configured, len);
+  return ESP_OK;
+}
+
+bool settings_airplay_pair_leader(void) {
+  return g_airplay_pair_leader;
+}
+
+bool settings_airplay_pair_leader_configured(void) {
+  return g_airplay_pair_leader_configured;
+}
+
+esp_err_t settings_set_airplay_pair(bool enabled, const char *id,
+                                    const char *name, bool leader) {
+  if (!name || name[0] == '\0' ||
+      strlen(name) > SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  char stored_id[AIRPLAY_PAIR_ID_LEN];
+  strlcpy(stored_id, id ? id : "", sizeof(stored_id));
+  if (enabled && stored_id[0] == '\0') {
+    if (g_airplay_pair_id_configured[0] != '\0') {
+      strlcpy(stored_id, g_airplay_pair_id_configured, sizeof(stored_id));
+    } else {
+      generate_airplay_pair_id(stored_id, sizeof(stored_id));
+    }
+  }
+  if (!enabled && stored_id[0] == '\0') {
+    strlcpy(stored_id, g_airplay_pair_id_configured, sizeof(stored_id));
+  }
+  if (enabled && !airplay_pair_id_valid(stored_id)) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  err = nvs_set_u8(nvs, NVS_KEY_AIRPLAY_PAIR, enabled ? 1 : 0);
+  if (err == ESP_OK) {
+    err = nvs_set_str(nvs, NVS_KEY_AIRPLAY_PAIR_ID, stored_id);
+  }
+  if (err == ESP_OK) {
+    err = nvs_set_str(nvs, NVS_KEY_AIRPLAY_PAIR_NAME, name);
+  }
+  if (err == ESP_OK) {
+    err = nvs_set_u8(nvs, NVS_KEY_AIRPLAY_PAIR_LEADER, leader ? 1 : 0);
+  }
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    g_airplay_pair_enabled_configured = enabled;
+    g_airplay_pair_leader_configured = leader;
+    strlcpy(g_airplay_pair_id_configured, stored_id,
+            sizeof(g_airplay_pair_id_configured));
+    strlcpy(g_airplay_pair_name_configured, name,
+            sizeof(g_airplay_pair_name_configured));
+    ESP_LOGI(TAG, "Saved AirPlay pair: %s, %s",
+             enabled ? "enabled" : "disabled", enabled ? stored_id : "-");
   }
   return err;
 }

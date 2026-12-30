@@ -151,47 +151,54 @@ void mdns_airplay_init(void) {
     // that the Home app lists (a JBL soundbar, shairport-sync, the openairplay
     // receiver) all advertise: protovers, and gid/gcgl saying the speaker is
     // its own group. gid is the pi until a group exists, as on those.
-#ifdef CONFIG_AIRPLAY_PAIR_TEST
-    // Same shape as a paired HomePod: <pair UUID>+<member index>+<member UUID>
-    char pair_gid[128];
-    snprintf(pair_gid, sizeof(pair_gid), "%s+%d+%s",
-             CONFIG_AIRPLAY_PAIR_TEST_ID, CONFIG_AIRPLAY_PAIR_TEST_INDEX,
-             hap_get_pi());
-    ESP_LOGW(TAG, "Stereo pair test: gid=%s", pair_gid);
-#endif
+    char pair_gid[128] = "";
+    char pair_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
+    char pair_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
+    if (settings_airplay_pair_enabled()) {
+      settings_get_airplay_pair_id(pair_id, sizeof(pair_id));
+      settings_get_airplay_pair_name(pair_name, sizeof(pair_name));
+      snprintf(pair_gid, sizeof(pair_gid), "%s+%d+%s", pair_id,
+               settings_airplay_pair_leader() ? 0 : 1, hap_get_pi());
+      ESP_LOGI(TAG, "AirPlay pair: gid=%s", pair_gid);
+    }
 
-    mdns_txt_item_t airplay_txt[] = {
-        {"acl", acl}, // HomeKit access control level
-        {"deviceid", device_id},
-        {"features", features_str},
-        {"flags", status_flags},
-        {"fv", esp_app_get_description()->version}, // Firmware version
-#ifdef CONFIG_AIRPLAY_PAIR_TEST
-        {"gcgl", "1"}, // Both members advertise the discoverable pair leader
-        {"gid", pair_gid},
-        {"gpn", CONFIG_AIRPLAY_PAIR_TEST_NAME},
-        {"igl", "1"}, // Real paired HomePods advertise both members as leaders
-        {"tsid", CONFIG_AIRPLAY_PAIR_TEST_ID},
-        {"tsm", CONFIG_AIRPLAY_PAIR_TEST_INDEX == 0 ? "0" : "1"},
-#else
-        {"gcgl", "0"},         // Group has no leader
-        {"gid", hap_get_pi()}, // Group UUID
-#endif
-        {"manufacturer", AIRPLAY_MANUFACTURER},
-        {"model", AIRPLAY_MODEL},
-        {"pi", hap_get_pi()}, // Pairing UUID
-        {"pk", pk_str},
-        {"protovers", "1.1"},
-        {"psi", hap_get_psi()}, // Public system identifier UUID
-        {"rsf", "0x0"},         // Required sender features: none
-        {"serialNumber", device_id},
-        {"srcvers", AIRPLAY_SOURCE_VERSION},
-        {"vv", AIRPLAY_PROTOCOL_VERSION},
-    };
+    mdns_txt_item_t airplay_txt[21];
+    size_t txt_count = 0;
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"acl", acl};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"deviceid", device_id};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"features", features_str};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"flags", status_flags};
+    airplay_txt[txt_count++] =
+        (mdns_txt_item_t){"fv", esp_app_get_description()->version};
+    if (settings_airplay_pair_enabled()) {
+      airplay_txt[txt_count++] = (mdns_txt_item_t){"gcgl", "1"};
+      airplay_txt[txt_count++] = (mdns_txt_item_t){"gid", pair_gid};
+      airplay_txt[txt_count++] = (mdns_txt_item_t){"gpn", pair_name};
+      airplay_txt[txt_count++] = (mdns_txt_item_t){"igl", "1"};
+      airplay_txt[txt_count++] = (mdns_txt_item_t){"tsid", pair_id};
+      airplay_txt[txt_count++] =
+          (mdns_txt_item_t){"tsm", settings_airplay_pair_leader() ? "0" : "1"};
+    } else {
+      airplay_txt[txt_count++] = (mdns_txt_item_t){"gcgl", "0"};
+      airplay_txt[txt_count++] = (mdns_txt_item_t){"gid", hap_get_pi()};
+    }
+    airplay_txt[txt_count++] =
+        (mdns_txt_item_t){"manufacturer", AIRPLAY_MANUFACTURER};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"model", AIRPLAY_MODEL};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"pi", hap_get_pi()};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"pk", pk_str};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"protovers", "1.1"};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"psi", hap_get_psi()};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"rsf", "0x0"};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"serialNumber", device_id};
+    airplay_txt[txt_count++] =
+        (mdns_txt_item_t){"srcvers", AIRPLAY_SOURCE_VERSION};
+    airplay_txt[txt_count++] =
+        (mdns_txt_item_t){"vv", AIRPLAY_PROTOCOL_VERSION};
 
-    esp_err_t err = mdns_service_add(
-        device_name, "_airplay", "_tcp", airplay_rtsp_port(), airplay_txt,
-        sizeof(airplay_txt) / sizeof(airplay_txt[0]));
+    esp_err_t err =
+        mdns_service_add(device_name, "_airplay", "_tcp", airplay_rtsp_port(),
+                         airplay_txt, txt_count);
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "Failed to add _airplay._tcp service: %s",
                esp_err_to_name(err));
