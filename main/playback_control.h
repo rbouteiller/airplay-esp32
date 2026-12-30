@@ -82,6 +82,12 @@ void playback_control_set_muted(bool muted);
 void playback_control_set_volume_db(float db);
 
 /**
+ * Apply a level received from the group leader, in AirPlay dB. Nothing is
+ * reported to the sender or passed on to other speakers.
+ */
+void playback_control_apply_group_volume(float db);
+
+/**
  * Set the volume as a percentage (0..100). Always adjusts the local DAC: the
  * sources that call this carry an absolute volume of their own, rather than
  * the relative steps the buttons send.

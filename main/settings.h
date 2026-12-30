@@ -192,37 +192,35 @@ esp_err_t settings_set_airplay_v1(bool v1);
 
 #define SETTINGS_AIRPLAY_PAIR_ID_LEN       36
 #define SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN 64
+#define SETTINGS_AIRPLAY_PAIR_INDEX_MAX    7
 
-/** Whether the running AirPlay 2 services advertise this speaker as grouped. */
+/*
+ * The plain getters report the group this boot is running with, the
+ * _configured ones what is in storage. They differ until a restart.
+ */
 bool settings_airplay_pair_enabled(void);
-
-/** The grouped AirPlay setting held in storage. */
 bool settings_airplay_pair_enabled_configured(void);
-
-/** Copy the running pair/group UUID. */
-esp_err_t settings_get_airplay_pair_id(char *id, size_t len);
-
-/** Copy the configured pair/group UUID. */
-esp_err_t settings_get_airplay_pair_id_configured(char *id, size_t len);
-
-/** Copy the running pair name. */
+bool settings_airplay_pair_leader(void);
+bool settings_airplay_pair_leader_configured(void);
 esp_err_t settings_get_airplay_pair_name(char *name, size_t len);
-
-/** Copy the configured pair name. */
 esp_err_t settings_get_airplay_pair_name_configured(char *name, size_t len);
 
-/** Whether the running speaker advertises as the group leader. */
-bool settings_airplay_pair_leader(void);
+/** Member index: 0 for the leader, 1 to 7 for a follower. */
+int settings_airplay_pair_index(void);
+int settings_airplay_pair_index_configured(void);
 
-/** Whether the configured speaker is the group leader. */
-bool settings_airplay_pair_leader_configured(void);
+/** The group UUID, derived from the running group name. */
+esp_err_t settings_get_airplay_pair_id(char *id, size_t len);
 
 /**
- * Persist AirPlay group settings. A blank UUID is generated once when
- * enabling a pair. Changes take effect after a restart.
+ * Persist AirPlay group settings. index is ignored for the leader. Changes
+ * take effect after a restart.
  */
-esp_err_t settings_set_airplay_pair(bool enabled, const char *id,
-                                    const char *name, bool leader);
+esp_err_t settings_set_airplay_pair(bool enabled, const char *name, bool leader,
+                                    int index);
+
+/** True when the stored group settings differ from the running ones. */
+bool settings_airplay_pair_restart_required(void);
 
 #ifdef CONFIG_SENDSPIN_ENABLE
 // ---- Sendspin ----

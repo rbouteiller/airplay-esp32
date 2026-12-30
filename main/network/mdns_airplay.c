@@ -2,19 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "esp_app_desc.h"
-#include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_mac.h"
-#include "esp_netif_ip_addr.h"
 #include "mdns.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
-#include "freertos/task.h"
-
+#include "group_volume.h"
 #include "hap.h"
 #include "hap_pairings.h"
 #include "mdns_airplay.h"
@@ -24,20 +19,6 @@
 #include "settings.h"
 
 static const char *TAG = "mdns_airplay";
-
-#define PAIR_VOLUME_QUEUE_SIZE      1
-#define PAIR_VOLUME_TASK_STACK      8192
-#define PAIR_DISCOVERY_TASK_STACK   8192
-#define PAIR_DISCOVERY_INTERVAL_MS  10000
-#define PAIR_DISCOVERY_TIMEOUT_MS   2000
-#define PAIR_VOLUME_HTTP_TIMEOUT_MS 1500
-#define PAIR_VOLUME_HTTP_RETRIES    1
-#define PAIR_MAX_FOLLOWERS          7
-
-static QueueHandle_t s_pair_volume_queue;
-static esp_ip4_addr_t s_pair_follower_ips[PAIR_MAX_FOLLOWERS];
-static portMUX_TYPE s_pair_follower_ips_lock = portMUX_INITIALIZER_UNLOCKED;
-static bool s_pair_discovery_task_running;
 
 // Longest single DNS label (RFC 1035). The mDNS component caps names at
 // MDNS_NAME_MAX_LEN, which is never smaller than this.
@@ -104,166 +85,6 @@ static void mdns_airplay_refresh_status(void) {
     return;
   }
   ESP_LOGI(TAG, "Status flags now %s, acl %s", flags, acl);
-}
-
-static bool pair_txt_value(const mdns_result_t *result, const char *key,
-                           const char **value) {
-  if (!result || !result->txt) {
-    return false;
-  }
-  for (size_t i = 0; i < result->txt_count; i++) {
-    if (strcmp(result->txt[i].key, key) == 0) {
-      *value = result->txt[i].value;
-      return true;
-    }
-  }
-  return false;
-}
-
-static bool pair_member_index(const mdns_result_t *result, const char *pair_id,
-                              unsigned int *index) {
-  const char *gid = NULL;
-  size_t pair_id_len = strlen(pair_id);
-  if (!pair_txt_value(result, "gid", &gid) || strlen(gid) <= pair_id_len ||
-      strncmp(gid, pair_id, pair_id_len) != 0 || gid[pair_id_len] != '+') {
-    return false;
-  }
-
-  char *end = NULL;
-  unsigned long parsed = strtoul(gid + pair_id_len + 1, &end, 10);
-  if (end == gid + pair_id_len + 1 || parsed == 0 ||
-      parsed > PAIR_MAX_FOLLOWERS) {
-    return false;
-  }
-  *index = (unsigned int)parsed - 1;
-  return true;
-}
-
-static void pair_discovery_refresh(void) {
-  char pair_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
-  char local_device_id[18];
-  settings_get_airplay_pair_id(pair_id, sizeof(pair_id));
-  wifi_get_mac_str(local_device_id, sizeof(local_device_id));
-
-  mdns_result_t *results = NULL;
-  esp_err_t err = mdns_query_ptr("_airplay", "_tcp", PAIR_DISCOVERY_TIMEOUT_MS,
-                                 16, &results);
-  if (err != ESP_OK || !results) {
-    ESP_LOGW(TAG, "Pair discovery: no _airplay results (%s)",
-             esp_err_to_name(err));
-    return;
-  }
-
-  esp_ip4_addr_t ips[PAIR_MAX_FOLLOWERS] = {0};
-  bool present[PAIR_MAX_FOLLOWERS] = {0};
-  for (mdns_result_t *r = results; r; r = r->next) {
-    const char *remote_pair_id = NULL;
-    const char *remote_device_id = NULL;
-    unsigned int follower_index = 0;
-    if (!pair_txt_value(r, "tsid", &remote_pair_id) ||
-        strcmp(remote_pair_id, pair_id) != 0 ||
-        !pair_txt_value(r, "deviceid", &remote_device_id) ||
-        strcasecmp(remote_device_id, local_device_id) == 0 ||
-        !pair_member_index(r, pair_id, &follower_index)) {
-      continue;
-    }
-    for (mdns_ip_addr_t *ip = r->addr; ip; ip = ip->next) {
-      if (ip->addr.type == ESP_IPADDR_TYPE_V4) {
-        ips[follower_index] = ip->addr.u_addr.ip4;
-        present[follower_index] = true;
-        break;
-      }
-    }
-  }
-
-  portENTER_CRITICAL(&s_pair_follower_ips_lock);
-  for (size_t i = 0; i < PAIR_MAX_FOLLOWERS; i++) {
-    s_pair_follower_ips[i] = present[i] ? ips[i] : (esp_ip4_addr_t){0};
-  }
-  portEXIT_CRITICAL(&s_pair_follower_ips_lock);
-
-  mdns_query_results_free(results);
-  ESP_LOGI(TAG, "Pair discovery: refreshed follower IPs");
-}
-
-static void pair_discovery_task(void *arg) {
-  (void)arg;
-  while (true) {
-    pair_discovery_refresh();
-    vTaskDelay(pdMS_TO_TICKS(PAIR_DISCOVERY_INTERVAL_MS));
-  }
-}
-
-static bool pair_volume_post(const char *ip_str, const char *body,
-                             int body_len) {
-  char url[80];
-  snprintf(url, sizeof(url), "http://%s/api/audio/volume", ip_str);
-
-  bool updated = false;
-  for (int attempt = 0; attempt < PAIR_VOLUME_HTTP_RETRIES; attempt++) {
-    esp_http_client_config_t config = {
-        .url = url,
-        .timeout_ms = PAIR_VOLUME_HTTP_TIMEOUT_MS,
-        .disable_auto_redirect = true,
-    };
-    esp_http_client_handle_t client = esp_http_client_init(&config);
-    if (!client) {
-      ESP_LOGW(TAG, "Pair volume: failed to create client for %s", ip_str);
-    } else {
-      esp_http_client_set_method(client, HTTP_METHOD_POST);
-      esp_http_client_set_header(client, "Content-Type", "application/json");
-      esp_http_client_set_post_field(client, body, body_len);
-      esp_err_t err = esp_http_client_perform(client);
-      int status = esp_http_client_get_status_code(client);
-      esp_http_client_cleanup(client);
-      if (err == ESP_OK) {
-        ESP_LOGI(TAG, "Pair volume: %s -> %d", ip_str, status);
-        updated = true;
-        break;
-      }
-      ESP_LOGW(TAG, "Pair volume: attempt %d failed for %s (%s)", attempt + 1,
-               ip_str, esp_err_to_name(err));
-    }
-    if (attempt + 1 < PAIR_VOLUME_HTTP_RETRIES) {
-      vTaskDelay(pdMS_TO_TICKS(100));
-    }
-  }
-  return updated;
-}
-
-static void pair_volume_task(void *arg) {
-  (void)arg;
-
-  float volume_db;
-  while (xQueueReceive(s_pair_volume_queue, &volume_db, portMAX_DELAY) ==
-         pdTRUE) {
-    char body[96];
-    int body_len =
-        snprintf(body, sizeof(body), "{\"volume_db\":%.2f,\"persist\":false}",
-                 volume_db);
-
-    esp_ip4_addr_t ips[PAIR_MAX_FOLLOWERS];
-    portENTER_CRITICAL(&s_pair_follower_ips_lock);
-    memcpy(ips, s_pair_follower_ips, sizeof(ips));
-    portEXIT_CRITICAL(&s_pair_follower_ips_lock);
-
-    for (size_t i = 0; i < PAIR_MAX_FOLLOWERS; i++) {
-      if (ips[i].addr == 0) {
-        continue;
-      }
-      char ip_str[16];
-      snprintf(ip_str, sizeof(ip_str), IPSTR, IP2STR(&ips[i]));
-      (void)pair_volume_post(ip_str, body, body_len);
-    }
-  }
-}
-
-void mdns_airplay_update_pair_volume(float volume_db) {
-  if (!settings_airplay_pair_enabled() || !settings_airplay_pair_leader() ||
-      !s_pair_volume_queue) {
-    return;
-  }
-  (void)xQueueOverwrite(s_pair_volume_queue, &volume_db);
 }
 
 void mdns_airplay_init(void) {
@@ -338,7 +159,7 @@ void mdns_airplay_init(void) {
       settings_get_airplay_pair_id(pair_id, sizeof(pair_id));
       settings_get_airplay_pair_name(pair_name, sizeof(pair_name));
       snprintf(pair_gid, sizeof(pair_gid), "%s+%d+%s", pair_id,
-               settings_airplay_pair_leader() ? 0 : 1, hap_get_pi());
+               settings_airplay_pair_index(), hap_get_pi());
       ESP_LOGI(TAG, "AirPlay group: gid=%s", pair_gid);
     }
 
@@ -451,22 +272,5 @@ void mdns_airplay_init(void) {
 
   hap_pairings_set_change_cb(mdns_airplay_refresh_status);
 
-  if (s_pair_volume_queue == NULL) {
-    s_pair_volume_queue = xQueueCreate(PAIR_VOLUME_QUEUE_SIZE, sizeof(float));
-  }
-  if (s_pair_volume_queue &&
-      xTaskCreate(pair_volume_task, "pair_volume", PAIR_VOLUME_TASK_STACK, NULL,
-                  tskIDLE_PRIORITY + 1, NULL) != pdPASS) {
-    ESP_LOGE(TAG, "Failed to create pair volume task");
-  }
-  if (settings_airplay_pair_enabled() && settings_airplay_pair_leader() &&
-      !s_pair_discovery_task_running) {
-    s_pair_discovery_task_running = true;
-    if (xTaskCreate(pair_discovery_task, "pair_discover",
-                    PAIR_DISCOVERY_TASK_STACK, NULL, tskIDLE_PRIORITY + 1,
-                    NULL) != pdPASS) {
-      s_pair_discovery_task_running = false;
-      ESP_LOGE(TAG, "Failed to create pair discovery task");
-    }
-  }
+  group_volume_init();
 }

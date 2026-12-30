@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "group_volume.h"
 #include "web_server.h"
 
 #include "esp_heap_caps.h"
@@ -1470,29 +1471,33 @@ static esp_err_t airplay_mode_post_handler(httpd_req_t *req) {
 }
 
 static esp_err_t airplay_pair_get_handler(httpd_req_t *req) {
-  char id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
   char name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
-  char running_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
-  char running_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
-  settings_get_airplay_pair_id_configured(id, sizeof(id));
   settings_get_airplay_pair_name_configured(name, sizeof(name));
-  settings_get_airplay_pair_id(running_id, sizeof(running_id));
-  settings_get_airplay_pair_name(running_name, sizeof(running_name));
+  bool enabled = settings_airplay_pair_enabled_configured();
+  bool leader = settings_airplay_pair_leader_configured();
 
   cJSON *json = cJSON_CreateObject();
-  cJSON_AddBoolToObject(json, "enabled",
-                        settings_airplay_pair_enabled_configured());
-  cJSON_AddStringToObject(json, "group_id", id);
+  cJSON_AddStringToObject(json, "role",
+                          !enabled ? "off"
+                          : leader ? "leader"
+                                   : "follower");
   cJSON_AddStringToObject(json, "name", name);
-  cJSON_AddBoolToObject(json, "leader",
-                        settings_airplay_pair_leader_configured());
+  int index = settings_airplay_pair_index_configured();
+  cJSON_AddNumberToObject(json, "index", index > 0 ? index : 1);
   cJSON_AddBoolToObject(json, "restart_required",
-                        settings_airplay_pair_enabled_configured() !=
-                                settings_airplay_pair_enabled() ||
-                            settings_airplay_pair_leader_configured() !=
-                                settings_airplay_pair_leader() ||
-                            strcmp(id, running_id) != 0 ||
-                            strcmp(name, running_name) != 0);
+                        settings_airplay_pair_restart_required());
+
+  group_member_t members[GROUP_MAX_FOLLOWERS];
+  size_t count = group_volume_get_members(members, GROUP_MAX_FOLLOWERS);
+  cJSON *list = cJSON_AddArrayToObject(json, "members");
+  for (size_t i = 0; i < count; i++) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "name", members[i].name);
+    cJSON_AddStringToObject(item, "ip", members[i].ip);
+    cJSON_AddNumberToObject(item, "index", members[i].index);
+    cJSON_AddBoolToObject(item, "online", members[i].online);
+    cJSON_AddItemToArray(list, item);
+  }
   cJSON_AddBoolToObject(json, "success", true);
 
   char *json_str = cJSON_Print(json);
@@ -1517,46 +1522,27 @@ static esp_err_t airplay_pair_post_handler(httpd_req_t *req) {
     return ESP_FAIL;
   }
 
-  cJSON *enabled = cJSON_GetObjectItem(json, "enabled");
-  cJSON *group_id = cJSON_GetObjectItem(json, "group_id");
+  cJSON *role = cJSON_GetObjectItem(json, "role");
   cJSON *name = cJSON_GetObjectItem(json, "name");
-  cJSON *leader = cJSON_GetObjectItem(json, "leader");
+  cJSON *index = cJSON_GetObjectItem(json, "index");
   cJSON *response = cJSON_CreateObject();
+  esp_err_t err = ESP_ERR_INVALID_ARG;
 
-  if (!enabled || !cJSON_IsBool(enabled) || !name || !cJSON_IsString(name) ||
-      !leader || !cJSON_IsBool(leader) ||
-      (group_id && !cJSON_IsString(group_id))) {
-    cJSON_AddBoolToObject(response, "success", false);
-    cJSON_AddStringToObject(
-        response, "error",
-        "Expected {\"enabled\": bool, \"group_id\": string, "
-        "\"name\": string, \"leader\": bool}");
-  } else {
-    const char *id = group_id ? group_id->valuestring : "";
-    esp_err_t err = settings_set_airplay_pair(
-        cJSON_IsTrue(enabled), id, name->valuestring, cJSON_IsTrue(leader));
-    cJSON_AddBoolToObject(response, "success", err == ESP_OK);
-    if (err != ESP_OK) {
-      cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
-    } else {
-      char saved_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
-      char saved_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
-      settings_get_airplay_pair_id_configured(saved_id, sizeof(saved_id));
-      settings_get_airplay_pair_name_configured(saved_name, sizeof(saved_name));
-      char running_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
-      char running_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
-      settings_get_airplay_pair_id(running_id, sizeof(running_id));
-      settings_get_airplay_pair_name(running_name, sizeof(running_name));
-      cJSON_AddStringToObject(response, "group_id", saved_id);
-      cJSON_AddStringToObject(response, "name", saved_name);
-      cJSON_AddBoolToObject(response, "restart_required",
-                            settings_airplay_pair_enabled_configured() !=
-                                    settings_airplay_pair_enabled() ||
-                                settings_airplay_pair_leader_configured() !=
-                                    settings_airplay_pair_leader() ||
-                                strcmp(saved_id, running_id) != 0 ||
-                                strcmp(saved_name, running_name) != 0);
+  if (cJSON_IsString(role) && cJSON_IsString(name)) {
+    bool off = strcmp(role->valuestring, "off") == 0;
+    bool leader = strcmp(role->valuestring, "leader") == 0;
+    if (off || leader || strcmp(role->valuestring, "follower") == 0) {
+      err = settings_set_airplay_pair(!off, name->valuestring, leader || off,
+                                      cJSON_IsNumber(index) ? index->valueint
+                                                            : 0);
     }
+  }
+  cJSON_AddBoolToObject(response, "success", err == ESP_OK);
+  if (err == ESP_OK) {
+    cJSON_AddBoolToObject(response, "restart_required",
+                          settings_airplay_pair_restart_required());
+  } else {
+    cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
   }
 
   char *json_str = cJSON_Print(response);
@@ -1907,20 +1893,7 @@ static esp_err_t status_handler(httpd_req_t *req) {
   if (settings_airplay_v1_configured() != settings_airplay_v1()) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay mode"));
   }
-  char pair_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
-  char pair_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
-  char running_pair_id[SETTINGS_AIRPLAY_PAIR_ID_LEN + 1];
-  char running_pair_name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
-  settings_get_airplay_pair_id_configured(pair_id, sizeof(pair_id));
-  settings_get_airplay_pair_name_configured(pair_name, sizeof(pair_name));
-  settings_get_airplay_pair_id(running_pair_id, sizeof(running_pair_id));
-  settings_get_airplay_pair_name(running_pair_name, sizeof(running_pair_name));
-  if (settings_airplay_pair_enabled_configured() !=
-          settings_airplay_pair_enabled() ||
-      settings_airplay_pair_leader_configured() !=
-          settings_airplay_pair_leader() ||
-      strcmp(pair_id, running_pair_id) != 0 ||
-      strcmp(pair_name, running_pair_name) != 0) {
+  if (settings_airplay_pair_restart_required()) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay group"));
   }
 #ifdef CONFIG_BT_A2DP_ENABLE

@@ -39,6 +39,7 @@
 #include "socket_utils.h"
 #include "tlv8.h"
 
+#include "group_volume.h"
 #include "playback_control.h"
 #include "playback_events.h"
 #include "dacp_client.h"
@@ -46,8 +47,12 @@
 static const char *TAG = "rtsp_handlers";
 
 uint64_t airplay_features(void) {
-  return settings_airplay_v1() ? UINT64_C(0x5C4A00)
-                               : UINT64_C(0x411C340405C4A00);
+  if (settings_airplay_v1()) {
+    return UINT64_C(0x5C4A00);
+  }
+  // A grouped speaker adds bits 52 and 58; others keep the usual set
+  return settings_airplay_pair_enabled() ? UINT64_C(0x411C340405C4A00)
+                                         : UINT64_C(0x1C340405C4A00);
 }
 
 #define STATUS_FLAG_AUDIO_LINK        (1U << 2)
@@ -1045,14 +1050,20 @@ static void handle_post(int socket, rtsp_conn_t *conn,
         ESP_LOGI(TAG, "/command type=%lld", (long long)cmd_type);
       }
       double volume = 0.0;
-      if (bplist_find_nested_real(body, body_len, "params", "volume",
+      if (settings_airplay_pair_enabled() &&
+          bplist_find_nested_real(body, body_len, "params", "volume",
                                   &volume)) {
         if (volume < 0.0) {
           volume = 0.0;
         } else if (volume > 1.0) {
           volume = 1.0;
         }
-        playback_control_set_volume_percent((int)(volume * 100.0));
+        const float db = (float)(volume * 30.0 - 30.0);
+        if (db > -30.0f) {
+          playback_control_set_muted(false);
+        }
+        rtsp_conn_set_volume(conn, db);
+        group_volume_relay(db);
         ESP_LOGI(TAG, "/command volume=%.2f", volume);
       }
     }
@@ -1888,8 +1899,10 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
           if (volume > -30.0f) {
             playback_control_set_muted(false);
           }
-          conn->volume_db = volume;
-          playback_control_set_volume_db(volume);
+          // Not playback_control_set_volume_db(): that reports the level
+          // back to the sender, which is where it came from.
+          rtsp_conn_set_volume(conn, volume);
+          group_volume_relay(volume);
         }
       }
       // Check for progress in body (AirPlay 1 style)
