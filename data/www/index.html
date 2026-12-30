@@ -396,7 +396,7 @@ async function loadAirplayPair(){
     $('airplay-pair-name').value=d.name||'ESP32 Pair';
     $('airplay-pair-role').value=d.leader?'1':'0';
     showAirplayPairMode();
-  }catch(e){console.warn('Could not load the AirPlay pair',e);}
+  }catch(e){console.warn('Could not load the AirPlay group',e);}
 }
 async function saveAirplayPair(){
   var check=$('airplay-pair-enable'),id=$('airplay-pair-id'),

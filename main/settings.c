@@ -189,7 +189,7 @@ esp_err_t settings_init(void) {
       if (nvs_set_str(nvs, NVS_KEY_AIRPLAY_PAIR_ID, g_airplay_pair_id) ==
               ESP_OK &&
           nvs_commit(nvs) == ESP_OK) {
-        ESP_LOGI(TAG, "Generated AirPlay pair UUID: %s", g_airplay_pair_id);
+        ESP_LOGI(TAG, "Generated AirPlay group UUID: %s", g_airplay_pair_id);
       }
       nvs_close(nvs);
     }
@@ -1466,7 +1466,7 @@ esp_err_t settings_set_airplay_pair(bool enabled, const char *id,
             sizeof(g_airplay_pair_id_configured));
     strlcpy(g_airplay_pair_name_configured, name,
             sizeof(g_airplay_pair_name_configured));
-    ESP_LOGI(TAG, "Saved AirPlay pair: %s, %s",
+    ESP_LOGI(TAG, "Saved AirPlay group: %s, %s",
              enabled ? "enabled" : "disabled", enabled ? stored_id : "-");
   }
   return err;

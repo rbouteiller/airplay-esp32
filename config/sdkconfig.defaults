@@ -44,8 +44,9 @@ CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
 # when internal DRAM is tight (audio task stacks pre-allocated there).
 CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
 
-# LWIP - increase socket limits for AirPlay
-CONFIG_LWIP_MAX_SOCKETS=16
+# LWIP - AirPlay 2 pair control needs RTSP, PTP, the web server, mDNS,
+# and a short-lived HTTP client for follower volume updates.
+CONFIG_LWIP_MAX_SOCKETS=24
 
 # Enable SO_RCVBUF so the buffered-audio socket can use a small receive
 # buffer.  We do our own jitter buffering in audio_buffer; the kernel

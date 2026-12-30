@@ -1888,7 +1888,8 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
           if (volume > -30.0f) {
             playback_control_set_muted(false);
           }
-          rtsp_conn_set_volume(conn, volume);
+          conn->volume_db = volume;
+          playback_control_set_volume_db(volume);
         }
       }
       // Check for progress in body (AirPlay 1 style)

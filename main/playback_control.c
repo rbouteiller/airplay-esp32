@@ -21,6 +21,7 @@
 
 #include "dac.h"
 #include "dacp_client.h"
+#include "mdns_airplay.h"
 #include "playback_events.h"
 #include "rtsp_events.h"
 #include "rtsp_server.h"
@@ -327,12 +328,14 @@ void playback_control_set_muted(bool muted) {
 void playback_control_set_volume_db(float db) {
   db = clamp_volume(db);
   set_local_level(db);
+  mdns_airplay_update_pair_volume(db);
   ESP_LOGI(TAG, "Volume set to %.1f dB%s", db, s_muted ? " (muted)" : "");
 }
 
 void playback_control_set_volume_percent(int percent) {
   const float db = clamp_volume(dacp_percent_to_db((float)percent));
   apply_level(db);
+  mdns_airplay_update_pair_volume(db);
   // Not persisted here: a server dragging a slider sends a command per step.
   // The level is committed at the next pause or when the session ends.
   ESP_LOGI(TAG, "Volume set to %d%% (%.1f dB)%s", percent, db,

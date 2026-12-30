@@ -218,7 +218,7 @@ bool settings_airplay_pair_leader(void);
 bool settings_airplay_pair_leader_configured(void);
 
 /**
- * Persist AirPlay pair/group settings. A blank UUID is generated once when
+ * Persist AirPlay group settings. A blank UUID is generated once when
  * enabling a pair. Changes take effect after a restart.
  */
 esp_err_t settings_set_airplay_pair(bool enabled, const char *id,

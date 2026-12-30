@@ -1921,7 +1921,7 @@ static esp_err_t status_handler(httpd_req_t *req) {
           settings_airplay_pair_leader() ||
       strcmp(pair_id, running_pair_id) != 0 ||
       strcmp(pair_name, running_pair_name) != 0) {
-    cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay pair"));
+    cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay group"));
   }
 #ifdef CONFIG_BT_A2DP_ENABLE
   if (settings_bt_enabled_configured() != settings_bt_enabled()) {

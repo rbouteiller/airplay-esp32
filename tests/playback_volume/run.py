@@ -29,7 +29,8 @@ with tempfile.TemporaryDirectory(prefix="playback-volume-tests-") as temporary:
         "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
         "-I", str(build), "-I", str(HERE),
         "-I", str(ROOT / "components/dac/include"),
-        "-I", str(ROOT / "main"), "-I", str(ROOT / "main/rtsp"),
+        "-I", str(ROOT / "main"), "-I", str(ROOT / "main/network"),
+        "-I", str(ROOT / "main/rtsp"),
         str(ROOT / "main/playback_control.c"),
         str(HERE / "test.c"), "-o", str(binary),
     ]

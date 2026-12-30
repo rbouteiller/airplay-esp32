@@ -8,6 +8,7 @@
 
 #include "dac.h"
 #include "dacp_client.h"
+#include "mdns_airplay.h"
 #include "playback_control.h"
 #include "rtsp_events.h"
 #include "rtsp_server.h"
@@ -47,6 +48,10 @@ void dacp_init(void) {
 }
 bool dacp_is_active(void) {
   return false;
+}
+
+void mdns_airplay_update_pair_volume(float volume_db) {
+  (void)volume_db;
 }
 void dacp_send_playpause(void) {
 }
