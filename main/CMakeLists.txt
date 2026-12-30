@@ -21,6 +21,8 @@ set( SRC_FILES
     "audio/audio_latency.c"
     "audio/audio_sweep.c"
     "rtsp/rtsp_server.c"
+    "rtsp/rtsp_claim.c"
+    "rtsp/rtsp_relay.c"
     "rtsp/rtsp_conn.c"
     "rtsp/rtsp_message.c"
     "rtsp/rtsp_handlers.c"

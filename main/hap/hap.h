@@ -117,7 +117,9 @@ const char *hap_get_device_id(void);
 const char *hap_get_pi(void);
 
 /**
- * Stable public system identifier UUID ("psi"), derived the same way.
+ * Stable public system identifier UUID ("psi"), derived the same way but in
+ * upper case, as Apple devices advertise it: the Home app matches it with its
+ * case, so changing the case makes a home see a different speaker.
  */
 const char *hap_get_psi(void);
 

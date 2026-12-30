@@ -44,8 +44,11 @@ CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
 # when internal DRAM is tight (audio task stacks pre-allocated there).
 CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
 
-# LWIP - increase socket limits for AirPlay
-CONFIG_LWIP_MAX_SOCKETS=16
+# LWIP - increase socket limits for AirPlay. A playing session (RTSP, event
+# channel, audio, PTP) and the web UI already used all of 16; each device that
+# reaches the speaker for MediaRemote adds an RTSP connection and its event
+# channel, and the source iPhone keeps one such connection open too.
+CONFIG_LWIP_MAX_SOCKETS=24
 
 # Enable SO_RCVBUF so the buffered-audio socket can use a small receive
 # buffer.  We do our own jitter buffering in audio_buffer; the kernel
