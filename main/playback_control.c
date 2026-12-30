@@ -49,6 +49,7 @@ static const char *TAG = "playback_ctrl";
 
 static playback_source_t s_source = PLAYBACK_SOURCE_NONE;
 static bool s_muted = false;
+static bool s_group_muted = false;
 static float s_pre_mute_db = -15.0f;
 
 esp_err_t playback_control_init(void) {
@@ -65,6 +66,9 @@ void playback_control_set_source(playback_source_t source) {
     s_muted = false;
     settings_set_volume(s_pre_mute_db);
     dac_set_volume(s_pre_mute_db);
+  }
+  if (s_group_muted) {
+    dac_set_volume(-144.0f);
   }
   // After the restore, so a level changed while muted is what gets written.
   settings_persist_volume();
@@ -125,7 +129,10 @@ static void apply_level(float db) {
 // about it as well as the DAC, so the sender's slider follows.
 static void set_local_level(float db) {
   apply_level(db);
-  group_volume_relay(s_muted ? -144.0f : db);
+  if (s_group_muted) {
+    dac_set_volume(-144.0f);
+  }
+  group_volume_relay(s_muted || s_group_muted ? -144.0f : db);
   if (s_source == PLAYBACK_SOURCE_AIRPLAY) {
     airplay_set_volume(db);
     // Notify the AirPlay client (best-effort, don't block local action):
@@ -322,7 +329,10 @@ void playback_control_set_muted(bool muted) {
     // change and skip the DAC. Drive it directly to leave the mute floor.
     settings_set_volume(s_pre_mute_db);
     dac_set_volume(s_pre_mute_db);
-    group_volume_relay(s_pre_mute_db);
+    if (s_group_muted) {
+      dac_set_volume(-144.0f);
+    }
+    group_volume_relay(s_group_muted ? -144.0f : s_pre_mute_db);
     playback_events_emit(s_source, PLAYBACK_EVENT_PLAYING, NULL);
     ESP_LOGI(TAG, "Unmuted locally (%.1f dB)", s_pre_mute_db);
   }
@@ -336,9 +346,12 @@ void playback_control_set_volume_db(float db) {
 
 void playback_control_apply_group_volume(float db) {
   if (db <= -144.0f) {
-    playback_control_set_muted(true);
+    s_group_muted = true;
+    apply_level(-144.0f);
+    dac_set_volume(-144.0f);
     return;
   }
+  s_group_muted = false;
   if (s_muted) {
     apply_level(clamp_volume(db));
   }

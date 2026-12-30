@@ -16,6 +16,7 @@
 
 static float s_level_db = -24.0f;
 static float s_relay_db = 0.0f;
+static float s_dac_db = 0.0f;
 static int s_failures;
 
 esp_err_t settings_get_volume(float *volume_db) {
@@ -30,7 +31,7 @@ esp_err_t settings_persist_volume(void) {
   return ESP_OK;
 }
 void dac_set_volume(float volume_db) {
-  (void)volume_db;
+  s_dac_db = volume_db;
 }
 void airplay_set_volume(float volume_db) {
   (void)volume_db;
@@ -133,6 +134,17 @@ int main(void) {
 
   playback_control_apply_group_volume(-144.0f);
   expect_gain("a group mute", 0);
+  if (s_dac_db != -144.0f) {
+    printf("FAIL: group mute DAC level: got %.1f dB, expected -144.0 dB\n",
+           s_dac_db);
+    s_failures++;
+  }
+  playback_control_set_source(PLAYBACK_SOURCE_SENDSPIN);
+  if (s_dac_db != -144.0f) {
+    printf("FAIL: source hand-over changed group mute: got %.1f dB\n",
+           s_dac_db);
+    s_failures++;
+  }
   playback_control_apply_group_volume(-12.0f);
   expect_gain("a group level", 11796);
 
