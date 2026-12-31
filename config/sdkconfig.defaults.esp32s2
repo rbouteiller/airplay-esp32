@@ -4,6 +4,10 @@
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
 
+# The ESP32-S2 image has only the generic no-DAC board, so it does not need
+# the TAS57xx driver or the 48 KB of base HybridFlow files in SPIFFS.
+CONFIG_DAC_TAS57XX=n
+
 # Use smaller partition table for 4MB flash
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="components/boards/partitions-4m.csv"
 
