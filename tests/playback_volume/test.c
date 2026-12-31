@@ -317,6 +317,14 @@ static void test_group_mute(void) {
 static void test_player(void) {
   reset();
   playback_control_set_source(PLAYBACK_SOURCE_SENDSPIN);
+  playback_control_set_muted(true);
+  playback_control_set_player_muted(true);
+  playback_control_set_player_muted(false);
+  expect_out("a player unmute does not lift local mute", MUTE);
+  playback_control_set_muted(false);
+  expect_out("the local unmute restores the level", -15.0f);
+  expect_int("the local unmute leaves no network mute",
+             playback_control_player_muted(), 0);
   s_relays = 0;
   playback_control_set_volume_percent(50);
   playback_control_set_player_muted(true);

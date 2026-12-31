@@ -122,9 +122,14 @@ static bool network_muted(void) {
   return s_muted || s_sender_muted || s_group_muted;
 }
 
+static bool output_muted(playback_source_t source) {
+  return network_muted() ||
+         (source == PLAYBACK_SOURCE_SENDSPIN && s_player_mute);
+}
+
 static void update_gain(void) {
   int32_t gain = 0;
-  if (!network_muted()) {
+  if (!output_muted(s_source)) {
     // Map -30..0 dB to 0..1, then square it for a perceptual curve.
     const float level =
         (get_level() - VOLUME_MIN_DB) / (VOLUME_MAX_DB - VOLUME_MIN_DB);
@@ -138,7 +143,7 @@ static void update_gain(void) {
 static void apply_output(void) {
   update_gain();
   const bool own = has_own_volume(s_source);
-  const bool muted = own ? s_streams[s_source].muted : network_muted();
+  const bool muted = own ? s_streams[s_source].muted : output_muted(s_source);
   const float db = own ? s_streams[s_source].db : get_level();
   dac_set_volume(muted ? VOLUME_MUTE_DB : db);
 }
@@ -229,14 +234,17 @@ static float dacp_percent_to_db(float percent) {
 // A level set on this device (buttons, web UI). An AirPlay session has to hear
 // about it as well as the DAC, so the sender's slider follows. That slider
 // leaving the bottom is also what ends the sender's own mute.
-static void set_local_level(float db) {
-  lock();
+static bool set_local_level_locked(float db) {
   settings_set_volume(db);
   s_sender_muted = false;
   apply_output();
   relay_to_group();
-  // Under the leader's mute the level waits, so there is nothing to report
-  const bool report = s_source == PLAYBACK_SOURCE_AIRPLAY && !s_group_muted;
+  return s_source == PLAYBACK_SOURCE_AIRPLAY && !s_group_muted;
+}
+
+static void set_local_level(float db) {
+  lock();
+  const bool report = set_local_level_locked(db);
   unlock();
 
   if (report) {
@@ -253,26 +261,40 @@ static void set_local_level(float db) {
 }
 
 static void local_adjust_volume(float step_db) {
+  lock();
   // The sender's mute is its slider at the bottom, so step up from there
   // rather than jump back to the level it had before.
   const float current_db = s_sender_muted ? VOLUME_MIN_DB : get_level();
   const float new_db = clamp_volume(current_db + step_db);
   ESP_LOGI(TAG, "Volume: %.1f -> %.1f dB%s", current_db, new_db,
            s_muted || s_group_muted ? " (muted)" : "");
-  set_local_level(new_db);
+  const bool report = set_local_level_locked(new_db);
+  unlock();
+
+  if (report) {
+    airplay_set_volume(new_db);
+    if (dacp_is_active()) {
+      dacp_send_volume(db_to_dacp_percent(new_db));
+    } else {
+      (void)rtsp_events_send_volume(db_to_dacp_percent(new_db) / 100.0);
+    }
+  }
 }
 
 static void set_muted(bool muted, bool player) {
   lock();
-  if (muted == s_muted) {
+  const bool current = player ? s_player_mute : s_muted;
+  if (muted == current) {
     unlock();
     return;
   }
-  const bool relay = !player && !(s_muted && s_player_mute);
-  s_muted = muted;
-  s_player_mute = muted && player;
+  if (player) {
+    s_player_mute = muted;
+  } else {
+    s_muted = muted;
+  }
   apply_output();
-  if (relay) {
+  if (!player) {
     relay_to_group();
   }
   unlock();
@@ -443,7 +465,7 @@ void playback_control_set_player_muted(bool muted) {
 }
 
 bool playback_control_player_muted(void) {
-  return network_muted();
+  return s_player_mute || network_muted();
 }
 
 void playback_control_set_volume_db(float db) {
@@ -586,7 +608,7 @@ void playback_control_toggle_mute(void) {
 bool playback_control_get_active_volume(float *db) {
   lock();
   const bool own = has_own_volume(s_source);
-  const bool muted = own ? s_streams[s_source].muted : network_muted();
+  const bool muted = own ? s_streams[s_source].muted : output_muted(s_source);
   if (db) {
     *db = own ? s_streams[s_source].db : get_level();
   }
