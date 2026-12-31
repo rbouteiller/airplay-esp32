@@ -26,7 +26,9 @@ esp_err_t settings_init(void);
 esp_err_t settings_get_volume(float *volume_db);
 
 /**
- * Apply volume (updates cached value and DAC, does NOT write to NVS).
+ * Update the cached volume. Does NOT write to NVS or touch the DAC: only
+ * playback_control calls this, and it applies the level and any mute. Never
+ * pass a mute value; this is what a restart comes back to.
  * @param volume_db Volume in dB (0 = max, -30 = mute)
  */
 esp_err_t settings_set_volume(float volume_db);
@@ -50,7 +52,6 @@ esp_err_t settings_get_bt_volume(uint8_t *volume);
 
 /**
  * Update cached Bluetooth volume (does NOT write to NVS).
- * Caller is responsible for calling dac_set_volume().
  * @param volume 0 (mute) to 127 (max)
  */
 esp_err_t settings_set_bt_volume(uint8_t volume);
@@ -187,6 +188,40 @@ bool settings_airplay_v1_configured(void);
  * @param v1 true for classic AirPlay 1 (RAOP), false for AirPlay 2
  */
 esp_err_t settings_set_airplay_v1(bool v1);
+
+// ---- AirPlay group/pair ----
+
+#define SETTINGS_AIRPLAY_PAIR_ID_LEN       36
+#define SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN 64
+#define SETTINGS_AIRPLAY_PAIR_INDEX_MAX    7
+
+/*
+ * The plain getters report the group this boot is running with, the
+ * _configured ones what is in storage. They differ until a restart.
+ */
+bool settings_airplay_pair_enabled(void);
+bool settings_airplay_pair_enabled_configured(void);
+bool settings_airplay_pair_leader(void);
+bool settings_airplay_pair_leader_configured(void);
+esp_err_t settings_get_airplay_pair_name(char *name, size_t len);
+esp_err_t settings_get_airplay_pair_name_configured(char *name, size_t len);
+
+/** Member index: 0 for the leader, 1 to 7 for a follower. */
+int settings_airplay_pair_index(void);
+int settings_airplay_pair_index_configured(void);
+
+/** The group UUID, derived from the running group name. */
+esp_err_t settings_get_airplay_pair_id(char *id, size_t len);
+
+/**
+ * Persist AirPlay group settings. index is ignored for the leader. Changes
+ * take effect after a restart.
+ */
+esp_err_t settings_set_airplay_pair(bool enabled, const char *name, bool leader,
+                                    int index);
+
+/** True when the stored group settings differ from the running ones. */
+bool settings_airplay_pair_restart_required(void);
 
 #ifdef CONFIG_SENDSPIN_ENABLE
 // ---- Sendspin ----

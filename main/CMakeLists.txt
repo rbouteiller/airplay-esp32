@@ -42,6 +42,8 @@ set( SRC_FILES
     "hap/tlv8.c"
     "network/wifi.c"
     "network/mdns_airplay.c"
+    "network/group_protocol.c"
+    "network/group_volume.c"
     "network/ptp_clock.c"
     "network/ntp_clock.c"
     "network/socket_utils.c"

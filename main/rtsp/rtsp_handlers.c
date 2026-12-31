@@ -25,7 +25,6 @@
 #include "audio_stream.h"
 #ifdef CONFIG_BT_A2DP_ENABLE
 #include "a2dp_sink.h"
-#include "dac.h"
 #endif
 #include "hap.h"
 #include "hap_pairings.h"
@@ -46,7 +45,12 @@
 static const char *TAG = "rtsp_handlers";
 
 uint64_t airplay_features(void) {
-  return settings_airplay_v1() ? UINT64_C(0x5C4A00) : UINT64_C(0x1C340405C4A00);
+  if (settings_airplay_v1()) {
+    return UINT64_C(0x5C4A00);
+  }
+  // A grouped speaker adds bits 52 and 58; others keep the usual set
+  return settings_airplay_pair_enabled() ? UINT64_C(0x411C340405C4A00)
+                                         : UINT64_C(0x1C340405C4A00);
 }
 
 #define STATUS_FLAG_AUDIO_LINK        (1U << 2)
@@ -54,6 +58,10 @@ uint64_t airplay_features(void) {
 
 uint32_t airplay_status_flags(void) {
   uint32_t flags = STATUS_FLAG_AUDIO_LINK;
+  if (!settings_airplay_v1() && settings_airplay_pair_enabled() &&
+      settings_airplay_pair_leader()) {
+    flags |= (1U << 13); // TightSyncIsGroupLeader
+  }
   if (!settings_airplay_v1() && hap_homekit_access_control()) {
     flags |= STATUS_FLAG_HK_ACCESS_CONTROL;
   }
@@ -271,6 +279,9 @@ static void event_port_task(void *pvParameters) {
       struct timeval rcv_timeout = {.tv_sec = 1, .tv_usec = 0};
       setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &rcv_timeout,
                  sizeof(rcv_timeout));
+      struct timeval snd_timeout = {.tv_sec = 1, .tv_usec = 0};
+      setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &snd_timeout,
+                 sizeof(snd_timeout));
       rtsp_events_on_client();
       xSemaphoreGive(event_io_mutex);
       ESP_LOGI(TAG, "Event client connected");
@@ -1040,6 +1051,21 @@ static void handle_post(int socket, rtsp_conn_t *conn,
       if (bplist_find_int(body, body_len, "type", &cmd_type)) {
         ESP_LOGI(TAG, "/command type=%lld", (long long)cmd_type);
       }
+      double volume = 0.0;
+      if (settings_airplay_pair_enabled() &&
+          bplist_find_nested_number(body, body_len, "params", "volume",
+                                    &volume)) {
+        if (volume < 0.0) {
+          volume = 0.0;
+        } else if (volume > 1.0) {
+          volume = 1.0;
+        }
+        // Zero is this command's mute, as -144 is SET_PARAMETER's
+        const float db = volume > 0.0 ? (float)(volume * 30.0 - 30.0) : -144.0f;
+        rtsp_conn_set_volume(conn, db);
+        playback_control_set_sender_volume(db);
+        ESP_LOGI(TAG, "/command volume=%.2f", volume);
+      }
     }
     rtsp_send_ok(socket, conn, req->cseq);
 
@@ -1640,12 +1666,6 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
                                       conn->client_control_port);
   }
 
-#ifdef CONFIG_BT_A2DP_ENABLE
-  // Apply saved AirPlay volume before playback starts — the DAC may have
-  // been left at a different level by Bluetooth A2DP.
-  dac_set_volume(conn->volume_db);
-#endif
-
   audio_receiver_set_playing(true);
   conn->stream_paused = false;
   conn->stream_active = true;
@@ -1663,12 +1683,6 @@ static void handle_record(int socket, rtsp_conn_t *conn,
 
   ESP_LOGI(TAG, "RECORD received - starting playback, stream_paused was %d",
            conn->stream_paused);
-
-#ifdef CONFIG_BT_A2DP_ENABLE
-  // Ensure DAC is at the saved AirPlay volume before any audio plays —
-  // Bluetooth A2DP may have left it at a different level.
-  dac_set_volume(conn->volume_db);
-#endif
 
   if (conn->stream_paused) {
     // Resuming from PAUSE: the stream listener is still running and the
@@ -1868,12 +1882,10 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
         if (vol) {
           float volume = strtof(vol + 7, NULL);
           ESP_LOGI(TAG, "SET_PARAMETER: volume=%.2f dB", volume);
-          // Turning the sender's volume lifts a mute made on this device;
-          // the sender's own mute (-144) leaves it in place.
-          if (volume > -30.0f) {
-            playback_control_set_muted(false);
-          }
+          // Not playback_control_set_volume_db(): that reports the level
+          // back to the sender, which is where it came from.
           rtsp_conn_set_volume(conn, volume);
+          playback_control_set_sender_volume(volume);
         }
       }
       // Check for progress in body (AirPlay 1 style)

@@ -558,7 +558,7 @@ size_t audio_engine_v2_render(audio_engine_v2_t *engine,
     const uint32_t new_trims =
         engine->scheduler.drift_servo_trims - engine->drift_servo_trims_logged;
     engine->drift_servo_trims_logged = engine->scheduler.drift_servo_trims;
-    ESP_LOGI(TAG,
+    ESP_LOGD(TAG,
              "playout: raw=%s%" PRIu32 ".%03" PRIu32 " ms span=%" PRId32
              " us filt=%s%" PRIu32 ".%03" PRIu32 " ms (%" PRId32
              " smp) drift=%" PRId32 " ppm trims=%" PRIu32 "/s (%" PRIu32

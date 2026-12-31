@@ -262,6 +262,10 @@ static void es8388_set_volume(float volume_airplay_db) {
   // and DAC_CONTROLS_VOLUME disables the software-attenuation fallback that
   // would otherwise cover for it.
   float db = (float)CONFIG_ES8388_MAX_VOLUME + (volume_airplay_db * 2.0f);
+  // The bottom of the scale is mute, however high the ceiling is set
+  if (volume_airplay_db <= -30.0f) {
+    db = -96.0f;
+  }
   if (db < -96.0f) {
     db = -96.0f;
   }

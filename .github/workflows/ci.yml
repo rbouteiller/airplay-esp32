@@ -109,6 +109,12 @@ jobs:
       - name: Test the software volume for every source, and mute
         run: python3 tests/playback_volume/run.py
 
+      - name: Check the AirPlay event channel
+        run: python3 tests/rtsp_events/run.py
+
+      - name: Test the group volume protocol
+        run: python3 tests/group_protocol/run.py
+
       - name: Test how far a TAS58xx filter chain lifts full scale
         run: python3 tests/tas58xx_peak/run.py
 

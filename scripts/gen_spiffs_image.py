@@ -34,6 +34,8 @@ def stage(src, dst, exclude=()):
             source = os.path.join(root, name)
             relname = name if rel == "." else os.path.join(rel, name)
             relname = relname.replace(os.sep, "/")
+            if name == ".DS_Store":
+                continue
             if any(fnmatch.fnmatch(relname, pat) for pat in exclude):
                 continue
             if not name.endswith(COMPRESS_SUFFIXES):

@@ -368,6 +368,10 @@ static void es8311_set_volume(float volume_airplay_db) {
   // max=-60 maps AirPlay 0 dB to -60 dB and AirPlay -30 dB to -120 dB
   // before clamping to the ES8311 register range.
   float db = (float)CONFIG_ES8311_MAX_VOLUME + (volume_airplay_db * 2.0f);
+  // The bottom of the scale is mute (AirPlay sends -144), whatever the ceiling
+  if (volume_airplay_db <= -30.0f) {
+    db = -95.5f;
+  }
   if (db < -95.5f) {
     db = -95.5f;
   }

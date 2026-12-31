@@ -111,7 +111,4 @@ void rtsp_conn_set_volume(rtsp_conn_t *conn, float volume_db) {
   }
 
   conn->volume_db = volume_db;
-
-  // Update cached volume + DAC (NVS persisted at disconnect)
-  settings_set_volume(volume_db);
 }

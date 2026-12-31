@@ -1,15 +1,9 @@
-# Sendspin (experimental)
+# Sendspin
 
 [Sendspin](https://github.com/Sendspin/sendspin-cpp) is an open multi-room audio protocol: a
 server pushes timestamped audio chunks to every player over a WebSocket, and each player
 schedules them against a shared clock. This firmware can act as a Sendspin **player**,
 sharing the same output path, DSP and volume control that AirPlay uses.
-
-!!! warning "Experimental"
-
-    PCM and FLAC are decoded everywhere, and Opus on the ESP32-S3 and P4.
-    Everything else about a session is in place: the transport is
-    encrypted, and the board can be paired so that it is authenticated too.
 
 ## What works
 

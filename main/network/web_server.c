@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "group_volume.h"
 #include "web_server.h"
 
 #include "esp_heap_caps.h"
@@ -838,13 +839,13 @@ static esp_err_t latency_post_handler(httpd_req_t *req) {
 #define VOLUME_UI_MAX_DB 0.0f
 
 static esp_err_t volume_get_handler(httpd_req_t *req) {
-  float db = -15.0f;
-  settings_get_volume(&db);
+  float db;
+  const bool muted = playback_control_get_active_volume(&db);
   cJSON *json = cJSON_CreateObject();
   cJSON_AddNumberToObject(json, "volume_db", db);
   cJSON_AddNumberToObject(json, "min", VOLUME_UI_MIN_DB);
   cJSON_AddNumberToObject(json, "max", VOLUME_UI_MAX_DB);
-  cJSON_AddBoolToObject(json, "muted", playback_control_is_muted());
+  cJSON_AddBoolToObject(json, "muted", muted);
   cJSON_AddBoolToObject(json, "success", true);
   char *json_str = cJSON_Print(json);
   httpd_resp_set_type(req, "application/json");
@@ -1469,6 +1470,90 @@ static esp_err_t airplay_mode_post_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
+static esp_err_t airplay_pair_get_handler(httpd_req_t *req) {
+  char name[SETTINGS_AIRPLAY_PAIR_NAME_MAX_LEN + 1];
+  settings_get_airplay_pair_name_configured(name, sizeof(name));
+  bool enabled = settings_airplay_pair_enabled_configured();
+  bool leader = settings_airplay_pair_leader_configured();
+
+  cJSON *json = cJSON_CreateObject();
+  cJSON_AddStringToObject(json, "role",
+                          !enabled ? "off"
+                          : leader ? "leader"
+                                   : "follower");
+  cJSON_AddStringToObject(json, "name", name);
+  int index = settings_airplay_pair_index_configured();
+  cJSON_AddNumberToObject(json, "index", index > 0 ? index : 1);
+  cJSON_AddBoolToObject(json, "restart_required",
+                        settings_airplay_pair_restart_required());
+
+  group_member_t members[GROUP_MAX_FOLLOWERS];
+  size_t count = group_volume_get_members(members, GROUP_MAX_FOLLOWERS);
+  cJSON *list = cJSON_AddArrayToObject(json, "members");
+  for (size_t i = 0; i < count; i++) {
+    cJSON *item = cJSON_CreateObject();
+    cJSON_AddStringToObject(item, "name", members[i].name);
+    cJSON_AddStringToObject(item, "ip", members[i].ip);
+    cJSON_AddNumberToObject(item, "index", members[i].index);
+    cJSON_AddBoolToObject(item, "online", members[i].online);
+    cJSON_AddItemToArray(list, item);
+  }
+  cJSON_AddBoolToObject(json, "success", true);
+
+  char *json_str = cJSON_Print(json);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  return ESP_OK;
+}
+
+static esp_err_t airplay_pair_post_handler(httpd_req_t *req) {
+  char *content = recv_body(req, 512);
+  if (!content) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+
+  cJSON *json = cJSON_Parse(content);
+  free(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  cJSON *role = cJSON_GetObjectItem(json, "role");
+  cJSON *name = cJSON_GetObjectItem(json, "name");
+  cJSON *index = cJSON_GetObjectItem(json, "index");
+  cJSON *response = cJSON_CreateObject();
+  esp_err_t err = ESP_ERR_INVALID_ARG;
+
+  if (cJSON_IsString(role) && cJSON_IsString(name)) {
+    bool off = strcmp(role->valuestring, "off") == 0;
+    bool leader = strcmp(role->valuestring, "leader") == 0;
+    if (off || leader || strcmp(role->valuestring, "follower") == 0) {
+      err = settings_set_airplay_pair(!off, name->valuestring, leader || off,
+                                      cJSON_IsNumber(index) ? index->valueint
+                                                            : 0);
+    }
+  }
+  cJSON_AddBoolToObject(response, "success", err == ESP_OK);
+  if (err == ESP_OK) {
+    cJSON_AddBoolToObject(response, "restart_required",
+                          settings_airplay_pair_restart_required());
+  } else {
+    cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
+  }
+
+  char *json_str = cJSON_Print(response);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  cJSON_Delete(response);
+  return ESP_OK;
+}
+
 /* HomeKit (Home app) pairing state. GET reports it; POST /reset forgets every
  * controller, after which the speaker can be added to a home afresh. The Home
  * app keeps its own record, so remove the speaker there too. */
@@ -1794,12 +1879,12 @@ static esp_err_t status_handler(httpd_req_t *req) {
     cJSON_AddStringToObject(json, "album", meta.album);
   }
 
-  float db = -15.0f;
-  settings_get_volume(&db);
+  float db;
+  const bool muted = playback_control_get_active_volume(&db);
   cJSON_AddNumberToObject(json, "volume_db", db);
   cJSON_AddNumberToObject(json, "volume_min", VOLUME_UI_MIN_DB);
   cJSON_AddNumberToObject(json, "volume_max", VOLUME_UI_MAX_DB);
-  cJSON_AddBoolToObject(json, "muted", playback_control_is_muted());
+  cJSON_AddBoolToObject(json, "muted", muted);
 
   cJSON *restart = cJSON_AddArrayToObject(json, "restart");
   if (s_boot_name[0] && strcmp(name, s_boot_name) != 0) {
@@ -1807,6 +1892,9 @@ static esp_err_t status_handler(httpd_req_t *req) {
   }
   if (settings_airplay_v1_configured() != settings_airplay_v1()) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay mode"));
+  }
+  if (settings_airplay_pair_restart_required()) {
+    cJSON_AddItemToArray(restart, cJSON_CreateString("AirPlay group"));
   }
 #ifdef CONFIG_BT_A2DP_ENABLE
   if (settings_bt_enabled_configured() != settings_bt_enabled()) {
@@ -3149,7 +3237,7 @@ static esp_err_t hf_flow_post_handler(httpd_req_t *req) {
    * first sound after a switch may be going somewhere it should not. Turn the
    * volume down and leave it down until whoever asked has checked. */
   if (want != dac_tas57xx_active_flow()) {
-    settings_set_volume(VOLUME_UI_MIN_DB);
+    playback_control_turn_down();
   }
   return hf1_send_result(req, dac_tas57xx_select_flow(want));
 }
@@ -4392,6 +4480,16 @@ esp_err_t web_server_start(uint16_t port) {
                                        .method = HTTP_POST,
                                        .handler = airplay_mode_post_handler};
   register_uri(&airplay_mode_post_uri);
+
+  httpd_uri_t airplay_pair_get_uri = {.uri = "/api/airplay/pair",
+                                      .method = HTTP_GET,
+                                      .handler = airplay_pair_get_handler};
+  register_uri(&airplay_pair_get_uri);
+
+  httpd_uri_t airplay_pair_post_uri = {.uri = "/api/airplay/pair",
+                                       .method = HTTP_POST,
+                                       .handler = airplay_pair_post_handler};
+  register_uri(&airplay_pair_post_uri);
 
   httpd_uri_t homekit_get_uri = {.uri = "/api/homekit",
                                  .method = HTTP_GET,

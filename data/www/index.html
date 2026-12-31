@@ -22,6 +22,28 @@
 <option value='1'>Legacy (v1)</option>
 </select></div>
 <p class='hint'>Some software only works with AirPlay v1. Apple devices still work in that mode, but without v2 features such as multi-speaker sync. The volume and track buttons on the speaker need v1. Takes effect after a restart.</p></div>
+<div id='airplay-pair-box' hidden>
+<div class='form-group'><label for='airplay-pair-role'>Speaker group</label>
+<select id='airplay-pair-role' onchange='showAirplayPair()'>
+<option value='off'>Off</option>
+<option value='leader'>Leader</option>
+<option value='follower'>Follower</option>
+</select>
+<p class='hint'>Makes several speakers appear as one in AirPlay. Use one leader, and set each speaker's output channel on the Speaker page.</p></div>
+<div id='airplay-pair-fields' hidden>
+<div class='form-group'><label for='airplay-pair-name'>Group name</label>
+<input type='text' id='airplay-pair-name' maxlength='64'>
+<p class='hint'>Exactly the same on every speaker in the group, including capitals.</p></div>
+<div class='form-group' id='airplay-pair-index-group'><label for='airplay-pair-index'>Follower number</label>
+<select id='airplay-pair-index'>
+<option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option>
+</select>
+<p class='hint'>A different number for each follower.</p></div>
+<div class='form-group' id='airplay-pair-members-group'><label>Followers</label>
+<div id='airplay-pair-members'></div></div>
+</div>
+<div class='form-group'><button class='btn btn-primary' id='airplay-pair-btn' onclick='saveAirplayPair()'>Save group</button></div>
+</div>
 <div id='bt-box' hidden>
 <div class='form-group'><label for='bt-enable'>Bluetooth</label>
 <div class='row'><select id='bt-enable' onchange='saveBluetooth()'>
@@ -40,7 +62,7 @@
 <option value='0'>Disabled</option>
 <option value='1'>Enabled</option>
 </select></div>
-<p class='hint'>Experimental. Lets a Sendspin server such as Music Assistant play to this speaker. Takes effect after a restart.</p>
+<p class='hint'>Lets a Sendspin server such as Music Assistant play to this speaker. Takes effect after a restart.</p>
 <p class='hint'>AirPlay and Bluetooth take priority: starting a session there pauses the Sendspin server's queue and takes the output, and ending it hands the output back and resumes.</p></div>
 <div id='pair-box' hidden>
 <div class='kv'>
@@ -361,7 +383,62 @@ Shell.info().then(async function(i){
 }).catch(function(){});
 
 /* ---- playback ---- */
-var airplayV1=false,btOn=false,sendspinOn=false;
+var airplayV1=false,btOn=false,sendspinOn=false,pairLeading=false,pairTimer=0;
+
+function showAirplayPair(){
+  var role=$('airplay-pair-role').value;
+  $('airplay-pair-box').hidden=airplayV1;
+  $('airplay-pair-fields').hidden=role==='off';
+  $('airplay-pair-index-group').hidden=role!=='follower';
+  /* The list is live only once the speaker has restarted as leader. */
+  $('airplay-pair-members-group').hidden=!(role==='leader'&&pairLeading);
+}
+function showAirplayMembers(list){
+  var box=$('airplay-pair-members'),seen={};
+  box.textContent='';
+  list.sort(function(a,b){return a.index-b.index;});
+  list.forEach(function(m){
+    var line=m.index+'. '+m.name+' ('+(m.ip||'no address')+'), '+
+        (m.online?'online':'not responding');
+    if(seen[m.index])line+=', number already used';
+    seen[m.index]=true;
+    box.appendChild(Shell.el('p','hint',line));
+  });
+  if(!list.length)box.appendChild(Shell.el('p','hint','None found yet.'));
+}
+async function refreshAirplayMembers(){
+  try{showAirplayMembers((await Shell.get('/api/airplay/pair')).members||[]);}
+  catch(e){console.warn('Could not refresh the group',e);}
+  pairTimer=setTimeout(refreshAirplayMembers,5000);
+}
+async function loadAirplayPair(){
+  try{
+    var d=await Shell.get('/api/airplay/pair');
+    $('airplay-pair-role').value=d.role;
+    $('airplay-pair-name').value=d.name||'ESP32 Pair';
+    $('airplay-pair-index').value=String(d.index||1);
+    pairLeading=d.role==='leader'&&!d.restart_required;
+    showAirplayPair();
+    if(pairLeading&&!pairTimer){
+      showAirplayMembers(d.members||[]);
+      pairTimer=setTimeout(refreshAirplayMembers,5000);
+    }
+  }catch(e){console.warn('Could not load the AirPlay group',e);}
+}
+async function saveAirplayPair(){
+  var button=$('airplay-pair-btn'),name=$('airplay-pair-name').value.trim(),
+      role=$('airplay-pair-role').value;
+  if(role!=='off'&&!name){Shell.tick(button,false,'Enter a group name');return;}
+  try{
+    var d=await Shell.post('/api/airplay/pair',{
+      role:role,name:name||'ESP32 Pair',
+      index:Number($('airplay-pair-index').value)
+    });
+    if(!d.success)throw new Error(d.error);
+    Shell.tick(button,true);
+    Shell.refresh();
+  }catch(e){Shell.tick(button,false,e.message);}
+}
 
 async function saveName(){
   var inp=$('dev-name'),n=inp.value.trim(),b=$('name-btn');
@@ -377,7 +454,7 @@ async function saveAirplayMode(){
   var sel=$('airplay-mode'),v1=sel.value==='1';
   try{var d=await Shell.post('/api/airplay/mode',{v1:v1});
     if(!d.success)throw new Error(d.error);
-    airplayV1=v1;Shell.tick(sel,true);Shell.refresh();}
+    airplayV1=v1;showAirplayPair();Shell.tick(sel,true);Shell.refresh();}
   catch(e){sel.value=airplayV1?'1':'0';Shell.tick(sel,false,e.message);}
 }
 async function saveBluetooth(){
@@ -435,7 +512,8 @@ async function resetIdentity(){
 Shell.info().then(async function(i){
   $('dev-name').placeholder=i.device_name||'';
   try{var d=await Shell.get('/api/airplay/mode');
-    airplayV1=!!d.v1;$('airplay-mode').value=d.v1?'1':'0';}
+    airplayV1=!!d.v1;$('airplay-mode').value=d.v1?'1':'0';
+    await loadAirplayPair();}
   catch(e){console.warn('Could not load the AirPlay mode',e);}
   /* Only an ESP32 build has Bluetooth, and registers /api/bluetooth/mode. */
   if(i.bt_supported){

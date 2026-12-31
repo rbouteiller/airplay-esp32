@@ -1460,6 +1460,32 @@ bool bplist_find_nested_int(const uint8_t *plist, size_t plist_len,
          bplist_read_int(plist, plist_len, offset, out_value);
 }
 
+bool bplist_find_nested_real(const uint8_t *plist, size_t plist_len,
+                             const char *dict_key, const char *key,
+                             double *out_value) {
+  bplist_doc_t doc;
+  uint64_t offset = 0;
+  return bplist_find_nested(plist, plist_len, dict_key, key, &doc, &offset) &&
+         bplist_read_real(plist, plist_len, offset, out_value);
+}
+
+bool bplist_find_nested_number(const uint8_t *plist, size_t plist_len,
+                               const char *dict_key, const char *key,
+                               double *out_value) {
+  bplist_doc_t doc;
+  uint64_t offset = 0;
+  if (!bplist_find_nested(plist, plist_len, dict_key, key, &doc, &offset)) {
+    return false;
+  }
+  const uint8_t marker = plist[offset];
+  if ((marker & 0xF0) == 0x10) {
+    int64_t value = 0;
+    return bplist_read_int(plist, plist_len, offset, &value) &&
+           (*out_value = (double)value, true);
+  }
+  return bplist_read_real(plist, plist_len, offset, out_value);
+}
+
 bool bplist_find_nested_string(const uint8_t *plist, size_t plist_len,
                                const char *dict_key, const char *key,
                                char *out_str, size_t out_capacity) {
