@@ -34,7 +34,6 @@ static int s_sender_notes;    // times the sender was told a level
 static bool s_sender_waiting; // the last of them is not sent yet
 static float s_bt_db;
 static float s_usb_db;
-static playback_event_t s_event;
 static int s_events;
 static int s_locked;
 static int s_failures;
@@ -140,9 +139,9 @@ void group_volume_relay(float volume_db) {
 void playback_events_emit(playback_source_t source, playback_event_t event,
                           const playback_event_data_t *data) {
   (void)source;
+  (void)event;
   (void)data;
   outside_lock("playback event");
-  s_event = event;
   s_events++;
 }
 
@@ -244,7 +243,7 @@ static void test_local_mute(void) {
   playback_control_set_muted(true);
   expect_out("muted", MUTE);
   expect_relay("local mute", MUTE);
-  expect_int("mute event", s_event, PLAYBACK_EVENT_PAUSED);
+  expect_int("local mute emits no playback event", s_events, 0);
   playback_control_set_volume_percent(100);
   expect_out("a level set while muted", MUTE);
   playback_control_set_volume_db(-12.0f);
@@ -253,7 +252,7 @@ static void test_local_mute(void) {
   playback_control_set_muted(false);
   expect_out("unmuted at the level set meanwhile", -12.0f);
   expect_relay("local unmute", -12.0f);
-  expect_int("unmute event", s_event, PLAYBACK_EVENT_PLAYING);
+  expect_int("local unmute emits no playback event", s_events, 0);
 
   playback_control_set_muted(true);
   playback_control_set_source(PLAYBACK_SOURCE_SENDSPIN);
@@ -346,8 +345,7 @@ static void test_player(void) {
   reset();
   playback_control_set_source(PLAYBACK_SOURCE_SENDSPIN);
   playback_control_set_muted(true);
-  expect_int("the local mute emits pause", s_events, 1);
-  s_events = 0;
+  expect_int("the local mute emits no playback event", s_events, 0);
   playback_control_set_player_muted(true);
   playback_control_set_player_muted(false);
   expect_out("a player unmute does not lift local mute", MUTE);
@@ -359,7 +357,7 @@ static void test_player(void) {
   expect_out("the local unmute restores the level", -15.0f);
   expect_int("the local unmute leaves no network mute",
              playback_control_player_muted(), 0);
-  expect_int("the local unmute emits play", s_events, 1);
+  expect_int("the local unmute emits no playback event", s_events, 0);
   s_relays = 0;
   playback_control_set_volume_percent(50);
   playback_control_set_player_muted(true);

@@ -29,7 +29,6 @@
 #include "dac.h"
 #include "dacp_client.h"
 #include "group_volume.h"
-#include "playback_events.h"
 #include "rtsp_events.h"
 #include "rtsp_server.h"
 #include "settings.h"
@@ -172,17 +171,6 @@ static void relay_to_group(void) {
   group_volume_relay(s_relayed_db);
 }
 
-// Bluetooth and USB report for themselves, and a network mute does not silence
-// them. Only report a transition in the effective output state.
-static void emit_output_mute_transition(playback_source_t source,
-                                        bool was_muted, bool is_muted) {
-  if (!has_own_volume(source) && was_muted != is_muted) {
-    playback_events_emit(
-        source, is_muted ? PLAYBACK_EVENT_PAUSED : PLAYBACK_EVENT_PLAYING,
-        NULL);
-  }
-}
-
 esp_err_t playback_control_init(void) {
   s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
   s_effect_lock = xSemaphoreCreateMutexStatic(&s_effect_lock_storage);
@@ -317,20 +305,16 @@ static void set_muted_state(bool muted, bool player, bool toggle) {
     unlock_effect();
     return;
   }
-  const playback_source_t source = s_source;
-  const bool was_muted = output_muted(source);
   if (player) {
     s_player_mute = requested;
   } else {
     s_muted = requested;
   }
   apply_output();
-  const bool is_muted = output_muted(source);
   if (!player) {
     relay_to_group();
   }
   unlock();
-  emit_output_mute_transition(source, was_muted, is_muted);
   unlock_effect();
   ESP_LOGI(TAG, "%s locally (level %.1f dB)", requested ? "Muted" : "Unmuted",
            get_level());
@@ -545,8 +529,6 @@ void playback_control_set_sender_volume(float db) {
   // A level not sent yet is older than this one
   rtsp_events_cancel_volume();
   lock();
-  const playback_source_t source = s_source;
-  const bool was_muted = output_muted(source);
   s_sender_muted = mute;
   if (!mute) {
     settings_set_volume(clamp_volume(db));
@@ -555,12 +537,8 @@ void playback_control_set_sender_volume(float db) {
     }
   }
   apply_output();
-  const bool is_muted = output_muted(source);
   relay_to_group();
   unlock();
-  if (!mute) {
-    emit_output_mute_transition(source, was_muted, is_muted);
-  }
   unlock_effect();
 }
 
@@ -583,8 +561,6 @@ void playback_control_apply_group_volume(float db) {
   // A level not sent yet is older than this one
   rtsp_events_cancel_volume();
   lock();
-  const playback_source_t source = s_source;
-  const bool was_muted = output_muted(source);
   s_group_muted = mute;
   if (!mute) {
     // The leader speaks for the sender, and for the group as a whole
@@ -593,13 +569,9 @@ void playback_control_apply_group_volume(float db) {
     s_muted = false;
   }
   apply_output();
-  const bool is_muted = output_muted(source);
   unlock();
   // Keeps the level this session reports to its sender current
   airplay_set_volume(mute ? VOLUME_MUTE_DB : clamp_volume(db));
-  if (!mute) {
-    emit_output_mute_transition(source, was_muted, is_muted);
-  }
   unlock_effect();
 }
 
@@ -643,7 +615,6 @@ void playback_control_toggle_mute(void) {
   lock();
   const playback_source_t source = s_source;
   if (source == PLAYBACK_SOURCE_AIRPLAY || source == PLAYBACK_SOURCE_SENDSPIN) {
-    const bool was_muted = output_muted(source);
     if (s_sender_muted) {
       s_muted = false;
       s_sender_muted = false;
@@ -656,7 +627,6 @@ void playback_control_toggle_mute(void) {
     const float db = get_level();
     unlock();
 
-    emit_output_mute_transition(source, was_muted, is_muted);
     if (source == PLAYBACK_SOURCE_AIRPLAY && !is_muted) {
       airplay_set_volume(db);
       if (dacp_is_active()) {
