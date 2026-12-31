@@ -26,7 +26,9 @@ esp_err_t settings_init(void);
 esp_err_t settings_get_volume(float *volume_db);
 
 /**
- * Apply volume (updates cached value and DAC, does NOT write to NVS).
+ * Update the cached volume. Does NOT write to NVS or touch the DAC: only
+ * playback_control calls this, and it applies the level and any mute. Never
+ * pass a mute value; this is what a restart comes back to.
  * @param volume_db Volume in dB (0 = max, -30 = mute)
  */
 esp_err_t settings_set_volume(float volume_db);
@@ -50,7 +52,6 @@ esp_err_t settings_get_bt_volume(uint8_t *volume);
 
 /**
  * Update cached Bluetooth volume (does NOT write to NVS).
- * Caller is responsible for calling dac_set_volume().
  * @param volume 0 (mute) to 127 (max)
  */
 esp_err_t settings_set_bt_volume(uint8_t volume);

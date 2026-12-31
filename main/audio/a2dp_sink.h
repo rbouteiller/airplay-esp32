@@ -96,3 +96,8 @@ void bt_a2dp_send_next(void);
 void bt_a2dp_send_prev(void);
 void bt_a2dp_send_volume_up(void);
 void bt_a2dp_send_volume_down(void);
+
+/**
+ * Set the Bluetooth volume in AirPlay dB (-30..0) and tell the source device.
+ */
+void bt_a2dp_set_volume_db(float db);

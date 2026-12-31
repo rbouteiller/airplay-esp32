@@ -839,13 +839,13 @@ static esp_err_t latency_post_handler(httpd_req_t *req) {
 #define VOLUME_UI_MAX_DB 0.0f
 
 static esp_err_t volume_get_handler(httpd_req_t *req) {
-  float db = -15.0f;
-  settings_get_volume(&db);
+  float db;
+  const bool muted = playback_control_get_active_volume(&db);
   cJSON *json = cJSON_CreateObject();
   cJSON_AddNumberToObject(json, "volume_db", db);
   cJSON_AddNumberToObject(json, "min", VOLUME_UI_MIN_DB);
   cJSON_AddNumberToObject(json, "max", VOLUME_UI_MAX_DB);
-  cJSON_AddBoolToObject(json, "muted", playback_control_is_muted());
+  cJSON_AddBoolToObject(json, "muted", muted);
   cJSON_AddBoolToObject(json, "success", true);
   char *json_str = cJSON_Print(json);
   httpd_resp_set_type(req, "application/json");
@@ -1879,12 +1879,12 @@ static esp_err_t status_handler(httpd_req_t *req) {
     cJSON_AddStringToObject(json, "album", meta.album);
   }
 
-  float db = -15.0f;
-  settings_get_volume(&db);
+  float db;
+  const bool muted = playback_control_get_active_volume(&db);
   cJSON_AddNumberToObject(json, "volume_db", db);
   cJSON_AddNumberToObject(json, "volume_min", VOLUME_UI_MIN_DB);
   cJSON_AddNumberToObject(json, "volume_max", VOLUME_UI_MAX_DB);
-  cJSON_AddBoolToObject(json, "muted", playback_control_is_muted());
+  cJSON_AddBoolToObject(json, "muted", muted);
 
   cJSON *restart = cJSON_AddArrayToObject(json, "restart");
   if (s_boot_name[0] && strcmp(name, s_boot_name) != 0) {
@@ -3237,7 +3237,7 @@ static esp_err_t hf_flow_post_handler(httpd_req_t *req) {
    * first sound after a switch may be going somewhere it should not. Turn the
    * volume down and leave it down until whoever asked has checked. */
   if (want != dac_tas57xx_active_flow()) {
-    settings_set_volume(VOLUME_UI_MIN_DB);
+    playback_control_turn_down();
   }
   return hf1_send_result(req, dac_tas57xx_select_flow(want));
 }

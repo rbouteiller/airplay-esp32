@@ -27,6 +27,7 @@
 
 #include "ntp_clock.h"
 #include "ptp_clock.h"
+#include "playback_control.h"
 #include "playback_events.h"
 #include "settings.h"
 #include "dacp_client.h"
@@ -387,6 +388,9 @@ cleanup:
   }
   audio_output_flush();
   ntp_clock_stop();
+  // The sender's mute ends with its session. A replaced connection does this
+  // too: its successor waits for this cleanup before its first request runs.
+  playback_control_sender_ended();
 
   bool has_dacp_remote = conn && conn->protocol_version == 1 &&
                          conn->dacp_id[0] != '\0' &&

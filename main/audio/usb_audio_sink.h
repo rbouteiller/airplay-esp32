@@ -29,3 +29,9 @@ esp_err_t usb_audio_sink_init(usb_audio_sink_state_cb_t state_cb);
  * True while the host is actively sending audio.
  */
 bool usb_audio_sink_is_streaming(void);
+
+/**
+ * Set the USB volume in AirPlay dB (-30..0), as if the host had. The host is
+ * not told, as USB has no way to, and its next change takes over again.
+ */
+void usb_audio_sink_set_volume_db(float db);

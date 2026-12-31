@@ -3,7 +3,6 @@
 
 #include "settings.h"
 
-#include "dac.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "sodium.h"
@@ -99,8 +98,12 @@ esp_err_t settings_init(void) {
     int32_t vol_fixed;
     err = nvs_get_i32(nvs, NVS_KEY_VOLUME, &vol_fixed);
     if (err == ESP_OK) {
-      g_volume_db = (float)vol_fixed / 100.0f;
-      g_volume_loaded = true;
+      // Older firmware could save the sender's mute (-144) as the level and
+      // then start silent. The level before it is gone, so use the default.
+      if (vol_fixed >= -3000 && vol_fixed <= 0) {
+        g_volume_db = (float)vol_fixed / 100.0f;
+        g_volume_loaded = true;
+      }
       ESP_LOGI(TAG, "Loaded volume: %.2f dB", g_volume_db);
     }
 
@@ -192,8 +195,6 @@ esp_err_t settings_set_volume(float volume_db) {
   if (g_volume_loaded && volume_db == g_volume_db) {
     return ESP_OK;
   }
-
-  dac_set_volume(volume_db);
 
   g_volume_db = volume_db;
   g_volume_loaded = true;

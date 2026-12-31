@@ -21,7 +21,7 @@
 #include "usb_audio_sink.h"
 
 #include "audio_output.h"
-#include "dac.h"
+#include "playback_control.h"
 #include "playback_events.h"
 #include "settings.h"
 
@@ -221,7 +221,8 @@ static void apply_host_controls(void) {
   // Mute is a latched state, not an event: a volume change while muted must
   // update s_unmuted_db without lifting the mute.
   if (mute >= 0 || volume >= 0) {
-    dac_set_volume(s_muted ? VOLUME_MIN_DB : s_unmuted_db);
+    playback_control_set_stream_volume(PLAYBACK_SOURCE_USB, s_unmuted_db,
+                                       s_muted);
     s_volume_q15 = volume_q15(s_muted, s_host_db);
   }
 }
@@ -374,6 +375,7 @@ esp_err_t usb_audio_sink_init(usb_audio_sink_state_cb_t state_cb) {
   (void)settings_get_volume(&s_unmuted_db);
   s_host_db = s_unmuted_db;
   s_volume_q15 = volume_q15(false, s_host_db);
+  playback_control_set_stream_volume(PLAYBACK_SOURCE_USB, s_unmuted_db, false);
 
   s_state_cb = state_cb;
   s_last_rx_us = esp_timer_get_time();
@@ -435,4 +437,11 @@ esp_err_t usb_audio_sink_init(usb_audio_sink_state_cb_t state_cb) {
 
 bool usb_audio_sink_is_streaming(void) {
   return s_streaming;
+}
+
+void usb_audio_sink_set_volume_db(float db) {
+  int32_t volume = (int32_t)lroundf((db - VOLUME_MIN_DB) /
+                                    (VOLUME_MAX_DB - VOLUME_MIN_DB) * 100.0f);
+  volume = volume < 0 ? 0 : (volume > 100 ? 100 : volume);
+  atomic_store(&s_pending_volume, volume);
 }

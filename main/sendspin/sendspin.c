@@ -573,7 +573,7 @@ static void sendspin_send_state(void) {
   const bool available =
       s_output_available && sendspin_time_converged(&s_clock);
   const int volume = playback_control_get_level_percent();
-  const bool muted = playback_control_is_muted();
+  const bool muted = playback_control_player_muted();
 
   cJSON *payload = NULL;
   cJSON *root = sendspin_new_message("client/state", &payload);
@@ -1678,7 +1678,7 @@ static void sendspin_handle_command(const cJSON *payload) {
     if (!cJSON_IsBool(mute)) {
       return;
     }
-    playback_control_set_muted(cJSON_IsTrue(mute));
+    playback_control_set_player_muted(cJSON_IsTrue(mute));
   } else {
     ESP_LOGD(TAG, "ignoring unsupported command %s", cmd);
     return;
@@ -2104,7 +2104,7 @@ static void sendspin_task(void *arg) {
           s_output_available && sendspin_time_converged(&s_clock);
       if (s_state_dirty || available != s_reported_available ||
           playback_control_get_level_percent() != s_reported_volume ||
-          playback_control_is_muted() != s_reported_muted) {
+          playback_control_player_muted() != s_reported_muted) {
         sendspin_send_state();
       }
       sendspin_meta_tick();

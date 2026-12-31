@@ -25,7 +25,6 @@
 #include "audio_stream.h"
 #ifdef CONFIG_BT_A2DP_ENABLE
 #include "a2dp_sink.h"
-#include "dac.h"
 #endif
 #include "hap.h"
 #include "hap_pairings.h"
@@ -39,7 +38,6 @@
 #include "socket_utils.h"
 #include "tlv8.h"
 
-#include "group_volume.h"
 #include "playback_control.h"
 #include "playback_events.h"
 #include "dacp_client.h"
@@ -1059,12 +1057,10 @@ static void handle_post(int socket, rtsp_conn_t *conn,
         } else if (volume > 1.0) {
           volume = 1.0;
         }
-        const float db = (float)(volume * 30.0 - 30.0);
-        if (db > -30.0f) {
-          playback_control_set_muted(false);
-        }
+        // Zero is this command's mute, as -144 is SET_PARAMETER's
+        const float db = volume > 0.0 ? (float)(volume * 30.0 - 30.0) : -144.0f;
         rtsp_conn_set_volume(conn, db);
-        group_volume_relay(db);
+        playback_control_set_sender_volume(db);
         ESP_LOGI(TAG, "/command volume=%.2f", volume);
       }
     }
@@ -1667,12 +1663,6 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
                                       conn->client_control_port);
   }
 
-#ifdef CONFIG_BT_A2DP_ENABLE
-  // Apply saved AirPlay volume before playback starts — the DAC may have
-  // been left at a different level by Bluetooth A2DP.
-  dac_set_volume(conn->volume_db);
-#endif
-
   audio_receiver_set_playing(true);
   conn->stream_paused = false;
   conn->stream_active = true;
@@ -1690,12 +1680,6 @@ static void handle_record(int socket, rtsp_conn_t *conn,
 
   ESP_LOGI(TAG, "RECORD received - starting playback, stream_paused was %d",
            conn->stream_paused);
-
-#ifdef CONFIG_BT_A2DP_ENABLE
-  // Ensure DAC is at the saved AirPlay volume before any audio plays —
-  // Bluetooth A2DP may have left it at a different level.
-  dac_set_volume(conn->volume_db);
-#endif
 
   if (conn->stream_paused) {
     // Resuming from PAUSE: the stream listener is still running and the
@@ -1895,15 +1879,10 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
         if (vol) {
           float volume = strtof(vol + 7, NULL);
           ESP_LOGI(TAG, "SET_PARAMETER: volume=%.2f dB", volume);
-          // Turning the sender's volume lifts a mute made on this device;
-          // the sender's own mute (-144) leaves it in place.
-          if (volume > -30.0f) {
-            playback_control_set_muted(false);
-          }
           // Not playback_control_set_volume_db(): that reports the level
           // back to the sender, which is where it came from.
           rtsp_conn_set_volume(conn, volume);
-          group_volume_relay(volume);
+          playback_control_set_sender_volume(volume);
         }
       }
       // Check for progress in body (AirPlay 1 style)

@@ -21,7 +21,7 @@
 #include "spiram_task.h"
 
 #include "audio_output.h"
-#include "dac.h"
+#include "playback_control.h"
 #include "playback_events.h"
 #include "settings.h"
 
@@ -619,12 +619,15 @@ static void bt_avrc_ct_cb(esp_avrc_ct_cb_event_t event,
 /* AVRCP Target — handle volume commands from source device                   */
 /* ========================================================================== */
 
-// Apply an AVRCP volume (0-127, mapped to -30..0 dB) to the DAC and to the
-// software gain, and return it in dB. As on USB, the bottom of the phone's
+// Apply an AVRCP volume (0-127, mapped to -30..0 dB) to the DAC (once Bluetooth
+// has the output) and to the software gain, note it for the next save, and
+// return it in dB. As on USB, the bottom of the phone's
 // slider is silence in software rather than just -30 dB.
 static float bt_apply_volume(uint8_t volume) {
   float volume_db = ((float)volume / 127.0f) * 30.0f - 30.0f;
-  dac_set_volume(volume_db);
+  playback_control_set_stream_volume(PLAYBACK_SOURCE_BLUETOOTH, volume_db,
+                                     false);
+  settings_set_bt_volume(volume);
   atomic_store(
       &s_volume_q15,
       volume == 0 ? 0 : (int32_t)(32768.0f * powf(10.0f, volume_db / 20.0f)));
@@ -645,7 +648,7 @@ static void bt_avrc_tg_evt_handler(uint16_t event, void *param) {
     s_avrc_volume = volume;
     ESP_LOGD(TAG, "Set absolute volume: %d/127", volume);
 
-    // dac_set_volume does I2C — safe here because bt_app_task dispatches
+    // This does I2C — safe here because bt_app_task dispatches
     // sequentially, but keep it lightweight
     bt_apply_volume(volume);
     break;
@@ -796,10 +799,9 @@ static void bt_apply_scan_mode(void) {
   }
 }
 
-// Push the saved BT volume to the DAC (falls back to 64 / -15 dB if none
-// stored).  Applied on stack-up and on resume, so the first A2DP playback
-// after a suspend/resume cycle starts at the correct level instead of whatever
-// AirPlay last set, without waiting for an AVRCP volume update.
+// Load the saved BT volume (falls back to 64 / -15 dB if none stored).  Done
+// on stack-up and on resume; the DAC gets it when Bluetooth takes the output,
+// without waiting for an AVRCP volume update.
 static void bt_restore_saved_volume(void) {
   uint8_t saved_vol;
   if (settings_get_bt_volume(&saved_vol) == ESP_OK) {
@@ -1093,8 +1095,7 @@ static esp_err_t bt_resume_locked(void) {
 
   s_bt_suspended = false;
   // Re-register the profiles torn down in suspend, restore the connectable/
-  // discoverable state, and re-apply the saved BT volume to the DAC (AirPlay
-  // may have changed it) so post-resume A2DP starts at the right level.
+  // discoverable state and the saved BT volume.
   bt_register_profiles();
   bt_apply_scan_mode();
   bt_restore_saved_volume();
@@ -1232,4 +1233,14 @@ void bt_a2dp_send_volume_down(void) {
   bt_apply_volume(new_vol);
   notify_volume_changed();
   ESP_LOGI(TAG, "AVRCP: volume down -> %d/127", new_vol);
+}
+
+void bt_a2dp_set_volume_db(float db) {
+  // The inverse of bt_apply_volume()'s mapping
+  int volume = (int)lroundf((db + 30.0f) / 30.0f * 127.0f);
+  volume = volume < 0 ? 0 : (volume > 127 ? 127 : volume);
+  s_avrc_volume = (uint8_t)volume;
+  bt_apply_volume(s_avrc_volume);
+  notify_volume_changed();
+  ESP_LOGI(TAG, "AVRCP: volume set -> %d/127", volume);
 }
