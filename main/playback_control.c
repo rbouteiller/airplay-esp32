@@ -61,8 +61,10 @@ static const char *TAG = "playback_ctrl";
 #define VOLUME_MAX_DB  0.0f
 #define VOLUME_MUTE_DB (-144.0f) // AirPlay's own value for mute
 
-// Guards state and DAC writes. s_effect_lock additionally serializes external
-// sender notifications and playback events with state changes.
+// Guards state and DAC writes. s_effect_lock additionally keeps sender
+// notifications and playback events in the order of the state changes. The RTSP
+// task waits for it, so nothing done under it may wait for the network: both
+// ways of telling the sender only queue.
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_storage;
 static SemaphoreHandle_t s_effect_lock;
@@ -192,6 +194,7 @@ esp_err_t playback_control_init(void) {
 
 void playback_control_set_source(playback_source_t source) {
   lock_effect();
+  rtsp_events_cancel_volume();
   lock();
   // A mute made here belongs to the source on its way out. No playing event:
   // the source coming in reports for itself. The leader's mute stays, since
@@ -275,7 +278,7 @@ static void set_local_level(float db) {
     if (dacp_is_active()) {
       dacp_send_volume(db_to_dacp_percent(db));
     } else {
-      (void)rtsp_events_send_volume(db_to_dacp_percent(db) / 100.0);
+      rtsp_events_send_volume(db_to_dacp_percent(db) / 100.0);
     }
   }
   unlock_effect();
@@ -298,7 +301,7 @@ static void local_adjust_volume(float step_db) {
     if (dacp_is_active()) {
       dacp_send_volume(db_to_dacp_percent(new_db));
     } else {
-      (void)rtsp_events_send_volume(db_to_dacp_percent(new_db) / 100.0);
+      rtsp_events_send_volume(db_to_dacp_percent(new_db) / 100.0);
     }
   }
   unlock_effect();
@@ -539,6 +542,8 @@ void playback_control_set_volume_db(float db) {
 void playback_control_set_sender_volume(float db) {
   const bool mute = !(db >= VOLUME_MIN_DB);
   lock_effect();
+  // A level not sent yet is older than this one
+  rtsp_events_cancel_volume();
   lock();
   const playback_source_t source = s_source;
   const bool was_muted = output_muted(source);
@@ -561,6 +566,7 @@ void playback_control_set_sender_volume(float db) {
 
 void playback_control_sender_ended(void) {
   lock_effect();
+  rtsp_events_cancel_volume();
   lock();
   if (s_sender_muted) {
     s_sender_muted = false;
@@ -574,6 +580,8 @@ void playback_control_sender_ended(void) {
 void playback_control_apply_group_volume(float db) {
   const bool mute = !(db >= VOLUME_MIN_DB);
   lock_effect();
+  // A level not sent yet is older than this one
+  rtsp_events_cancel_volume();
   lock();
   const playback_source_t source = s_source;
   const bool was_muted = output_muted(source);
@@ -654,7 +662,7 @@ void playback_control_toggle_mute(void) {
       if (dacp_is_active()) {
         dacp_send_volume(db_to_dacp_percent(db));
       } else {
-        (void)rtsp_events_send_volume(db_to_dacp_percent(db) / 100.0);
+        rtsp_events_send_volume(db_to_dacp_percent(db) / 100.0);
       }
     }
     unlock_effect();

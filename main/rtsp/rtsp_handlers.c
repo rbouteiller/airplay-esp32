@@ -279,6 +279,9 @@ static void event_port_task(void *pvParameters) {
       struct timeval rcv_timeout = {.tv_sec = 1, .tv_usec = 0};
       setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &rcv_timeout,
                  sizeof(rcv_timeout));
+      struct timeval snd_timeout = {.tv_sec = 1, .tv_usec = 0};
+      setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &snd_timeout,
+                 sizeof(snd_timeout));
       rtsp_events_on_client();
       xSemaphoreGive(event_io_mutex);
       ESP_LOGI(TAG, "Event client connected");

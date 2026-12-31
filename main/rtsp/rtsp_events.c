@@ -15,6 +15,8 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "sodium.h"
 
 #include "plist.h"
@@ -26,6 +28,7 @@ static const char *TAG = "rtsp_events";
 #define EVENT_MSG_MAX     2048 // request (header + plist)
 #define EVENT_RESP_MAX    1024 // response, only the status line is used
 #define EVENT_ARCHIVE_MAX 512
+#define VOLUME_TASK_STACK 4096
 
 static uint8_t s_write_key[32];
 static uint8_t s_read_key[32];
@@ -34,11 +37,18 @@ static uint64_t s_read_nonce;
 static bool s_keys_valid;
 static char s_group_uuid[64];
 
+// The level the volume task still has to send. Only the newest is kept.
+static portMUX_TYPE s_volume_mux = portMUX_INITIALIZER_UNLOCKED;
+static double s_volume;
+static bool s_volume_pending;
+static TaskHandle_t s_volume_task;
+
 // Keys, group UUID and nonces change only under the event socket lock, the
-// same lock post_command() holds while it uses them
+// same lock a command holds while it uses them
 void rtsp_events_setup(const hap_session_t *session, const char *group_uuid) {
   bool keys_valid = session && session->event_keys_valid;
   rtsp_event_client_lock();
+  rtsp_events_cancel_volume(); // it was meant for the session before
   s_keys_valid = keys_valid;
   if (keys_valid) {
     memcpy(s_write_key, session->event_write_key, sizeof(s_write_key));
@@ -59,6 +69,7 @@ void rtsp_events_on_client(void) {
 }
 
 void rtsp_events_clear(void) {
+  rtsp_events_cancel_volume();
   s_keys_valid = false;
   sodium_memzero(s_write_key, sizeof(s_write_key));
   sodium_memzero(s_read_key, sizeof(s_read_key));
@@ -82,7 +93,8 @@ static bool send_all(int sock, const uint8_t *data, size_t len) {
   return true;
 }
 
-// The socket has SO_RCVTIMEO (rtsp_handlers.c): a timeout ends the exchange.
+// The socket has SO_RCVTIMEO and SO_SNDTIMEO (rtsp_handlers.c): a timeout ends
+// the exchange.
 // A partial block cannot be resumed, the nonces would be out of step, so the
 // channel is given up until the next session.
 static bool recv_all(int sock, uint8_t *data, size_t len) {
@@ -204,8 +216,13 @@ static bool read_response(int sock) {
   return ok;
 }
 
-// POST /command with the plist, then the response, under the socket lock
-static bool post_command(const uint8_t *plist, size_t plist_len) {
+// POST /command with the plist, then the response. Caller holds the socket lock
+// that gave it sock.
+static bool post_command_locked(int sock, const uint8_t *plist,
+                                size_t plist_len) {
+  if (sock < 0 || !s_keys_valid) {
+    return false;
+  }
   uint8_t *msg = malloc(EVENT_MSG_MAX);
   if (!msg) {
     return false;
@@ -219,18 +236,14 @@ static bool post_command(const uint8_t *plist, size_t plist_len) {
   bool ok = false;
   if (header_len > 0 && (size_t)header_len + plist_len <= EVENT_MSG_MAX) {
     memcpy(msg + header_len, plist, plist_len);
-    int sock = rtsp_event_client_lock();
-    if (sock >= 0 && s_keys_valid) {
-      if (write_encrypted(sock, msg, (size_t)header_len + plist_len)) {
-        ok = read_response(sock);
-      } else {
-        // The write nonce has moved on, the sender may hold half a block:
-        // the next command would not decrypt, so give up as on a bad read
-        ESP_LOGW(TAG, "Send failed, event channel given up");
-        s_keys_valid = false;
-      }
+    if (write_encrypted(sock, msg, (size_t)header_len + plist_len)) {
+      ok = read_response(sock);
+    } else {
+      // The write nonce has moved on, the sender may hold half a block:
+      // the next command would not decrypt, so give up as on a bad read
+      ESP_LOGW(TAG, "Send failed, event channel given up");
+      s_keys_valid = false;
     }
-    rtsp_event_client_unlock();
   }
   free(msg);
   return ok;
@@ -270,25 +283,70 @@ bool rtsp_events_send_command(unsigned int command) {
                                        plist, EVENT_MSG_MAX - 256, command,
                                        command_id, archive, archive_len)
                                  : 0;
-  bool ok = plist_len > 0 && post_command(plist, plist_len);
+  bool ok = false;
+  if (plist_len > 0) {
+    int sock = rtsp_event_client_lock();
+    ok = post_command_locked(sock, plist, plist_len);
+    rtsp_event_client_unlock();
+  }
   ESP_LOGI(TAG, "Command %u %s", command, ok ? "sent" : "failed");
   free(buf);
   return ok;
 }
 
-bool rtsp_events_send_volume(double unit_volume) {
+static bool take_volume(double *unit_volume) {
+  taskENTER_CRITICAL(&s_volume_mux);
+  bool pending = s_volume_pending;
+  *unit_volume = s_volume;
+  s_volume_pending = false;
+  taskEXIT_CRITICAL(&s_volume_mux);
+  return pending;
+}
+
+static void volume_task(void *arg) {
+  (void)arg;
+  while (true) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    // Taken only once the socket is ours: until then a newer level replaces it
+    // and a cancel, or the next session's SETUP, still withdraws it.
+    int sock = rtsp_event_client_lock();
+    double unit_volume;
+    if (take_volume(&unit_volume)) {
+      uint8_t plist[256];
+      size_t plist_len =
+          bplist_build_volume_command(plist, sizeof(plist), unit_volume);
+      bool ok = plist_len > 0 && post_command_locked(sock, plist, plist_len);
+      ESP_LOGI(TAG, "Volume %.2f %s", unit_volume, ok ? "sent" : "failed");
+    }
+    rtsp_event_client_unlock();
+  }
+}
+
+void rtsp_events_send_volume(double unit_volume) {
   if (!rtsp_events_ready()) {
-    return false;
+    return;
+  }
+  // Created on first use: AirPlay 1 has no event channel and never needs it
+  if (!s_volume_task &&
+      xTaskCreate(volume_task, "event_volume", VOLUME_TASK_STACK, NULL, 4,
+                  &s_volume_task) != pdPASS) {
+    s_volume_task = NULL;
+    ESP_LOGW(TAG, "No memory for the volume task, sender not told");
+    return;
   }
   if (unit_volume < 0.0) {
     unit_volume = 0.0;
   } else if (unit_volume > 1.0) {
     unit_volume = 1.0;
   }
-  uint8_t plist[256];
-  size_t plist_len =
-      bplist_build_volume_command(plist, sizeof(plist), unit_volume);
-  bool ok = plist_len > 0 && post_command(plist, plist_len);
-  ESP_LOGI(TAG, "Volume %.2f %s", unit_volume, ok ? "sent" : "failed");
-  return ok;
+  taskENTER_CRITICAL(&s_volume_mux);
+  s_volume = unit_volume;
+  s_volume_pending = true;
+  taskEXIT_CRITICAL(&s_volume_mux);
+  xTaskNotifyGive(s_volume_task);
+}
+
+void rtsp_events_cancel_volume(void) {
+  double dropped;
+  (void)take_volume(&dropped);
 }

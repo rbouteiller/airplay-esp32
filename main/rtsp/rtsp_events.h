@@ -43,4 +43,13 @@ bool rtsp_events_ready(void);
 // Send and wait for the sender's answer (at most ~1 s). true: 2xx response.
 // Blocking; calls from several tasks are serialised by the event socket lock.
 bool rtsp_events_send_command(unsigned int command);
-bool rtsp_events_send_volume(double unit_volume); // 0.0-1.0
+
+// Tell the sender the volume (0.0-1.0). Never blocks: a task of its own sends
+// it, and a level still waiting is replaced by a newer one. Calls must not
+// overlap; playback_control.c makes them one at a time.
+void rtsp_events_send_volume(double unit_volume);
+
+// Withdraw a level that is still waiting, because the sender or the group's
+// leader has set another since, or its session is over. Never blocks; a level
+// already on its way still arrives.
+void rtsp_events_cancel_volume(void);

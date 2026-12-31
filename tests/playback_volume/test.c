@@ -30,7 +30,8 @@ static float s_relay_db;
 static int s_relays;
 static float s_session_db; // what the AirPlay connection reports
 static double s_sender_unit;
-static int s_sender_notes; // times the sender was told a level
+static int s_sender_notes;    // times the sender was told a level
+static bool s_sender_waiting; // the last of them is not sent yet
 static float s_bt_db;
 static float s_usb_db;
 static playback_event_t s_event;
@@ -109,11 +110,14 @@ bool rtsp_events_send_command(unsigned int command) {
   (void)command;
   return false;
 }
-bool rtsp_events_send_volume(double unit_volume) {
+void rtsp_events_send_volume(double unit_volume) {
   outside_lock("sender notification");
   s_sender_unit = unit_volume;
+  s_sender_waiting = true;
   s_sender_notes++;
-  return true;
+}
+void rtsp_events_cancel_volume(void) {
+  s_sender_waiting = false;
 }
 void dacp_init(void) {
 }
@@ -431,6 +435,29 @@ static void test_handover_relay(void) {
   expect_relay("followers hear the restored level", -15.0f);
 }
 
+// A level the sender has not been sent yet must not follow a newer one, or
+// reach the next session.
+static void test_stale_note(void) {
+  reset();
+  playback_control_set_volume_db(-9.0f);
+  playback_control_volume_up();
+  expect_int("a local level waits for the sender", s_sender_waiting, 1);
+  expect_db("the newest one", (float)s_sender_unit * 30.0f - 30.0f, -6.0f);
+  playback_control_set_volume_percent(40);
+  expect_int("a Sendspin server's level leaves it", s_sender_waiting, 1);
+  playback_control_set_sender_volume(-12.0f);
+  expect_int("the sender's own level withdraws it", s_sender_waiting, 0);
+  playback_control_set_volume_db(-9.0f);
+  playback_control_apply_group_volume(-12.0f);
+  expect_int("so does the leader's", s_sender_waiting, 0);
+  playback_control_set_volume_db(-9.0f);
+  playback_control_sender_ended();
+  expect_int("and the end of the session", s_sender_waiting, 0);
+  playback_control_set_volume_db(-9.0f);
+  playback_control_set_source(PLAYBACK_SOURCE_BLUETOOTH);
+  expect_int("and a hand-over", s_sender_waiting, 0);
+}
+
 static void test_turn_down(void) {
   reset();
   playback_control_set_stream_volume(PLAYBACK_SOURCE_BLUETOOTH, 0.0f, false);
@@ -454,8 +481,10 @@ int main(void) {
   test_handover_relay();
   test_stream(PLAYBACK_SOURCE_BLUETOOTH, &s_bt_db);
   test_stream(PLAYBACK_SOURCE_USB, &s_usb_db);
+  test_stale_note();
   test_turn_down();
 
+  expect_int("the effect lock balances", s_effect_locks, 0);
   if (s_failures) {
     return 1;
   }

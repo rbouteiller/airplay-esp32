@@ -25,7 +25,8 @@ typedef int esp_err_t;
 #define RTSP_EVENTS_CMD_NEXT       4
 #define RTSP_EVENTS_CMD_PREVIOUS   5
 bool rtsp_events_send_command(unsigned int command);
-bool rtsp_events_send_volume(double unit_volume);
+void rtsp_events_send_volume(double unit_volume);
+void rtsp_events_cancel_volume(void);
 
 // usb_hid_control.h
 #define USB_HID_KEY_PLAY_PAUSE  0
