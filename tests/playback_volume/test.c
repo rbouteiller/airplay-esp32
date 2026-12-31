@@ -38,20 +38,37 @@ static int s_events;
 static int s_locked;
 static int s_failures;
 
+static SemaphoreHandle_t s_state_handle;
+static SemaphoreHandle_t s_effect_handle;
+static int s_lock_creates;
+static int s_effect_locks;
+
 SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage) {
+  if (s_lock_creates++ == 0) {
+    s_state_handle = storage;
+  } else {
+    s_effect_handle = storage;
+  }
   return storage;
 }
 void xSemaphoreTake(SemaphoreHandle_t lock, int wait) {
   (void)lock;
   (void)wait;
-  if (s_locked++) {
-    printf("FAIL: the lock was taken twice\n");
-    s_failures++;
+  if (lock == s_state_handle) {
+    if (s_locked++) {
+      printf("FAIL: the state lock was taken twice\n");
+      s_failures++;
+    }
+  } else if (lock == s_effect_handle) {
+    s_effect_locks++;
   }
 }
 void xSemaphoreGive(SemaphoreHandle_t lock) {
-  (void)lock;
-  s_locked--;
+  if (lock == s_state_handle) {
+    s_locked--;
+  } else if (lock == s_effect_handle) {
+    s_effect_locks--;
+  }
 }
 
 // Anything that leaves this module, and could block or call back, must not
@@ -264,6 +281,13 @@ static void test_sender_mute(void) {
   expect_out("the mute button under the sender's mute", 0.0f);
   expect_int("the sender hears of that too", s_sender_notes, 2);
 
+  playback_control_set_muted(true);
+  playback_control_set_sender_volume(MUTE);
+  playback_control_toggle_mute();
+  expect_out("the mute button clears local and sender mute", 0.0f);
+  expect_int("the sender hears of the combined mute recovery", s_sender_notes,
+             3);
+
   playback_control_set_volume_db(-15.0f);
   playback_control_set_sender_volume(MUTE);
   playback_control_sender_ended();
@@ -318,13 +342,20 @@ static void test_player(void) {
   reset();
   playback_control_set_source(PLAYBACK_SOURCE_SENDSPIN);
   playback_control_set_muted(true);
+  expect_int("the local mute emits pause", s_events, 1);
+  s_events = 0;
   playback_control_set_player_muted(true);
   playback_control_set_player_muted(false);
   expect_out("a player unmute does not lift local mute", MUTE);
+  expect_relay("a player unmute does not clear local mute from the group",
+               MUTE);
+  expect_int("player mute changes do not emit while locally muted", s_events,
+             0);
   playback_control_set_muted(false);
   expect_out("the local unmute restores the level", -15.0f);
   expect_int("the local unmute leaves no network mute",
              playback_control_player_muted(), 0);
+  expect_int("the local unmute emits play", s_events, 1);
   s_relays = 0;
   playback_control_set_volume_percent(50);
   playback_control_set_player_muted(true);
@@ -335,8 +366,10 @@ static void test_player(void) {
   playback_control_set_volume_percent(80);
   playback_control_set_player_muted(true);
   playback_control_set_source(PLAYBACK_SOURCE_NONE);
+  s_events = 0;
   playback_control_set_source(PLAYBACK_SOURCE_SENDSPIN);
   playback_control_set_player_muted(true);
+  expect_int("player mute is ignored outside Sendspin", s_events, 0);
   playback_control_set_volume_db(-9.0f);
   expect_out("a web level under a server's mute", MUTE);
   expect_relay("is still the group's level", -9.0f);
@@ -361,6 +394,7 @@ static void test_stream(playback_source_t source, const float *told) {
   playback_control_set_source(PLAYBACK_SOURCE_NONE);
   playback_control_set_source(source);
   expect_db("the stream takes the DAC", s_dac_db, -21.0f);
+  expect_gain("the stream takes software gain", -21.0f);
   expect_int("a network mute is not its", playback_control_is_muted(), 0);
   expect_int("but still the network's", playback_control_player_muted(), 1);
   playback_control_apply_group_volume(-3.0f);
@@ -387,6 +421,16 @@ static void test_stream(playback_source_t source, const float *told) {
   expect_out("AirPlay gets its own level back", -3.0f);
 }
 
+static void test_handover_relay(void) {
+  reset();
+  playback_control_set_sender_volume(MUTE);
+  expect_relay("sender mute reaches followers", MUTE);
+  s_relays = 0;
+  playback_control_set_source(PLAYBACK_SOURCE_SENDSPIN);
+  expect_int("Sendspin handover relays sender-mute clearance", s_relays, 1);
+  expect_relay("followers hear the restored level", -15.0f);
+}
+
 static void test_turn_down(void) {
   reset();
   playback_control_set_stream_volume(PLAYBACK_SOURCE_BLUETOOTH, 0.0f, false);
@@ -407,6 +451,7 @@ int main(void) {
   test_sender_mute();
   test_group_mute();
   test_player();
+  test_handover_relay();
   test_stream(PLAYBACK_SOURCE_BLUETOOTH, &s_bt_db);
   test_stream(PLAYBACK_SOURCE_USB, &s_usb_db);
   test_turn_down();

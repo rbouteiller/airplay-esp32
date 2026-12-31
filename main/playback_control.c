@@ -61,11 +61,12 @@ static const char *TAG = "playback_ctrl";
 #define VOLUME_MAX_DB  0.0f
 #define VOLUME_MUTE_DB (-144.0f) // AirPlay's own value for mute
 
-// Guards everything below and the DAC write that follows from it, so two tasks
-// changing the volume at once cannot leave the DAC on the older of the two.
-// Never held while telling a sender or raising a playback event.
+// Guards state and DAC writes. s_effect_lock additionally serializes external
+// sender notifications and playback events with state changes.
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_storage;
+static SemaphoreHandle_t s_effect_lock;
+static StaticSemaphore_t s_effect_lock_storage;
 
 static volatile playback_source_t s_source = PLAYBACK_SOURCE_NONE;
 
@@ -100,6 +101,14 @@ static void unlock(void) {
   xSemaphoreGive(s_lock);
 }
 
+static void lock_effect(void) {
+  xSemaphoreTake(s_effect_lock, portMAX_DELAY);
+}
+
+static void unlock_effect(void) {
+  xSemaphoreGive(s_effect_lock);
+}
+
 static bool has_own_volume(playback_source_t source) {
   return source == PLAYBACK_SOURCE_BLUETOOTH || source == PLAYBACK_SOURCE_USB;
 }
@@ -129,10 +138,12 @@ static bool output_muted(playback_source_t source) {
 
 static void update_gain(void) {
   int32_t gain = 0;
-  if (!output_muted(s_source)) {
+  const bool own = has_own_volume(s_source);
+  const bool muted = own ? s_streams[s_source].muted : output_muted(s_source);
+  const float db = own ? s_streams[s_source].db : get_level();
+  if (!muted) {
     // Map -30..0 dB to 0..1, then square it for a perceptual curve.
-    const float level =
-        (get_level() - VOLUME_MIN_DB) / (VOLUME_MAX_DB - VOLUME_MIN_DB);
+    const float level = (db - VOLUME_MIN_DB) / (VOLUME_MAX_DB - VOLUME_MIN_DB);
     gain = (int32_t)(level * level * 32768.0f);
   }
   atomic_store(&s_gain_q15, gain);
@@ -149,8 +160,7 @@ static void apply_output(void) {
 }
 
 static float relay_level(void) {
-  return s_sender_muted || (s_muted && !s_player_mute) ? VOLUME_MUTE_DB
-                                                       : get_level();
+  return s_sender_muted || s_muted ? VOLUME_MUTE_DB : get_level();
 }
 
 // Pass what the group should play at on to the followers. Caller holds the
@@ -160,18 +170,20 @@ static void relay_to_group(void) {
   group_volume_relay(s_relayed_db);
 }
 
-// Raise the events that go with a mute made on this device. Bluetooth and USB
-// report for themselves, and a network mute does not silence them.
-static void emit_muted(bool muted) {
-  const playback_source_t source = s_source;
-  if (!has_own_volume(source)) {
+// Bluetooth and USB report for themselves, and a network mute does not silence
+// them. Only report a transition in the effective output state.
+static void emit_output_mute_transition(playback_source_t source,
+                                        bool was_muted, bool is_muted) {
+  if (!has_own_volume(source) && was_muted != is_muted) {
     playback_events_emit(
-        source, muted ? PLAYBACK_EVENT_PAUSED : PLAYBACK_EVENT_PLAYING, NULL);
+        source, is_muted ? PLAYBACK_EVENT_PAUSED : PLAYBACK_EVENT_PLAYING,
+        NULL);
   }
 }
 
 esp_err_t playback_control_init(void) {
   s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
+  s_effect_lock = xSemaphoreCreateMutexStatic(&s_effect_lock_storage);
   update_gain(); // the DAC gets its first level as the board starts it
   dacp_init();
   ESP_LOGI(TAG, "Playback control initialized");
@@ -179,11 +191,14 @@ esp_err_t playback_control_init(void) {
 }
 
 void playback_control_set_source(playback_source_t source) {
+  lock_effect();
   lock();
   // A mute made here belongs to the source on its way out. No playing event:
   // the source coming in reports for itself. The leader's mute stays, since
   // only the leader knows when it ends.
   const bool lifted = s_muted;
+  const bool sender_lifted =
+      source == PLAYBACK_SOURCE_SENDSPIN && s_sender_muted;
   s_muted = false;
   if (source == PLAYBACK_SOURCE_SENDSPIN) {
     // Sendspin only gets the output once the AirPlay session is over.
@@ -193,17 +208,21 @@ void playback_control_set_source(playback_source_t source) {
   apply_output();
   // The followers hear of a lifted mute, and of a level Sendspin changed here
   // without them once AirPlay is back.
-  if ((lifted || source == PLAYBACK_SOURCE_AIRPLAY) &&
+  if ((lifted || sender_lifted || source == PLAYBACK_SOURCE_AIRPLAY) &&
       relay_level() != s_relayed_db) {
     relay_to_group();
   }
   unlock();
+  unlock_effect();
   settings_persist_volume();
   ESP_LOGI(TAG, "Source set to %d", source);
 }
 
 playback_source_t playback_control_get_source(void) {
-  return s_source;
+  lock();
+  const playback_source_t source = s_source;
+  unlock();
+  return source;
 }
 
 // ============================================================================
@@ -243,6 +262,7 @@ static bool set_local_level_locked(float db) {
 }
 
 static void set_local_level(float db) {
+  lock_effect();
   lock();
   const bool report = set_local_level_locked(db);
   unlock();
@@ -258,9 +278,11 @@ static void set_local_level(float db) {
       (void)rtsp_events_send_volume(db_to_dacp_percent(db) / 100.0);
     }
   }
+  unlock_effect();
 }
 
 static void local_adjust_volume(float step_db) {
+  lock_effect();
   lock();
   // The sender's mute is its slider at the bottom, so step up from there
   // rather than jump back to the level it had before.
@@ -279,28 +301,44 @@ static void local_adjust_volume(float step_db) {
       (void)rtsp_events_send_volume(db_to_dacp_percent(new_db) / 100.0);
     }
   }
+  unlock_effect();
 }
 
-static void set_muted(bool muted, bool player) {
+static void set_muted_state(bool muted, bool player, bool toggle) {
+  lock_effect();
   lock();
   const bool current = player ? s_player_mute : s_muted;
-  if (muted == current) {
+  const bool requested = toggle ? !current : muted;
+  if (requested == current) {
     unlock();
+    unlock_effect();
     return;
   }
+  const playback_source_t source = s_source;
+  const bool was_muted = output_muted(source);
   if (player) {
-    s_player_mute = muted;
+    s_player_mute = requested;
   } else {
-    s_muted = muted;
+    s_muted = requested;
   }
   apply_output();
+  const bool is_muted = output_muted(source);
   if (!player) {
     relay_to_group();
   }
   unlock();
-  emit_muted(muted);
-  ESP_LOGI(TAG, "%s locally (level %.1f dB)", muted ? "Muted" : "Unmuted",
+  emit_output_mute_transition(source, was_muted, is_muted);
+  unlock_effect();
+  ESP_LOGI(TAG, "%s locally (level %.1f dB)", requested ? "Muted" : "Unmuted",
            get_level());
+}
+
+static void set_muted(bool muted, bool player) {
+  set_muted_state(muted, player, false);
+}
+
+static void toggle_muted(bool player) {
+  set_muted_state(false, player, true);
 }
 
 // ============================================================================
@@ -308,7 +346,11 @@ static void set_muted(bool muted, bool player) {
 // ============================================================================
 
 void playback_control_play_pause(void) {
-  switch (s_source) {
+  lock();
+  const playback_source_t source = s_source;
+  unlock();
+
+  switch (source) {
   case PLAYBACK_SOURCE_AIRPLAY: {
     if (dacp_is_active()) {
       // Tell the source to toggle playback — it will FLUSH the stream
@@ -324,7 +366,7 @@ void playback_control_play_pause(void) {
       ESP_LOGI(TAG, "AirPlay play/pause sent via event channel");
     } else {
       // Fallback: mute/unmute the DAC locally when no DACP session
-      playback_control_set_muted(!s_muted);
+      toggle_muted(false);
     }
     break;
   }
@@ -344,18 +386,19 @@ void playback_control_play_pause(void) {
     // last said the group was doing.
     if (!sendspin_send_command(sendspin_is_playing() ? SENDSPIN_CMD_PAUSE
                                                      : SENDSPIN_CMD_PLAY)) {
-      playback_control_set_muted(!s_muted);
+      toggle_muted(false);
     }
     break;
 #endif
   default:
-    ESP_LOGI(TAG, "Play/pause: no active source (source=%d)", s_source);
+    ESP_LOGI(TAG, "Play/pause: no active source (source=%d)", source);
     break;
   }
 }
 
 void playback_control_volume_up(void) {
-  switch (s_source) {
+  const playback_source_t source = playback_control_get_source();
+  switch (source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
     local_adjust_volume(VOLUME_STEP_DB);
@@ -376,7 +419,8 @@ void playback_control_volume_up(void) {
 }
 
 void playback_control_volume_down(void) {
-  switch (s_source) {
+  const playback_source_t source = playback_control_get_source();
+  switch (source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
     local_adjust_volume(-VOLUME_STEP_DB);
@@ -397,7 +441,8 @@ void playback_control_volume_down(void) {
 }
 
 void playback_control_next(void) {
-  switch (s_source) {
+  const playback_source_t source = playback_control_get_source();
+  switch (source) {
   case PLAYBACK_SOURCE_AIRPLAY:
     if (dacp_is_active()) {
       dacp_send_next();
@@ -427,7 +472,8 @@ void playback_control_next(void) {
 }
 
 void playback_control_prev(void) {
-  switch (s_source) {
+  const playback_source_t source = playback_control_get_source();
+  switch (source) {
   case PLAYBACK_SOURCE_AIRPLAY:
     if (dacp_is_active()) {
       dacp_send_prev();
@@ -470,7 +516,8 @@ bool playback_control_player_muted(void) {
 
 void playback_control_set_volume_db(float db) {
   db = clamp_volume(db);
-  switch (s_source) {
+  const playback_source_t source = playback_control_get_source();
+  switch (source) {
 #ifdef CONFIG_BT_A2DP_ENABLE
   case PLAYBACK_SOURCE_BLUETOOTH:
     bt_a2dp_set_volume_db(db);
@@ -491,27 +538,29 @@ void playback_control_set_volume_db(float db) {
 
 void playback_control_set_sender_volume(float db) {
   const bool mute = !(db >= VOLUME_MIN_DB);
-  bool lifted = false;
+  lock_effect();
   lock();
+  const playback_source_t source = s_source;
+  const bool was_muted = output_muted(source);
   s_sender_muted = mute;
   if (!mute) {
     settings_set_volume(clamp_volume(db));
-    // Turning the sender's volume lifts a mute made on this device; its slider
-    // at the bottom leaves it in place.
     if (db > VOLUME_MIN_DB) {
-      lifted = s_muted;
       s_muted = false;
     }
   }
   apply_output();
+  const bool is_muted = output_muted(source);
   relay_to_group();
   unlock();
-  if (lifted) {
-    emit_muted(false);
+  if (!mute) {
+    emit_output_mute_transition(source, was_muted, is_muted);
   }
+  unlock_effect();
 }
 
 void playback_control_sender_ended(void) {
+  lock_effect();
   lock();
   if (s_sender_muted) {
     s_sender_muted = false;
@@ -519,27 +568,31 @@ void playback_control_sender_ended(void) {
     relay_to_group();
   }
   unlock();
+  unlock_effect();
 }
 
 void playback_control_apply_group_volume(float db) {
   const bool mute = !(db >= VOLUME_MIN_DB);
-  bool lifted = false;
+  lock_effect();
   lock();
+  const playback_source_t source = s_source;
+  const bool was_muted = output_muted(source);
   s_group_muted = mute;
   if (!mute) {
     // The leader speaks for the sender, and for the group as a whole
     settings_set_volume(clamp_volume(db));
     s_sender_muted = false;
-    lifted = s_muted;
     s_muted = false;
   }
   apply_output();
+  const bool is_muted = output_muted(source);
   unlock();
   // Keeps the level this session reports to its sender current
   airplay_set_volume(mute ? VOLUME_MUTE_DB : clamp_volume(db));
-  if (lifted) {
-    emit_muted(false);
+  if (!mute) {
+    emit_output_mute_transition(source, was_muted, is_muted);
   }
+  unlock_effect();
 }
 
 void playback_control_set_volume_percent(int percent) {
@@ -578,31 +631,54 @@ void playback_control_turn_down(void) {
 }
 
 void playback_control_toggle_mute(void) {
-  switch (s_source) {
-  case PLAYBACK_SOURCE_AIRPLAY:
-  case PLAYBACK_SOURCE_SENDSPIN:
-    if (s_sender_muted && !s_muted) {
-      // Silent already, so the button means sound. Tells the sender too.
-      set_local_level(get_level());
+  lock_effect();
+  lock();
+  const playback_source_t source = s_source;
+  if (source == PLAYBACK_SOURCE_AIRPLAY || source == PLAYBACK_SOURCE_SENDSPIN) {
+    const bool was_muted = output_muted(source);
+    if (s_sender_muted) {
+      s_muted = false;
+      s_sender_muted = false;
     } else {
-      playback_control_set_muted(!s_muted);
+      s_muted = !s_muted;
     }
-    break;
+    apply_output();
+    const bool is_muted = output_muted(source);
+    relay_to_group();
+    const float db = get_level();
+    unlock();
+
+    emit_output_mute_transition(source, was_muted, is_muted);
+    if (source == PLAYBACK_SOURCE_AIRPLAY && !is_muted) {
+      airplay_set_volume(db);
+      if (dacp_is_active()) {
+        dacp_send_volume(db_to_dacp_percent(db));
+      } else {
+        (void)rtsp_events_send_volume(db_to_dacp_percent(db) / 100.0);
+      }
+    }
+    unlock_effect();
+    return;
+  }
+
+  unlock();
 #ifdef CONFIG_BT_A2DP_ENABLE
-  case PLAYBACK_SOURCE_BLUETOOTH:
+  if (source == PLAYBACK_SOURCE_BLUETOOTH) {
     // Bluetooth uses AVRCP absolute volume — no dedicated mute. Log.
     ESP_LOGI(TAG, "Bluetooth: mute toggle not supported (use source device)");
-    break;
+    unlock_effect();
+    return;
+  }
 #endif
 #ifdef CONFIG_USB_AUDIO_SINK
-  case PLAYBACK_SOURCE_USB:
+  if (source == PLAYBACK_SOURCE_USB) {
     usb_hid_control_send(USB_HID_KEY_MUTE);
-    break;
-#endif
-  default:
-    ESP_LOGI(TAG, "Toggle mute: no active source (source=%d)", s_source);
-    break;
+    unlock_effect();
+    return;
   }
+#endif
+  ESP_LOGI(TAG, "Toggle mute: no active source (source=%d)", source);
+  unlock_effect();
 }
 
 bool playback_control_get_active_volume(float *db) {
