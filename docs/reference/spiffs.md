@@ -129,7 +129,10 @@ curl "http://<device-ip>/api/fs/list?dir=/spiffs/hf"
 ```
 
 Paths are restricted to `/spiffs/` and directory traversal via `..` is rejected. The
-maximum upload size is 64 KB.
+
+maximum upload size is 64 KB.  To upload the web UI files from your local checkout, 
+run `python3 scripts/www_upload.py <device-ip>`. 
+The script uploads all files under `data/www` using the file management API.
 
 ## What lives on SPIFFS
 
