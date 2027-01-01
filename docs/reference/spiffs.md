@@ -59,8 +59,9 @@ display drivers, which cannot decompress, so they are copied through untouched.
 
 Staging also drops what a build cannot use. Both DAC drivers keep their DSP images in
 `hf/`, so each build carries only the family it can load: `base-hf*.bin` and
-`tas57xx_fw*.bin` need `CONFIG_DAC_TAS57XX`, `tas5825m_fw*.bin` needs `CONFIG_DAC_TAS58XX`.
-That hands another 24 KB back to any board without a TAS57xx, taking the image to 78 KB.
+`tas57xx_fw*.bin` need `CONFIG_DAC_TAS57XX`, `tas5825m_fw*.bin` needs
+`CONFIG_DAC_TAS58XX`. That hands another 24 KB back to any board without a TAS57xx,
+taking the image to 78 KB.
 
 Both build systems go through that staging step. ESP-IDF runs it from `CMakeLists.txt`
 before `spiffs_create_partition_image`, and PlatformIO — which packs `data/` itself rather
@@ -88,6 +89,19 @@ idf.py -p /dev/ttyUSB0 flash
 **Upgrading from a build without the storage partition** must be done over serial. The
 partition table itself changes, and OTA cannot rewrite it.
 
+### OTA application updates
+
+The release's `ota-firmware-<board>.bin` files update the application firmware only; they
+do not update the SPIFFS partition. Existing files in `/spiffs` are left in place. If a
+firmware update changes web routes or pages, an app-only OTA can leave the web UI out of
+sync and cause pages to appear blank or broken. For example, the EQ page may require
+`bq.html` or `hf.html` from the same source version as the firmware.
+
+To sync the web UI, update the matching files under `/spiffs/www` using the
+[file management API](#file-management-api), or flash a complete filesystem image over
+serial. SPIFFS also stores DSP programs and other assets, so avoid replacing the whole
+partition if you need to keep custom files there.
+
 Once the partition exists you can update individual files over WiFi with the API below, or
 re-flash the whole image over serial.
 
@@ -114,8 +128,11 @@ curl -X POST "http://<device-ip>/api/fs/delete?path=/spiffs/hf/old_flow.bin"
 curl "http://<device-ip>/api/fs/list?dir=/spiffs/hf"
 ```
 
-Paths are restricted to `/spiffs/` and directory traversal via `..` is rejected. The
-maximum upload size is 64 KB.
+Paths are restricted to `/spiffs/` and directory traversal via `..` is rejected.
+
+Maximum upload size is 64 KB.  To upload the web UI files from your local checkout, 
+run `python3 scripts/www_upload.py <device-ip>`. 
+The script uploads all files under `data/www` using the file management API.
 
 ## What lives on SPIFFS
 
