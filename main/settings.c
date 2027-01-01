@@ -5,8 +5,10 @@
 
 #include "esp_log.h"
 #include "esp_mac.h"
-#include "sodium.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "nvs.h"
+#include "sodium.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -43,6 +45,7 @@ static const char *TAG = "settings";
 #define NVS_KEY_ANALOG_AUTO         "again_auto"
 #define NVS_KEY_SOFTWARE_EQ_AB      "sw_eq_ab"
 #define NVS_KEY_AIRPLAY_V1          "ap_v1"
+#define NVS_KEY_AIRPLAY_MODEL       "ap_model"
 #define NVS_KEY_AIRPLAY_PAIR        "ap_pair_en"
 #define NVS_KEY_AIRPLAY_PAIR_INDEX  "ap_pair_idx"
 #define NVS_KEY_AIRPLAY_PAIR_NAME   "ap_pair_name"
@@ -85,12 +88,22 @@ static char g_airplay_pair_name[AIRPLAY_PAIR_NAME_LEN] = "ESP32 Pair";
 static char g_airplay_pair_name_configured[AIRPLAY_PAIR_NAME_LEN] =
     "ESP32 Pair";
 
+/* Empty until something is saved; settings_get_airplay_model() answers with
+ * the build's default while it is. */
+static char g_airplay_model[SETTINGS_AIRPLAY_MODEL_MAX_LEN + 1];
+/* Guards g_airplay_model against the HTTP task writing it while an RTSP or
+ * mDNS task reads it. */
+static SemaphoreHandle_t s_model_lock = NULL;
+
 #ifdef CONFIG_SENDSPIN_ENABLE
 static bool g_sendspin_enabled;
 static bool g_sendspin_enabled_configured;
 #endif
 
 esp_err_t settings_init(void) {
+  if (!s_model_lock) {
+    s_model_lock = xSemaphoreCreateMutex();
+  }
   // Load volume on init
   nvs_handle_t nvs;
   esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
@@ -140,6 +153,11 @@ esp_err_t settings_init(void) {
       g_airplay_pair_index = pair_index;
     }
 
+    size_t model_len = sizeof(g_airplay_model);
+    if (nvs_get_str(nvs, NVS_KEY_AIRPLAY_MODEL, g_airplay_model, &model_len) ==
+        ESP_OK) {
+      ESP_LOGI(TAG, "Loaded AirPlay model: %s", g_airplay_model);
+    }
 #ifdef CONFIG_BT_A2DP_ENABLE
     uint8_t bt_enabled;
     if (nvs_get_u8(nvs, NVS_KEY_BT_ENABLED, &bt_enabled) == ESP_OK) {
@@ -1441,6 +1459,79 @@ esp_err_t settings_set_airplay_pair(bool enabled, const char *name, bool leader,
   return err;
 }
 
+esp_err_t settings_get_airplay_model(char *model, size_t len) {
+  if (!model || len == 0) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  char stored[SETTINGS_AIRPLAY_MODEL_MAX_LEN + 1];
+  stored[0] = '\0';
+  if (s_model_lock) {
+    xSemaphoreTake(s_model_lock, portMAX_DELAY);
+  }
+  snprintf(stored, sizeof(stored), "%s", g_airplay_model);
+  if (s_model_lock) {
+    xSemaphoreGive(s_model_lock);
+  }
+  const char *src = stored[0] ? stored : SETTINGS_AIRPLAY_MODEL_DEFAULT;
+  const size_t n = strlen(src);
+  if (n >= len) {
+    return ESP_ERR_INVALID_SIZE;
+  }
+  memcpy(model, src, n + 1);
+  return ESP_OK;
+}
+
+esp_err_t settings_set_airplay_model(const char *model) {
+  // A TXT record value cannot carry a space or a byte outside printable
+  // ASCII, so anything else is refused here rather than advertised and
+  // rejected by the sender.
+  const size_t len = model ? strlen(model) : 0;
+  if (len > SETTINGS_AIRPLAY_MODEL_MAX_LEN) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  for (size_t i = 0; i < len; i++) {
+    const unsigned char c = (unsigned char)model[i];
+    if (c <= 0x20 || c >= 0x7F) {
+      return ESP_ERR_INVALID_ARG;
+    }
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  // An empty string means "back to the default", which is stored by erasing
+  // the key rather than by writing one.
+  err = len ? nvs_set_str(nvs, NVS_KEY_AIRPLAY_MODEL, model)
+            : nvs_erase_key(nvs, NVS_KEY_AIRPLAY_MODEL);
+  if (err == ESP_ERR_NVS_NOT_FOUND) {
+    err = ESP_OK; // Erasing a key that is not there already means default.
+  }
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    char saved[SETTINGS_AIRPLAY_MODEL_MAX_LEN + 1];
+    snprintf(saved, sizeof(saved), "%s", model ? model : "");
+    if (s_model_lock) {
+      xSemaphoreTake(s_model_lock, portMAX_DELAY);
+    }
+    snprintf(g_airplay_model, sizeof(g_airplay_model), "%s", saved);
+    if (s_model_lock) {
+      xSemaphoreGive(s_model_lock);
+    }
+    ESP_LOGI(TAG, "Saved AirPlay model: %s",
+             saved[0] ? saved : SETTINGS_AIRPLAY_MODEL_DEFAULT);
+  } else {
+    ESP_LOGE(TAG, "Failed to save AirPlay model: %s", esp_err_to_name(err));
+  }
+  return err;
+}
 #ifdef CONFIG_SENDSPIN_ENABLE
 /* ================================================================== */
 /*  Sendspin                                                          */
