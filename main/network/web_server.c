@@ -4245,7 +4245,7 @@ esp_err_t web_server_start(uint16_t port) {
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
   config.max_uri_handlers = 56; // 50 here + /ws/logs, plus 5 spare
 #ifdef CONFIG_BT_A2DP_ENABLE
-  config.max_uri_handlers += 2; // bluetooth mode get/post
+  config.max_uri_handlers += 4; // bluetooth mode get/post
 #endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   config.max_uri_handlers += 5; // /sendspin + mode get/post + unpair + reset
@@ -4535,6 +4535,57 @@ esp_err_t web_server_start(uint16_t port) {
                                   .method = HTTP_POST,
                                   .handler = bt_mode_post_handler};
   register_uri(&bt_mode_post_uri);
+
+   httpd_uri_t bt_discoverable_post_uri = {
+      .uri = "/api/bluetooth/discoverable",
+      .method = HTTP_POST,
+      .handler = bt_discoverable_post_handler};
+  register_uri(&bt_discoverable_post_uri);
+
+  static esp_err_t bt_disconnect_post_handler(httpd_req_t *req) {
+  const bool was_connected = bt_a2dp_sink_is_connected();
+  const esp_err_t err = bt_a2dp_sink_disconnect();
+
+  cJSON *response = cJSON_CreateObject();
+  cJSON_AddBoolToObject(response, "success", err == ESP_OK);
+  cJSON_AddBoolToObject(response, "was_connected", was_connected);
+  if (err != ESP_OK) {
+    cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
+  }
+  return send_json_response(req, response);
+}
+
+static esp_err_t bt_discoverable_post_handler(httpd_req_t *req) {
+  char *content = recv_body(req, 128);
+  if (!content) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+
+  cJSON *json = cJSON_Parse(content);
+  free(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  cJSON *val = cJSON_GetObjectItem(json, "discoverable");
+  if (!val || !cJSON_IsBool(val)) {
+    cJSON_Delete(json);
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                        "Expected {\"discoverable\": bool}");
+    return ESP_FAIL;
+  }
+
+  const bool discoverable = cJSON_IsTrue(val);
+  cJSON_Delete(json);
+  bt_a2dp_sink_set_discoverable(discoverable);
+
+  cJSON *response = cJSON_CreateObject();
+  cJSON_AddBoolToObject(response, "success", true);
+  cJSON_AddBoolToObject(response, "discoverable", discoverable);
+  return send_json_response(req, response);
+}
 #endif
 
   httpd_uri_t sweep_get_uri = {
