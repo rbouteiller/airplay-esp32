@@ -1325,6 +1325,7 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
         int64_t codec_type = -1;
         int64_t sample_rate = 44100;
         int64_t samples_per_frame = 352;
+        bool has_spf = false;
 
         if (bplist_get_stream_kv_info(body, body_len, i, kv, 16, &kv_count)) {
           for (size_t k = 0; k < kv_count; k++) {
@@ -1335,10 +1336,15 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
                 sample_rate = kv[k].int_value;
               } else if (strcmp(kv[k].key, "spf") == 0) {
                 samples_per_frame = kv[k].int_value;
+                has_spf = true;
               } else if (strcmp(kv[k].key, "controlPort") == 0) {
                 conn->client_control_port = (uint16_t)kv[k].int_value;
               }
             }
+          }
+
+          if (!has_spf && (codec_type == 4 || codec_type == 8)) {
+            samples_per_frame = 1024;
           }
 
           // Use codec registry to configure audio format
