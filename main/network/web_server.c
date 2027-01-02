@@ -4586,6 +4586,18 @@ static esp_err_t bt_discoverable_post_handler(httpd_req_t *req) {
   cJSON_AddBoolToObject(response, "discoverable", discoverable);
   return send_json_response(req, response);
 }
+
+ httpd_uri_t bt_disconnect_post_uri = {.uri = "/api/bluetooth/disconnect",
+                                        .method = HTTP_POST,
+                                        .handler = bt_disconnect_post_handler};
+  register_uri(&bt_disconnect_post_uri);
+
+  httpd_uri_t bt_discoverable_post_uri = {
+      .uri = "/api/bluetooth/discoverable",
+      .method = HTTP_POST,
+      .handler = bt_discoverable_post_handler};
+  register_uri(&bt_discoverable_post_uri);
+  
 #endif
 
   httpd_uri_t sweep_get_uri = {
