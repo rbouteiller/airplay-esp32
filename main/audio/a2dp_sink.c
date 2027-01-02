@@ -1176,6 +1176,18 @@ esp_err_t bt_a2dp_sink_resume(void) {
   return bt_run_on_app_task(bt_resume_locked);
 }
 
+static esp_err_t bt_disconnect_locked(void) {
+  if (!s_connected) {
+    return ESP_OK;
+  }
+  ESP_LOGI(TAG, "Disconnecting active A2DP device");
+  return esp_a2d_sink_disconnect(s_remote_bda);
+}
+
+esp_err_t bt_a2dp_sink_disconnect(void) {
+  return bt_run_on_app_task(bt_disconnect_locked);
+}
+
 // ============================================================================
 // AVRCP passthrough commands for hardware button control
 // ============================================================================
