@@ -97,14 +97,16 @@ static inline bool engine_v2_active(void) {
   return receiver.engine_v2_ready && receiver.stream;
 }
 
-// AAC frames are always 1024 samples.  ALAC packet length comes from the SDP
-// (`a=fmtp` frame length), 352 on every sender seen so far.
+// Frame length comes from SETUP (`spf`) or SDP (`a=fmtp`): 352 for ALAC/PCM,
+// 1024 for AAC. Fall back to the stream-type default when unset or out of range
+// for the timeline block pool.
 static uint32_t engine_v2_frame_samples(audio_stream_type_t type,
                                         const audio_stream_t *stream) {
-  if (type == AUDIO_STREAM_BUFFERED) {
-    return AUDIO_TIMELINE_FRAME_SAMPLES;
+  if (stream->format.frame_size > 0 &&
+      (uint32_t)stream->format.frame_size <= AUDIO_PCM_BLOCK_MAX_SAMPLES) {
+    return (uint32_t)stream->format.frame_size;
   }
-  return stream->format.frame_size > 0 ? (uint32_t)stream->format.frame_size
+  return type == AUDIO_STREAM_BUFFERED ? AUDIO_TIMELINE_FRAME_SAMPLES
                                        : AUDIO_TIMELINE_RT_FRAME_SAMPLES;
 }
 
