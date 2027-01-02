@@ -964,18 +964,6 @@ bool bt_a2dp_sink_is_connected(void) {
   return s_connected;
 }
 
-static esp_err_t bt_disconnect_locked(void) {
-  if (!s_connected) {
-    return ESP_OK;
-  }
-  ESP_LOGI(TAG, "Disconnecting active A2DP device");
-  return esp_a2d_sink_disconnect(s_remote_bda);
-}
-
-esp_err_t bt_a2dp_sink_disconnect(void) {
-  return bt_run_on_app_task(bt_disconnect_locked);
-}
-
 void bt_a2dp_sink_set_discoverable(bool discoverable) {
   s_bt_discoverable = discoverable;
   if (!s_bt_task_queue) {
