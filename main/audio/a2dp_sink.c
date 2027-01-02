@@ -100,6 +100,7 @@ typedef enum {
 
 static bt_a2dp_state_cb_t s_state_cb = NULL;
 static volatile bool s_connected = false;
+static esp_bd_addr_t s_remote_bda = {0};
 static volatile bool s_audio_started = false;
 static volatile bool s_avrc_playing = false; /* AVRCP play state (instant) */
 static volatile bool s_i2s_task_running = false;
@@ -314,6 +315,7 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
     } else if (state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
       ESP_LOGI(TAG, "A2DP connected");
       s_connected = true;
+      memcpy(s_remote_bda, a2d->conn_stat.remote_bda, sizeof(esp_bd_addr_t));
 
       // Notify main app to disable AirPlay (stops playback task + RTSP)
       if (s_state_cb) {
@@ -335,6 +337,7 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
     } else if (state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
       ESP_LOGI(TAG, "A2DP disconnected");
       s_connected = false;
+      memset(s_remote_bda, 0, sizeof(esp_bd_addr_t));
       s_audio_started = false;
       s_avrc_playing = false;
 
@@ -959,6 +962,18 @@ esp_err_t bt_a2dp_sink_release_memory(void) {
 
 bool bt_a2dp_sink_is_connected(void) {
   return s_connected;
+}
+
+static esp_err_t bt_disconnect_locked(void) {
+  if (!s_connected) {
+    return ESP_OK;
+  }
+  ESP_LOGI(TAG, "Disconnecting active A2DP device");
+  return esp_a2d_sink_disconnect(s_remote_bda);
+}
+
+esp_err_t bt_a2dp_sink_disconnect(void) {
+  return bt_run_on_app_task(bt_disconnect_locked);
 }
 
 void bt_a2dp_sink_set_discoverable(bool discoverable) {
