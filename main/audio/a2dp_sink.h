@@ -59,6 +59,12 @@ void bt_a2dp_sink_apply_pin(void);
 bool bt_a2dp_sink_is_connected(void);
 
 /**
+ * Disconnect the currently connected Bluetooth A2DP source device, if any.
+ * Asynchronous; triggers the normal disconnect callback once torn down.
+ */
+esp_err_t bt_a2dp_sink_disconnect(void);
+
+/**
  * Enable or disable Bluetooth discoverability/connectability.
  * Saves the desired state — applied immediately if BT is running,
  * or deferred until the next bt_a2dp_sink_start().
