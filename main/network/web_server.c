@@ -2262,7 +2262,12 @@ static esp_err_t bt_discoverable_post_handler(httpd_req_t *req) {
 
   const bool discoverable = cJSON_IsTrue(val);
   cJSON_Delete(json);
-  bt_a2dp_sink_set_discoverable(discoverable);
+  if (discoverable) {
+    bt_a2dp_sink_resume();
+    bt_a2dp_sink_set_discoverable(true);
+  } else {
+    bt_a2dp_sink_set_discoverable(false);
+  }
 
   cJSON *response = cJSON_CreateObject();
   cJSON_AddBoolToObject(response, "success", true);
