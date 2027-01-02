@@ -666,6 +666,8 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
 
     rtsp_get_device_id(device_id, sizeof(device_id));
     settings_get_device_name(device_name, sizeof(device_name));
+    char model[SETTINGS_AIRPLAY_MODEL_MAX_LEN + 1];
+    settings_get_airplay_model(model, sizeof(model));
     const uint8_t *pk = hap_get_public_key();
     uint64_t features = airplay_features();
 
@@ -674,9 +676,9 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
     if (request_uses_rtsp(req)) {
       static uint8_t body[1024];
       size_t body_len = bplist_build_info_response(
-          body, sizeof(body), device_id, device_name, AIRPLAY_MODEL, pk, 32,
-          features, protocol_version, airplay_status_flags(), hap_get_pi(),
-          hap_get_psi(), (double)conn->volume_db);
+          body, sizeof(body), device_id, device_name, model, pk, 32, features,
+          protocol_version, airplay_status_flags(), hap_get_pi(), hap_get_psi(),
+          (double)conn->volume_db);
       if (body_len == 0) {
         ESP_LOGE(TAG, "Failed to build binary /info response");
         rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
@@ -698,7 +700,7 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
 
     plist_dict_string(&p, "deviceid", device_id);
     plist_dict_uint(&p, "features", features);
-    plist_dict_string(&p, "model", AIRPLAY_MODEL);
+    plist_dict_string(&p, "model", model);
     plist_dict_string(&p, "protovers", "1.1");
     plist_dict_string(&p, "srcvers", "377.40.00");
     plist_dict_int(&p, "vv", protocol_version);

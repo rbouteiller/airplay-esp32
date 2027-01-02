@@ -223,6 +223,49 @@ esp_err_t settings_set_airplay_pair(bool enabled, const char *name, bool leader,
 /** True when the stored group settings differ from the running ones. */
 bool settings_airplay_pair_restart_required(void);
 
+// ---- AirPlay advertised model ----
+
+/** Longest model string accepted. Apple's own are 14-16 bytes. */
+#define SETTINGS_AIRPLAY_MODEL_MAX_LEN 32
+
+/**
+ * The model advertised until another one is saved.
+ *
+ * This keeps the receiver's own model name, the same value the firmware has
+ * reported in mDNS and /info so far. Apple's table has no third-party speaker
+ * entry, so the other choices in the picker are borrowed Apple identifiers;
+ * they are there for anyone who wants a different icon, not because the
+ * receiver is one of those products.
+ */
+#define SETTINGS_AIRPLAY_MODEL_DEFAULT "airplay-esp32"
+
+/**
+ * The model this receiver advertises in its mDNS records, falling back to the
+ * built-in default when none is saved.
+ *
+ * A sender looks this string up to choose the artwork beside the device in its
+ * AirPlay list, so it decides what the receiver appears to be. Apple's model
+ * table has no entry for a third-party speaker, so the other choices are
+ * borrowed Apple identifiers; the default stays the receiver's own name.
+ *
+ * @param model Output buffer, at least SETTINGS_AIRPLAY_MODEL_MAX_LEN + 1 bytes
+ * @param len   Size of @p model
+ * @return ESP_OK (always returns a usable string)
+ */
+esp_err_t settings_get_airplay_model(char *model, size_t len);
+
+/**
+ * Save the advertised model: printable ASCII without spaces, at most
+ * SETTINGS_AIRPLAY_MODEL_MAX_LEN bytes. An empty string restores the default.
+ *
+ * Takes effect at once: the caller re-publishes the TXT records, no restart.
+ *
+ * @param model Model string, or "" for the default
+ * @return ESP_ERR_INVALID_ARG if @p model holds something that cannot be a
+ *         TXT value, otherwise the storage result
+ */
+esp_err_t settings_set_airplay_model(const char *model);
+
 #ifdef CONFIG_SENDSPIN_ENABLE
 // ---- Sendspin ----
 

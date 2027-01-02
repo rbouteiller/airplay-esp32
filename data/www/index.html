@@ -16,6 +16,19 @@
 <div class='row'><input type='text' id='dev-name' maxlength='64' placeholder='My Speaker'>
 <button class='btn btn-primary' id='name-btn' onclick='saveName()'>Save</button></div>
 <p class='hint'>What AirPlay, Bluetooth and Sendspin show. It changes on the network after a restart.</p></div>
+<div class='form-group'><label for='ap-model'>Picker icon</label>
+<div class='row'><select id='ap-model' onchange='onModelPick()' disabled>
+<option value=''>Default (this receiver)</option>
+<option value='AudioAccessory5,1'>HomePod mini</option>
+<option value='AudioAccessory1,1'>HomePod</option>
+<option value='AudioAccessory6,1'>HomePod (2nd gen)</option>
+<option value='AirPort10,115'>AirPort Express (2nd gen)</option>
+<option value='AppleTV3,2'>Apple TV</option>
+<option value='AppleTV6,2'>Apple TV 4K</option>
+<option value='__custom'>Custom…</option>
+</select></div>
+<input type='text' id='ap-model-custom' maxlength='32' placeholder='e.g. AudioAccessory5,1' hidden disabled>
+<p class='hint'>The model string a sender looks up to choose the artwork beside this speaker in its AirPlay list. The default stays this receiver's own name; the other options are borrowed Apple identifiers. Apple TV values make iOS treat this as a video receiver. Applies immediately, except in legacy v1 mode where the AirPort identifier is kept.</p></div>
 <div class='form-group'><label for='airplay-mode'>AirPlay</label>
 <div class='row'><select id='airplay-mode' onchange='saveAirplayMode()'>
 <option value='0'>Multi-room (v2)</option>
@@ -383,7 +396,7 @@ Shell.info().then(async function(i){
 }).catch(function(){});
 
 /* ---- playback ---- */
-var airplayV1=false,btOn=false,sendspinOn=false,pairLeading=false,pairTimer=0;
+var airplayV1=false,airplayRunning=false,modelReady=false,btOn=false,sendspinOn=false,pairLeading=false,pairTimer=0;
 
 function showAirplayPair(){
   var role=$('airplay-pair-role').value;
@@ -450,6 +463,71 @@ async function saveName(){
 }
 $('dev-name').addEventListener('keydown',function(e){if(e.key==='Enter')saveName();});
 
+/* ---- picker icon ----
+   The model a sender looks up to choose the artwork beside this speaker.
+   Anything not in the list stays visible in the custom row, so what is
+   actually advertised is what the page shows. */
+var lastModel='',lastDefault='',modelReqSeq=0;
+function showModelCustom(show, focus){
+  var e=$('ap-model-custom');
+  e.hidden=!show;
+  if(show&&focus)e.focus();
+}
+function restoreModelUi(){
+  var sel=$('ap-model');
+  if(!lastModel){sel.value='';showModelCustom(false);return;}
+  var known=false;
+  for(var o=0;o<sel.options.length;o++){
+    if(sel.options[o].value===lastModel&&lastModel!=='__custom'){sel.value=lastModel;known=true;break;}}
+  if(known){showModelCustom(false);}
+  else{sel.value='__custom';$('ap-model-custom').value=lastModel;showModelCustom(true,false);}
+}
+function onModelPick(){
+  var sel=$('ap-model');
+  if(sel.value==='__custom'){showModelCustom(true,true);return;}
+  /* Leaving a preset clears the old custom text so reopening Custom does not
+   * resurface a stale value, and a blur cannot save it without a choice. */
+  $('ap-model-custom').value='';
+  showModelCustom(false);
+  saveModel(sel.value,true);
+}
+async function saveModel(value, allowEmpty){
+  var sel=$('ap-model');
+  var v=(value!==undefined)?value:sel.value;
+  if(v==='__custom'){
+    v=$('ap-model-custom').value.trim();
+    if(!v){showModelCustom(true,true);Shell.tick(sel,false,'Enter a model');return;}
+  }
+  /* An empty value only means "Default" when it comes from the picker; an
+   * empty custom field leaves the previous choice in place. */
+  if(!v&&!allowEmpty){return;}
+  var mySeq=++modelReqSeq;
+  try{var d=await Shell.post('/api/airplay/model',{model:v});
+    if(!d.success)throw new Error(d.error);
+    lastModel=(d.model===lastDefault)?'':(d.model||v);
+    /* Only the latest in-flight response may reset the controls; an older
+     * save that finishes after a newer choice must not roll it back. */
+    if(mySeq===modelReqSeq){
+      /* Falling back to Default: move the picker back, but leave the custom
+       * field's entry alone if the user has since moved to it. The old custom
+       * text is cleared when a preset is picked (onModelPick), not here. */
+      if(!lastModel&&sel.value!=='__custom'){sel.value='';showModelCustom(false,false);}
+    }
+    /* Keep the control the user is on: do not pull focus or overwrite edits
+     * made while the request was in flight. */
+    Shell.tick(sel,true,'Applied');}
+  catch(e){
+    /* Only this latest request may roll the picker back; a failure from an
+     * earlier request must not clobber a newer choice the user made. */
+    if(mySeq===modelReqSeq)restoreModelUi();
+    Shell.tick(sel,false,e.message);}
+}
+$('ap-model-custom').addEventListener('keydown',function(e){
+  if(modelReady&&e.key==='Enter')saveModel($('ap-model-custom').value.trim(),false);});
+$('ap-model-custom').addEventListener('blur',function(){
+  var v=$('ap-model-custom').value.trim();
+  if(modelReady&&v&&v!==lastModel)saveModel(v,false);});
+
 async function saveAirplayMode(){
   var sel=$('airplay-mode'),v1=sel.value==='1';
   try{var d=await Shell.post('/api/airplay/mode',{v1:v1});
@@ -512,9 +590,34 @@ async function resetIdentity(){
 Shell.info().then(async function(i){
   $('dev-name').placeholder=i.device_name||'';
   try{var d=await Shell.get('/api/airplay/mode');
-    airplayV1=!!d.v1;$('airplay-mode').value=d.v1?'1':'0';
+    airplayV1=!!d.v1;airplayRunning=!!d.running;$('airplay-mode').value=d.v1?'1':'0';
     await loadAirplayPair();}
   catch(e){console.warn('Could not load the AirPlay mode',e);}
+  /* Keep the picker disabled while its stored model loads, so a choice made
+     in this window cannot race the load response. The Enter/blur handlers
+     ignore input until modelReady is set, so disabling cannot commit an
+     unfinished entry. */
+  var msel=$('ap-model');
+  msel.disabled=true;$('ap-model-custom').disabled=true;
+  /* Builds without the picker do not register /api/airplay/model; the
+     dropdown then keeps showing the default. */
+  try{var m=await Shell.get('/api/airplay/model');
+    var mv=m.model||'',known=false;
+    lastDefault=m.default;
+    if(mv===m.default){lastModel='';msel.value='';showModelCustom(false);}
+    else{lastModel=mv;for(var o=0;o<msel.options.length;o++){
+      if(msel.options[o].value===mv&&mv!=='__custom'){msel.value=mv;known=true;break;}}
+    if(!known){msel.value='__custom';$('ap-model-custom').value=mv;showModelCustom(true,false);}
+    modelReady=true;
+    /* Legacy v1 keeps its own AirPort identifier, so the picker does not apply
+     * while the receiver is actually running v1. */
+    msel.disabled=!modelReady||airplayRunning;$('ap-model-custom').disabled=!modelReady||airplayRunning;}
+  catch(e){console.warn('Could not load the picker icon',e);modelReady=true;
+    msel.disabled=!modelReady||airplayRunning;$('ap-model-custom').disabled=!modelReady||airplayRunning;}
+}).catch(function(e){
+  /* If the device info itself fails, do not leave the picker locked disabled. */
+  console.warn('Could not load the device info',e);modelReady=true;
+  $('ap-model').disabled=airplayRunning;$('ap-model-custom').disabled=airplayRunning;});
   /* Only an ESP32 build has Bluetooth, and registers /api/bluetooth/mode. */
   if(i.bt_supported){
     $('bt-box').hidden=false;

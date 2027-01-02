@@ -56,6 +56,20 @@ static const char *TAG = "mdns_airplay";
 #define AIRPLAY_V1_MODEL          "AirPort4,107"
 #define AIRPLAY_V1_SOURCE_VERSION "105.1"
 
+// Set once mdns_init() succeeded; a model change is ignored before that.
+static bool s_ready = false;
+
+// The model advertised to v2 senders, kept in a static buffer because the TXT
+// tables below need writable strings. The v1 record keeps its own AirPort
+// identifier, unchanged.
+static char s_model[SETTINGS_AIRPLAY_MODEL_MAX_LEN + 1];
+
+static void resolve_model(void) {
+  if (settings_get_airplay_model(s_model, sizeof(s_model)) != ESP_OK) {
+    snprintf(s_model, sizeof(s_model), "%s", SETTINGS_AIRPLAY_MODEL_DEFAULT);
+  }
+}
+
 static void format_status(char *flags, size_t flags_len, char *acl,
                           size_t acl_len) {
   snprintf(flags, flags_len, "0x%" PRIX32, airplay_status_flags());
@@ -102,6 +116,9 @@ void mdns_airplay_init(void) {
   settings_get_device_name(device_name, sizeof(device_name));
   settings_device_name_to_hostname(device_name, hostname, sizeof(hostname));
 
+  // Resolve the advertised model once: the v2 TXT tables below point at it.
+  resolve_model();
+
   // Get MAC address
   wifi_get_mac_str(mac_str, sizeof(mac_str));
   strncpy(device_id, mac_str, sizeof(device_id));
@@ -125,6 +142,7 @@ void mdns_airplay_init(void) {
 
   // Initialize mDNS
   ESP_ERROR_CHECK(mdns_init());
+  s_ready = true;
 
   // Set hostname. A bad name must not panic the device, so this is logged
   // like the service registrations below rather than ESP_ERROR_CHECK'd.
@@ -186,7 +204,7 @@ void mdns_airplay_init(void) {
     }
     airplay_txt[txt_count++] =
         (mdns_txt_item_t){"manufacturer", AIRPLAY_MANUFACTURER};
-    airplay_txt[txt_count++] = (mdns_txt_item_t){"model", AIRPLAY_MODEL};
+    airplay_txt[txt_count++] = (mdns_txt_item_t){"model", s_model};
     airplay_txt[txt_count++] = (mdns_txt_item_t){"pi", hap_get_pi()};
     airplay_txt[txt_count++] = (mdns_txt_item_t){"pk", pk_str};
     airplay_txt[txt_count++] = (mdns_txt_item_t){"protovers", "1.1"};
@@ -246,7 +264,7 @@ void mdns_airplay_init(void) {
     // AirPlay 2 FairPlay/MFi-SAP. ek=1 advertises that an RSA-encrypted key
     // can be supplied via SDP rsaaeskey: at ANNOUNCE time.
     mdns_txt_item_t raop_txt[] = {
-        {"am", AIRPLAY_MODEL},
+        {"am", s_model},
         {"cn", "0,1,2,3"},              // Audio codecs: PCM, ALAC, AAC, AAC-ELD
         {"da", "true"},                 // Digest auth
         {"ek", "1"},                    // Encryption key available (RSA)
@@ -274,4 +292,37 @@ void mdns_airplay_init(void) {
   hap_pairings_set_change_cb(mdns_airplay_refresh_status);
 
   group_volume_init();
+}
+
+void mdns_airplay_refresh(void) {
+  // Re-read the model first: a save landing before mDNS is ready must not be
+  // overwritten by the value cached at init.
+  resolve_model();
+
+  if (!s_ready) {
+    ESP_LOGW(TAG, "Model refresh requested before mDNS init; cached");
+    return;
+  }
+
+  // In v1 mode the _raop record keeps its own AirPort identifier, so nothing
+  // here is touched.
+  if (settings_airplay_v1()) {
+    return;
+  }
+
+  // Only the model changes, so the records are edited in place: removing and
+  // re-adding the services would drop the connections a sender holds.
+  esp_err_t err =
+      mdns_service_txt_item_set("_airplay", "_tcp", "model", s_model);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Failed to update the _airplay model: %s",
+             esp_err_to_name(err));
+    return;
+  }
+  err = mdns_service_txt_item_set("_raop", "_tcp", "am", s_model);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Failed to update the _raop model: %s", esp_err_to_name(err));
+    return;
+  }
+  ESP_LOGI(TAG, "Advertised model now %s", s_model);
 }

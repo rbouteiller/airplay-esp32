@@ -13,3 +13,12 @@
  * With all required TXT records for iOS to recognize the device
  */
 void mdns_airplay_init(void);
+
+/**
+ * Re-read the advertised model from settings and update the TXT records
+ *
+ * Edits the records of the services already published, so it takes effect
+ * without a restart and without dropping a sender's connection. Ignored
+ * before mdns_airplay_init() has run.
+ */
+void mdns_airplay_refresh(void);

@@ -22,6 +22,7 @@
 
 #include "playback_control.h"
 #include "settings.h"
+#include "mdns_airplay.h"
 #include "led.h"
 #include "wifi.h"
 #include "ethernet.h"
@@ -1416,6 +1417,9 @@ static esp_err_t usb_pd_post_handler(httpd_req_t *req) {
 static esp_err_t airplay_mode_get_handler(httpd_req_t *req) {
   cJSON *json = cJSON_CreateObject();
   cJSON_AddBoolToObject(json, "v1", settings_airplay_v1_configured());
+  /* The mode the receiver is actually running, which may differ from v1 until
+   * a restart after a config change. */
+  cJSON_AddBoolToObject(json, "running", settings_airplay_v1());
   cJSON_AddNumberToObject(json, "port", airplay_rtsp_port());
   cJSON_AddBoolToObject(json, "restart_required",
                         settings_airplay_v1_configured() !=
@@ -1554,6 +1558,71 @@ static esp_err_t airplay_pair_post_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
+/* The model a sender looks this receiver up by to choose the artwork beside it
+ * in its AirPlay list. The default stays the receiver's own name; the other
+ * choices in the picker are borrowed Apple identifiers. */
+static esp_err_t airplay_model_get_handler(httpd_req_t *req) {
+  char model[SETTINGS_AIRPLAY_MODEL_MAX_LEN + 1];
+  settings_get_airplay_model(model, sizeof(model));
+
+  cJSON *json = cJSON_CreateObject();
+  cJSON_AddStringToObject(json, "model", model);
+  cJSON_AddStringToObject(json, "default", SETTINGS_AIRPLAY_MODEL_DEFAULT);
+  cJSON_AddBoolToObject(json, "success", true);
+  char *json_str = cJSON_Print(json);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  return ESP_OK;
+}
+
+static esp_err_t airplay_model_post_handler(httpd_req_t *req) {
+  char *content = recv_body(req, 256);
+  if (!content) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+
+  cJSON *json = cJSON_Parse(content);
+  free(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+
+  cJSON *response = cJSON_CreateObject();
+  cJSON *val = cJSON_GetObjectItem(json, "model");
+  if (!val || !cJSON_IsString(val)) {
+    cJSON_AddBoolToObject(response, "success", false);
+    cJSON_AddStringToObject(response, "error", "Expected {\"model\": string}");
+  } else {
+    const esp_err_t err = settings_set_airplay_model(val->valuestring);
+    cJSON_AddBoolToObject(response, "success", err == ESP_OK);
+    if (err == ESP_ERR_INVALID_ARG) {
+      cJSON_AddStringToObject(response, "error",
+                              "Printable ASCII without spaces, at most 32 "
+                              "characters, or \"\" for the default");
+    } else if (err != ESP_OK) {
+      cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
+    } else {
+      // Takes effect on the records already published, so no restart and no
+      // dropped connection.
+      mdns_airplay_refresh();
+      char model[SETTINGS_AIRPLAY_MODEL_MAX_LEN + 1];
+      settings_get_airplay_model(model, sizeof(model));
+      cJSON_AddStringToObject(response, "model", model);
+    }
+  }
+
+  char *json_str = cJSON_Print(response);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  cJSON_Delete(response);
+  return ESP_OK;
+}
 /* HomeKit (Home app) pairing state. GET reports it; POST /reset forgets every
  * controller, after which the speaker can be added to a home afresh. The Home
  * app keeps its own record, so remove the speaker there too. */
@@ -4490,6 +4559,15 @@ esp_err_t web_server_start(uint16_t port) {
                                        .method = HTTP_POST,
                                        .handler = airplay_pair_post_handler};
   register_uri(&airplay_pair_post_uri);
+  httpd_uri_t airplay_model_get_uri = {.uri = "/api/airplay/model",
+                                       .method = HTTP_GET,
+                                       .handler = airplay_model_get_handler};
+  register_uri(&airplay_model_get_uri);
+
+  httpd_uri_t airplay_model_post_uri = {.uri = "/api/airplay/model",
+                                        .method = HTTP_POST,
+                                        .handler = airplay_model_post_handler};
+  register_uri(&airplay_model_post_uri);
 
   httpd_uri_t homekit_get_uri = {.uri = "/api/homekit",
                                  .method = HTTP_GET,
